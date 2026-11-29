@@ -27,7 +27,22 @@ interface VisitDetail {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
-  pastVisits: { id: string; date: string; startTime: string; status: string; technicianName: string }[];
+  pastVisits: {
+    id: string;
+    date: string;
+    startTime: string;
+    status: string;
+    technicianName: string;
+    workNotes: string | null;
+    partsUsed: Part[];
+    partsNeeded: Part[];
+    photos: { id: string }[];
+  }[];
+}
+interface Part {
+  partNumber: string;
+  description: string;
+  quantity: number;
 }
 
 const addDays = (iso: string, n: number) => {
@@ -116,13 +131,13 @@ function currentLocation(): Promise<{ lat: number; lng: number; accuracyMeters: 
 
 const BUTTON_LABEL: Record<string, string> = { "On my way": "On my way", "On site": "I'm on site", Done: "Done" };
 
-function StatusButtons({ v, onChange }: { v: VisitDetail; onChange: (patch: Partial<VisitDetail>) => void }) {
+function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (patch: Partial<VisitDetail>) => void; onFinish: () => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [seen, setSeen] = useState(noticeSeen());
 
   async function tap() {
-    if (!v.nextStatus) return;
+    if (!v.nextStatus || v.nextStatus === "Done") return;
     setBusy(true);
     setMessage(null);
     try {
@@ -174,7 +189,9 @@ function StatusButtons({ v, onChange }: { v: VisitDetail; onChange: (patch: Part
 
   return (
     <div className="stack">
-      {v.nextStatus ? (
+      {v.nextStatus === "Done" ? (
+        <button className="big-button" onClick={onFinish}>Finish Visit</button>
+      ) : v.nextStatus ? (
         <button className="big-button" disabled={busy} onClick={tap}>
           {busy ? "Saving…" : BUTTON_LABEL[v.nextStatus]}
         </button>
@@ -192,8 +209,10 @@ function StatusButtons({ v, onChange }: { v: VisitDetail; onChange: (patch: Part
 function VisitDetailView({ id, onBack }: { id: string; onBack: () => void }) {
   const [v, setV] = useState<VisitDetail | null>(null);
   const [failed, setFailed] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const load = () => api<VisitDetail>("GET", `/my/visits/${id}`).then(setV).catch(() => setFailed(true));
   useEffect(() => {
-    api<VisitDetail>("GET", `/my/visits/${id}`).then(setV).catch(() => setFailed(true));
+    load();
   }, [id]);
   // The undo button disappears by itself once the 2-minute window has passed.
   useEffect(() => {
@@ -204,6 +223,17 @@ function VisitDetailView({ id, onBack }: { id: string; onBack: () => void }) {
 
   if (failed) return <section className="stack"><button className="link back" onClick={onBack}>← My day</button><p className="error">Can't load this Visit.</p></section>;
   if (!v) return <p className="muted">Loading…</p>;
+  if (finishing)
+    return (
+      <CloseOutForm
+        visit={v}
+        onCancel={() => setFinishing(false)}
+        onDone={() => {
+          setFinishing(false);
+          load();
+        }}
+      />
+    );
 
   const a = v.appliance;
   const address = [v.address.line, v.address.suburb].filter(Boolean).join(", ");
@@ -213,7 +243,7 @@ function VisitDetailView({ id, onBack }: { id: string; onBack: () => void }) {
       <div className="card stack">
         <h2>{v.startTime}–{endTime(v.startTime, v.durationMinutes)} · Job {v.jobNumber}</h2>
         <p className="muted small">{dayLabel(v.date)} · {v.status}</p>
-        <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} />
+        <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} onFinish={() => setFinishing(true)} />
         <p><strong>{v.customer.name}</strong></p>
         {v.customer.phones.map((p) => (
           <a key={p} className="action-link" href={`tel:${p}`}>📞 {displayPhone(p)}</a>
@@ -242,11 +272,159 @@ function VisitDetailView({ id, onBack }: { id: string; onBack: () => void }) {
               <div>
                 <strong>{dayLabel(p.date)} {p.startTime}</strong>
                 <div className="muted small">{p.technicianName} · {p.status}</div>
+                {p.workNotes && <p className="notes">{p.workNotes}</p>}
+                {p.partsUsed.length > 0 && <div className="small">Fitted: {p.partsUsed.map(partText).join("; ")}</div>}
+                {p.partsNeeded.length > 0 && <div className="small">Still needed: {p.partsNeeded.map(partText).join("; ")}</div>}
+                {p.photos.length > 0 && <Thumbs ids={p.photos.map((x) => x.id)} />}
               </div>
             </li>
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+const partText = (p: Part) => `${p.quantity} × ${p.partNumber} ${p.description}`;
+
+function Thumbs({ ids, onRemove }: { ids: string[]; onRemove?: (id: string) => void }) {
+  return (
+    <div className="thumbs">
+      {ids.map((id) => (
+        <div key={id} className="thumb">
+          <a href={`/api/photos/${id}`} target="_blank" rel="noreferrer">
+            <img src={`/api/photos/${id}`} alt="Visit photo" loading="lazy" />
+          </a>
+          {onRemove && <button type="button" aria-label="Remove photo" onClick={() => onRemove(id)}>×</button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Shrinks a phone photo to at most 1600 px on the long side, as JPEG, before upload. */
+async function compress(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("compress failed"))), "image/jpeg", 0.8));
+}
+
+const emptyPart = (): Part => ({ partNumber: "", description: "", quantity: 1 });
+
+function PartRows({ label, parts, onChange }: { label: string; parts: Part[]; onChange: (p: Part[]) => void }) {
+  return (
+    <fieldset className="stack">
+      <legend>{label}</legend>
+      {parts.map((p, i) => (
+        <div key={i} className="part-row">
+          <input aria-label="Part number" placeholder="Part no." value={p.partNumber} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, partNumber: e.target.value } : x)))} />
+          <input aria-label="Description" placeholder="Description" value={p.description} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
+          <input aria-label="Quantity" type="number" inputMode="numeric" min={1} value={p.quantity} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, quantity: Number(e.target.value) } : x)))} />
+          <button type="button" className="secondary" aria-label="Remove part" onClick={() => onChange(parts.filter((_, j) => j !== i))}>×</button>
+        </div>
+      ))}
+      <button type="button" className="link" onClick={() => onChange([...parts, emptyPart()])}>+ Add a part</button>
+    </fieldset>
+  );
+}
+
+const CLOSE_ERRORS: Record<string, string> = {
+  work_notes_required: "Write what you did (a line is enough).",
+  invalid_part: "Each part needs a part number, a description and a quantity of 1 or more.",
+  unknown_fault_category: "Choose a fault category from the list.",
+};
+
+function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCancel: () => void; onDone: () => void }) {
+  const [notes, setNotes] = useState("");
+  const [category, setCategory] = useState(visit.faultCategory ?? "");
+  const [categories, setCategories] = useState<string[]>([]);
+  const [used, setUsed] = useState<Part[]>([]);
+  const [needed, setNeeded] = useState<Part[]>([]);
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<string[]>("GET", "/my/fault-categories").then(setCategories);
+  }, []);
+
+  async function addPhotos(files: FileList | null) {
+    if (!files) return;
+    setError(null);
+    for (const file of Array.from(files)) {
+      setUploading((n) => n + 1);
+      try {
+        const blob = await compress(file);
+        const res = await fetch(`/api/my/visits/${visit.id}/photos`, { method: "POST", credentials: "same-origin", headers: { "content-type": "image/jpeg" }, body: blob });
+        if (!res.ok) throw new Error(String(res.status));
+        const { id } = (await res.json()) as { id: string };
+        setPhotos((p) => [...p, id]);
+      } catch {
+        setError("A photo didn't upload. Check your connection and try again.");
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+  }
+
+  async function removePhoto(id: string) {
+    await api("DELETE", `/my/visits/${visit.id}/photos/${id}`).catch(() => {});
+    setPhotos((p) => p.filter((x) => x !== id));
+  }
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      const location = await currentLocation();
+      await api("POST", `/my/visits/${visit.id}/close-out`, {
+        workNotes: notes,
+        faultCategory: category || null,
+        partsUsed: used.filter((p) => p.partNumber || p.description),
+        partsNeeded: needed.filter((p) => p.partNumber || p.description),
+        location,
+      });
+      onDone();
+    } catch (err) {
+      setError((err instanceof ApiError && CLOSE_ERRORS[err.code]) || "Couldn't save. Check your connection and tap Finish again. Nothing you typed is lost.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="stack">
+      <button className="link back" onClick={onCancel}>← Back to Visit</button>
+      <h2>Finish Visit · Job {visit.jobNumber}</h2>
+      <label>
+        What did you do?
+        <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Replaced thermocouple, tested OK" />
+      </label>
+      <label>
+        Fault category
+        <select value={category} onChange={(e) => setCategory(e.target.value)}>
+          <option value="">—</option>
+          {categories.map((c) => <option key={c}>{c}</option>)}
+        </select>
+      </label>
+      <div className="stack">
+        <strong>Photos</strong>
+        <Thumbs ids={photos} onRemove={removePhoto} />
+        <label className="photo-button">
+          {uploading > 0 ? `Uploading ${uploading}…` : "📷 Take or add photos"}
+          <input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ""; }} />
+        </label>
+      </div>
+      <PartRows label="Parts fitted" parts={used} onChange={setUsed} />
+      <PartRows label="Parts still needed to finish the repair" parts={needed} onChange={setNeeded} />
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="big-button" disabled={busy || uploading > 0} onClick={save}>{busy ? "Saving…" : "Save and finish"}</button>
     </section>
   );
 }

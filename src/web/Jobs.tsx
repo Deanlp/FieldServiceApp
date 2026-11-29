@@ -25,6 +25,7 @@ export interface Job {
   faultCategory: string | null;
   outcome: string | null;
   nextStatuses: string[];
+  partsNeeded: boolean;
   createdAt: number;
 }
 
@@ -47,6 +48,7 @@ interface JobSummary {
   reportedFault: string;
   serviceSuburb: string;
   customerName: string;
+  partsNeeded: boolean;
   createdAt: number;
 }
 
@@ -313,6 +315,7 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
       <div className="card stack">
         <h2>
           Job {job.number} <span className="tag">{job.status}</span> <span className="tag">{job.warranty ? "Warranty" : "Private"}</span>
+          {job.partsNeeded && <span className="tag warn">Parts needed</span>}
         </h2>
         <p>
           <strong>{a.type}</strong>
@@ -441,6 +444,7 @@ export function JobList({ onOpen }: { onOpen: (id: string) => void }) {
               <div>
                 <strong>Job {j.number}</strong> <span className="tag">{j.status}</span>
                 {j.warranty && <span className="tag">Warranty</span>}
+                {j.partsNeeded && <span className="tag warn">Parts needed</span>}
                 <div className="muted small">
                   {j.customerName} · {j.serviceSuburb} · {j.applianceType} · {j.reportedFault}
                 </div>

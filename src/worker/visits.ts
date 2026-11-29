@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import { closeOutsFor } from "./close-out";
 import { recordJobNote, transitionJob } from "./jobs";
 
 export interface Visit {
@@ -113,8 +114,9 @@ export function jobVisitRoutes() {
 
   r.get("/:jobId/visits", async (c) => {
     const { results } = await c.env.DB.prepare(`${VISIT_SELECT} WHERE v.job_id = ? ORDER BY v.date, v.start_time`).bind(c.req.param("jobId")).all<VisitRow>();
-    const stamps = await stampsFor(c.env.DB, results.map((v) => v.id));
-    return c.json(results.map((v) => ({ ...toVisit(v), stamps: stamps.get(v.id) ?? [] })));
+    const ids = results.map((v) => v.id);
+    const [stamps, closeOuts] = await Promise.all([stampsFor(c.env.DB, ids), closeOutsFor(c.env.DB, ids)]);
+    return c.json(results.map((v) => ({ ...toVisit(v), stamps: stamps.get(v.id) ?? [], closeOut: closeOuts.get(v.id) })));
   });
 
   r.post("/:jobId/visits", async (c) => {

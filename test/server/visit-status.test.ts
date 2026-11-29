@@ -24,18 +24,20 @@ async function setup() {
   const visit = (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: sipho.user.id, date: "2026-11-02", startTime: "10:00" })).body.visit;
   const tap = (to: string, location?: unknown, cookie = sipho.cookie, id = visit.id) => call("POST", `/api/my/visits/${id}/status`, { to, location }, cookie);
   const here = { lat: -34.0541, lng: 18.4213, accuracyMeters: 18 };
-  return { h, owner, call, addTech, job, visit, sipho, tap, here };
+  const closeOut = (location?: unknown) =>
+    call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Fitted thermocouple", partsUsed: [], partsNeeded: [], location }, sipho.cookie);
+  return { h, owner, call, addTech, job, visit, sipho, tap, here, closeOut };
 }
 
 describe("one-tap Visit status", () => {
   it("moves Scheduled → On my way → On site → Done, stamping time and location each time", async () => {
-    const { h, tap, here } = await setup();
+    const { h, tap, here, closeOut } = await setup();
 
     const a = await tap("On my way", here);
     h.deps.clock.advanceMinutes(20);
     const b = await tap("On site", { lat: -34.06, lng: 18.43, accuracyMeters: 9 });
     h.deps.clock.advanceMinutes(45);
-    const c = await tap("Done", here);
+    const c = await closeOut(here);
 
     expect([a.status, b.status, c.status]).toEqual([200, 200, 200]);
     expect(a.body).toMatchObject({ status: "On my way", nextStatus: "On site", canUndo: true });
@@ -55,6 +57,17 @@ describe("one-tap Visit status", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.stamps).toEqual([{ status: "On my way", at: expect.any(Number), lat: null, lng: null, accuracyMeters: null }]);
+  });
+
+  it("refuses Done from the status button: finishing a Visit goes through the close-out", async () => {
+    const { tap, here } = await setup();
+    await tap("On my way", here);
+    await tap("On site", here);
+
+    const res = await tap("Done", here);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("close_out_required");
   });
 
   it.each([
@@ -156,10 +169,10 @@ describe("access and the Job", () => {
   });
 
   it("Done Visits and moved Visits: a Done Visit can't be moved by the Office", async () => {
-    const { call, tap, here, visit } = await setup();
+    const { call, tap, here, visit, closeOut } = await setup();
     await tap("On my way", here);
     await tap("On site", here);
-    await tap("Done", here);
+    await closeOut(here);
 
     expect((await call("PATCH", `/api/visits/${visit.id}`, { startTime: "12:00" })).status).toBe(400);
   });

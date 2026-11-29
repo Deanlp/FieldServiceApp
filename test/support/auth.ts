@@ -21,6 +21,15 @@ export function harness() {
     return { status: res.status, body: text ? JSON.parse(text) : null, setCookie: res.headers.get("set-cookie") };
   }
 
+  /** Like `call`, but sends raw bytes and returns the raw response (for photo upload and download). */
+  async function callRaw(method: string, path: string, body: BodyInit | undefined, headers: Record<string, string>, cookie?: string) {
+    const res = await app.fetch(
+      new Request(`https://app.test${path}`, { method, headers: { ...headers, ...(cookie ? { cookie } : {}) }, body }),
+      { ...env, SETUP_TOKEN },
+    );
+    return res;
+  }
+
   function lastCodeSentTo(email: string): string {
     const mail = [...deps.calls.sentEmails].reverse().find((m) => m.to.includes(email.toLowerCase()));
     const code = mail?.text.match(/\b(\d{6})\b/)?.[1];
@@ -41,5 +50,5 @@ export function harness() {
     return signIn(email);
   }
 
-  return { deps, call, signIn, setupOwner, lastCodeSentTo };
+  return { deps, call, callRaw, signIn, setupOwner, lastCodeSentTo };
 }

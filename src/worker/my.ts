@@ -2,7 +2,20 @@ import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import { recordJobNote, type Ctx } from "./jobs";
+import { closeOutsFor, InvalidPart, parseParts } from "./close-out";
+import { canonicalPicklistValue } from "./picklists";
 import { describeSlot, stampsFor, type Stamp } from "./visits";
+
+const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
+const MAX_PHOTOS_PER_VISIT = 12;
+
+/** The kind of image these leading bytes really are, or null. */
+function sniffImage(b: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | null {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
+  return null;
+}
 
 const NEXT: Record<string, "On my way" | "On site" | "Done" | null> = { Scheduled: "On my way", "On my way": "On site", "On site": "Done", Done: null };
 const PREVIOUS: Record<string, string> = { "On my way": "Scheduled", "On site": "On my way", Done: "On site" };
@@ -85,6 +98,7 @@ export function myRoutes() {
       throw e;
     }
     const to = typeof b.to === "string" ? b.to : "";
+    if (to === "Done" && visit.status === "On site") return c.json({ error: "close_out_required" }, 400);
     if (NEXT[visit.status] !== to) return c.json({ error: "transition_not_allowed" }, 400);
 
     const now = c.var.deps.clock.now();
@@ -100,13 +114,100 @@ export function myRoutes() {
     return c.json(await statusState(db, visit.id, to, now));
   });
 
+  r.get("/fault-categories", async (c) => {
+    const { results } = await c.env.DB.prepare("SELECT value FROM picklist_item WHERE list = 'fault_category' ORDER BY position, value").all<{ value: string }>();
+    return c.json(results.map((r) => r.value));
+  });
+
+  r.post("/visits/:id/close-out", async (c) => {
+    const db = c.env.DB;
+    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
+    if (!visit) return c.json({ error: "not_found" }, 404);
+    if (visit.status !== "On site") return c.json({ error: "transition_not_allowed" }, 400);
+
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    let loc;
+    let used, needed;
+    try {
+      loc = parseLocation(b.location);
+      used = parseParts(b.partsUsed);
+      needed = parseParts(b.partsNeeded);
+    } catch (e) {
+      if (e instanceof Invalid || e instanceof InvalidPart) return c.json({ error: e.message }, 400);
+      throw e;
+    }
+    const workNotes = typeof b.workNotes === "string" ? b.workNotes.trim() : "";
+    if (!workNotes) return c.json({ error: "work_notes_required" }, 400);
+    if (workNotes.length > 4000) return c.json({ error: "work_notes_too_long" }, 400);
+    let faultCategory: string | null = null;
+    if (typeof b.faultCategory === "string" && b.faultCategory.trim()) {
+      faultCategory = await canonicalPicklistValue(db, "fault_category", b.faultCategory);
+      if (!faultCategory) return c.json({ error: "unknown_fault_category" }, 400);
+    }
+
+    const now = c.var.deps.clock.now();
+    const partRow = (kind: "used" | "needed", p: { partNumber: string; description: string; quantity: number }, i: number) =>
+      db.prepare("INSERT INTO visit_part (id, visit_id, kind, position, part_number, description, quantity) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
+        crypto.randomUUID(), visit.id, kind, i, p.partNumber, p.description, p.quantity,
+      );
+    await db.batch([
+      db.prepare("UPDATE visit SET status = 'Done', work_notes = ? WHERE id = ? AND status = 'On site'").bind(workNotes, visit.id),
+      ...used.map((p, i) => partRow("used", p, i)),
+      ...needed.map((p, i) => partRow("needed", p, i)),
+      ...(faultCategory ? [db.prepare("UPDATE job SET fault_category = ? WHERE id = ?").bind(faultCategory, visit.job_id)] : []),
+      db
+        .prepare("INSERT INTO visit_stamp (id, visit_id, status, at, lat, lng, accuracy_meters) VALUES (?, ?, 'Done', ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), visit.id, now, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null),
+    ]);
+    await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} finished the Visit (${describeSlot(visit.date, visit.start_time)} Visit)`);
+    return c.json(await statusState(db, visit.id, "Done", now));
+  });
+
+  r.post("/visits/:id/photos", async (c) => {
+    const db = c.env.DB;
+    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
+    if (!visit) return c.json({ error: "not_found" }, 404);
+    if (visit.status !== "On site") return c.json({ error: "transition_not_allowed" }, 400);
+
+    const declared = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+    if (!["image/jpeg", "image/png", "image/webp"].includes(declared)) return c.json({ error: "unsupported_image" }, 415);
+    if (Number(c.req.header("content-length") ?? 0) > MAX_PHOTO_BYTES) return c.json({ error: "photo_too_large" }, 413);
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (bytes.byteLength > MAX_PHOTO_BYTES) return c.json({ error: "photo_too_large" }, 413);
+    if (sniffImage(bytes) !== declared) return c.json({ error: "unsupported_image" }, 415);
+
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM visit_photo WHERE visit_id = ?").bind(visit.id).first<{ n: number }>();
+    if ((count?.n ?? 0) >= MAX_PHOTOS_PER_VISIT) return c.json({ error: "too_many_photos" }, 400);
+
+    const id = crypto.randomUUID();
+    const key = `visits/${visit.id}/${id}`;
+    await c.env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: declared } });
+    await db
+      .prepare("INSERT INTO visit_photo (id, visit_id, r2_key, content_type, size_bytes, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, visit.id, key, declared, bytes.byteLength, c.var.user.id, c.var.deps.clock.now())
+      .run();
+    return c.json({ id }, 201);
+  });
+
+  r.delete("/visits/:id/photos/:photoId", async (c) => {
+    const db = c.env.DB;
+    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
+    if (!visit) return c.json({ error: "not_found" }, 404);
+    if (visit.status === "Done") return c.json({ error: "visit_not_editable" }, 400);
+    const photo = await db.prepare("SELECT id, r2_key FROM visit_photo WHERE id = ? AND visit_id = ?").bind(c.req.param("photoId"), visit.id).first<{ id: string; r2_key: string }>();
+    if (!photo) return c.json({ error: "not_found" }, 404);
+    await db.prepare("DELETE FROM visit_photo WHERE id = ?").bind(photo.id).run();
+    await c.env.PHOTOS.delete(photo.r2_key);
+    return c.json({ ok: true });
+  });
+
   r.post("/visits/:id/undo", async (c) => {
     const db = c.env.DB;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
     const now = c.var.deps.clock.now();
     const last = ((await stampsFor(db, [visit.id])).get(visit.id) ?? []).at(-1);
-    if (!last) return c.json({ error: "nothing_to_undo" }, 400);
+    if (!last || visit.status === "Done") return c.json({ error: "nothing_to_undo" }, 400);
     if (now - last.at > UNDO_WINDOW_MS) return c.json({ error: "undo_window_passed" }, 400);
 
     const back = PREVIOUS[visit.status] ?? "Scheduled";
@@ -144,6 +245,7 @@ export function myRoutes() {
     ]);
 
     const state = await statusState(db, v.id, v.status, c.var.deps.clock.now());
+    const history = await closeOutsFor(db, (past!.results as { id: string }[]).map((p) => p.id));
     return c.json({
       id: v.id,
       date: v.date,
@@ -164,6 +266,7 @@ export function myRoutes() {
         startTime: p.start_time,
         status: p.status,
         technicianName: p.technician_name,
+        ...(history.get(p.id) ?? { workNotes: null, partsUsed: [], partsNeeded: [], photos: [] }),
       })),
     });
   });

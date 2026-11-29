@@ -10,6 +10,12 @@ export interface Visit {
   durationMinutes: number;
   status: string;
   stamps?: { status: string; at: number; lat: number | null; lng: number | null }[];
+  closeOut?: {
+    workNotes: string | null;
+    partsUsed: { partNumber: string; description: string; quantity: number }[];
+    partsNeeded: { partNumber: string; description: string; quantity: number }[];
+    photos: { id: string }[];
+  };
 }
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Johannesburg" });
 interface Tech {
@@ -176,6 +182,20 @@ export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boo
               <div>
                 <strong>{dayLabel(v.date)} {v.startTime}–{endTime(v.startTime, v.durationMinutes)}</strong>
                 <div className="muted small">{v.technician.name} · {v.status}</div>
+                {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
+                {v.closeOut && v.closeOut.partsUsed.length > 0 && (
+                  <div className="small">Fitted: {v.closeOut.partsUsed.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}`).join("; ")}</div>
+                )}
+                {v.closeOut && v.closeOut.partsNeeded.length > 0 && (
+                  <div className="small"><strong>Parts needed:</strong> {v.closeOut.partsNeeded.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}`).join("; ")}</div>
+                )}
+                {v.closeOut && v.closeOut.photos.length > 0 && (
+                  <div className="thumbs">
+                    {v.closeOut.photos.map((ph) => (
+                      <div key={ph.id} className="thumb"><a href={`/api/photos/${ph.id}`} target="_blank" rel="noreferrer"><img src={`/api/photos/${ph.id}`} alt="Visit photo" loading="lazy" /></a></div>
+                    ))}
+                  </div>
+                )}
                 {v.stamps && v.stamps.length > 0 && (
                   <div className="muted small">
                     {v.stamps.map((st) => `${st.status} ${clock(st.at)}${st.lat === null ? " (no location)" : ""}`).join(" · ")}

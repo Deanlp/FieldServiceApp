@@ -105,7 +105,9 @@ describe("a Visit's detail", () => {
       appliance: { type: "Oven", brand: "SMEG", model: "SF6341GVX", serialNumber: "ABC123", purchaseDate: "2025-03-01" },
       reportedFault: "Lower oven burner cutting out",
       faultCategory: "Ignition",
-      pastVisits: [{ id: first.id, date: "2026-12-01", startTime: "08:00", status: "Scheduled", technicianName: "Thandi" }],
+      pastVisits: [
+        { id: first.id, date: "2026-12-01", startTime: "08:00", status: "Scheduled", technicianName: "Thandi", workNotes: null, partsUsed: [], partsNeeded: [], photos: [] },
+      ],
     });
   });
 
