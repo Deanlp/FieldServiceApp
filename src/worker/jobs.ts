@@ -236,7 +236,7 @@ export async function jobsForContact(db: D1Database, contactId: string) {
   }));
 }
 
-type Ctx = import("hono").Context<AppContext>;
+export type Ctx = import("hono").Context<AppContext>;
 export type TransitionResult = { ok: true } | { ok: false; error: "not_found" | "transition_not_allowed" | "outcome_required" | "conflict" };
 
 /** The one place a Job's status changes: checks the move, records it on the timeline, and notifies listeners. */

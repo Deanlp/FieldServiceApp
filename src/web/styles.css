@@ -87,3 +87,5 @@ button.danger { color: var(--danger); }
 .list li.next { border-color: var(--brand); border-width: 2px; }
 .list li.done { opacity: 0.6; }
 .action-link { display: block; padding: 14px 0; font-size: 1.1rem; font-weight: 600; color: var(--brand); text-decoration: none; border-top: 1px solid var(--border); }
+.big-button { min-height: 72px; font-size: 1.3rem; border-radius: 14px; width: 100%; }
+.tag-line { margin: 0; font-weight: 600; color: var(--brand); }

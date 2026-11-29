@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { dayLabel, todayInCapeTown } from "./Schedule";
 
 interface DayVisit {
@@ -19,6 +19,8 @@ interface VisitDetail {
   startTime: string;
   durationMinutes: number;
   status: string;
+  nextStatus: string | null;
+  canUndo: boolean;
   jobNumber: number;
   customer: { name: string; phones: string[] };
   address: { line: string; suburb: string };
@@ -78,6 +80,7 @@ export function TechDay() {
             <li key={v.id} className={`clickable big${v === next ? " next" : ""}${v.status === "Done" ? " done" : ""}`} onClick={() => setOpen(v.id)}>
               <div>
                 {v === next && <span className="tag">Next</span>}
+                {v.status !== "Scheduled" && <span className="tag">{v.status}</span>}
                 <strong>{v.startTime}–{endTime(v.startTime, v.durationMinutes)}</strong> {v.customerName}
                 <div className="muted small">{v.suburb} · {v.applianceType}</div>
                 <div className="small">{v.reportedFault}</div>
@@ -90,12 +93,114 @@ export function TechDay() {
   );
 }
 
+const NOTICE_KEY = "hh_location_notice_seen";
+const noticeSeen = () => {
+  try {
+    return localStorage.getItem(NOTICE_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+/** The phone's location at this moment, or null if denied, unavailable or too slow. Only ever called on a tap. */
+function currentLocation(): Promise<{ lat: number; lng: number; accuracyMeters: number } | null> {
+  return new Promise((resolve) => {
+    if (!("geolocation" in navigator)) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyMeters: p.coords.accuracy }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 },
+    );
+  });
+}
+
+const BUTTON_LABEL: Record<string, string> = { "On my way": "On my way", "On site": "I'm on site", Done: "Done" };
+
+function StatusButtons({ v, onChange }: { v: VisitDetail; onChange: (patch: Partial<VisitDetail>) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [seen, setSeen] = useState(noticeSeen());
+
+  async function tap() {
+    if (!v.nextStatus) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const location = await currentLocation();
+      const res = await api<{ status: string; nextStatus: string | null; canUndo: boolean }>("POST", `/my/visits/${v.id}/status`, { to: v.nextStatus, location });
+      onChange(res);
+      if (!location) setMessage("Saved without your location (location is off or unavailable).");
+    } catch {
+      setMessage("Couldn't save. Check your connection and tap again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function undo() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      onChange(await api<{ status: string; nextStatus: string | null; canUndo: boolean }>("POST", `/my/visits/${v.id}/undo`));
+    } catch (err) {
+      setMessage(err instanceof ApiError && err.code === "undo_window_passed" ? "Too late to undo. Ask the office to correct it." : "Couldn't undo.");
+      onChange({ canUndo: false });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!seen) {
+    return (
+      <div className="card stack">
+        <h3>Before you start</h3>
+        <p>
+          When you tap <strong>On my way</strong>, <strong>I'm on site</strong> or <strong>Done</strong>, the app records the time and your phone's location.
+          While you're on the way, the office can see where you are, so they can tell the customer your arrival time. Nothing is recorded at any other time.
+        </p>
+        <button
+          onClick={() => {
+            try {
+              localStorage.setItem(NOTICE_KEY, "1");
+            } catch {}
+            setSeen(true);
+          }}
+        >
+          Got it
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stack">
+      {v.nextStatus ? (
+        <button className="big-button" disabled={busy} onClick={tap}>
+          {busy ? "Saving…" : BUTTON_LABEL[v.nextStatus]}
+        </button>
+      ) : (
+        <p className="tag-line">Visit finished ✔</p>
+      )}
+      {v.canUndo && (
+        <button className="link" disabled={busy} onClick={undo}>Tapped by mistake? Undo</button>
+      )}
+      {message && <p className="muted small" role="status">{message}</p>}
+    </div>
+  );
+}
+
 function VisitDetailView({ id, onBack }: { id: string; onBack: () => void }) {
   const [v, setV] = useState<VisitDetail | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     api<VisitDetail>("GET", `/my/visits/${id}`).then(setV).catch(() => setFailed(true));
   }, [id]);
+  // The undo button disappears by itself once the 2-minute window has passed.
+  useEffect(() => {
+    if (!v?.canUndo) return;
+    const t = setTimeout(() => setV((x) => (x ? { ...x, canUndo: false } : x)), 2 * 60_000);
+    return () => clearTimeout(t);
+  }, [v?.canUndo, v?.status]);
 
   if (failed) return <section className="stack"><button className="link back" onClick={onBack}>← My day</button><p className="error">Can't load this Visit.</p></section>;
   if (!v) return <p className="muted">Loading…</p>;
@@ -108,6 +213,7 @@ function VisitDetailView({ id, onBack }: { id: string; onBack: () => void }) {
       <div className="card stack">
         <h2>{v.startTime}–{endTime(v.startTime, v.durationMinutes)} · Job {v.jobNumber}</h2>
         <p className="muted small">{dayLabel(v.date)} · {v.status}</p>
+        <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} />
         <p><strong>{v.customer.name}</strong></p>
         {v.customer.phones.map((p) => (
           <a key={p} className="action-link" href={`tel:${p}`}>📞 {displayPhone(p)}</a>

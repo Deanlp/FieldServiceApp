@@ -55,9 +55,30 @@ const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.sl
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function describe(date: string, start: string, techName: string) {
+export function describeSlot(date: string, start: string) {
   const d = new Date(`${date}T00:00:00Z`);
-  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${start} with ${techName}`;
+  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${start}`;
+}
+function describe(date: string, start: string, techName: string) {
+  return `${describeSlot(date, start)} with ${techName}`;
+}
+
+export interface Stamp {
+  status: string;
+  at: number;
+  lat: number | null;
+  lng: number | null;
+  accuracyMeters: number | null;
+}
+export async function stampsFor(db: D1Database, visitIds: string[]): Promise<Map<string, Stamp[]>> {
+  const out = new Map<string, Stamp[]>(visitIds.map((id) => [id, []]));
+  if (visitIds.length === 0) return out;
+  const { results } = await db
+    .prepare(`SELECT visit_id, status, at, lat, lng, accuracy_meters FROM visit_stamp WHERE visit_id IN (${visitIds.map(() => "?").join(",")}) ORDER BY at, rowid`)
+    .bind(...visitIds)
+    .all<{ visit_id: string; status: string; at: number; lat: number | null; lng: number | null; accuracy_meters: number | null }>();
+  for (const r of results) out.get(r.visit_id)?.push({ status: r.status, at: r.at, lat: r.lat, lng: r.lng, accuracyMeters: r.accuracy_meters });
+  return out;
 }
 
 async function technician(db: D1Database, id: unknown) {
@@ -92,7 +113,8 @@ export function jobVisitRoutes() {
 
   r.get("/:jobId/visits", async (c) => {
     const { results } = await c.env.DB.prepare(`${VISIT_SELECT} WHERE v.job_id = ? ORDER BY v.date, v.start_time`).bind(c.req.param("jobId")).all<VisitRow>();
-    return c.json(results.map(toVisit));
+    const stamps = await stampsFor(c.env.DB, results.map((v) => v.id));
+    return c.json(results.map((v) => ({ ...toVisit(v), stamps: stamps.get(v.id) ?? [] })));
   });
 
   r.post("/:jobId/visits", async (c) => {
@@ -133,6 +155,7 @@ export function visitRoutes() {
     const db = c.env.DB;
     const before = await loadVisit(db, c.req.param("id"));
     if (!before) return c.json({ error: "not_found" }, 404);
+    if (before.status === "Done") return c.json({ error: "visit_not_editable" }, 400);
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const tech = b.technicianId !== undefined ? await technician(db, b.technicianId) : before.technician;
     const date = b.date !== undefined ? validDate(b.date) : before.date;

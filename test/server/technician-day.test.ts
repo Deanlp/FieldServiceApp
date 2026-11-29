@@ -97,6 +97,8 @@ describe("a Visit's detail", () => {
       startTime: "10:00",
       durationMinutes: 120,
       status: "Scheduled",
+      nextStatus: "On my way",
+      canUndo: false,
       jobNumber: job.number,
       customer: { name: "Carin Brown", phones: ["+27821234567", "+27215550199"] },
       address: { line: "12 Oak Road", suburb: "Bergvliet" },

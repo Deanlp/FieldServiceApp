@@ -9,7 +9,9 @@ export interface Visit {
   startTime: string;
   durationMinutes: number;
   status: string;
+  stamps?: { status: string; at: number; lat: number | null; lng: number | null }[];
 }
+const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Johannesburg" });
 interface Tech {
   id: string;
   name: string;
@@ -174,6 +176,11 @@ export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boo
               <div>
                 <strong>{dayLabel(v.date)} {v.startTime}–{endTime(v.startTime, v.durationMinutes)}</strong>
                 <div className="muted small">{v.technician.name} · {v.status}</div>
+                {v.stamps && v.stamps.length > 0 && (
+                  <div className="muted small">
+                    {v.stamps.map((st) => `${st.status} ${clock(st.at)}${st.lat === null ? " (no location)" : ""}`).join(" · ")}
+                  </div>
+                )}
               </div>
               {open && v.status === "Scheduled" && <button className="secondary" onClick={() => setEditing(v.id)}>Move</button>}
             </li>
