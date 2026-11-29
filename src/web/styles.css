@@ -50,7 +50,7 @@ button.link { background: none; color: var(--brand); min-height: 40px; }
 .list li.inactive { opacity: 0.6; }
 .clickable { cursor: pointer; }
 .clickable:hover { border-color: var(--brand); }
-.tag { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--border); color: var(--fg); vertical-align: middle; }
+.tag { display: inline-block; margin-left: 8px; margin-right: 4px; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; background: var(--border); color: var(--fg); vertical-align: middle; }
 .tabs, .row, .segmented { display: flex; gap: 8px; }
 .tabs > *, .row > *, .segmented > * { flex: 1; }
 .back { align-self: flex-start; padding: 0; }
@@ -83,3 +83,7 @@ button.danger { color: var(--danger); }
   .shell:has(.board) { max-width: 72rem; }
   .board-tech { display: grid; grid-template-columns: 8rem repeat(var(--days, 7), 1fr); align-items: stretch; }
 }
+.list li.big { padding: 16px; font-size: 1.05rem; }
+.list li.next { border-color: var(--brand); border-width: 2px; }
+.list li.done { opacity: 0.6; }
+.action-link { display: block; padding: 14px 0; font-size: 1.1rem; font-weight: 600; color: var(--brand); text-decoration: none; border-top: 1px solid var(--border); }

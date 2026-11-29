@@ -4,6 +4,7 @@ import { api, ApiError, type User } from "./api";
 import { Contacts } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
 import { Board } from "./Schedule";
+import { TechDay } from "./TechDay";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
 import "./styles.css";
@@ -61,7 +62,7 @@ function App() {
           )}
         </>
       ) : (
-        <p className="muted">Your jobs will appear here.</p>
+        <TechDay />
       )}
     </main>
   );

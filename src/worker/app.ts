@@ -5,6 +5,7 @@ import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
 import { jobRoutes, type JobTransitionListener } from "./jobs";
 import { picklistRoutes } from "./picklists";
+import { myRoutes } from "./my";
 import { userRoutes } from "./users";
 import { jobVisitRoutes, visitRoutes } from "./visits";
 
@@ -43,6 +44,7 @@ export function createApp(deps: Deps) {
   app.use("*", requireUser);
   app.get("/me", (c) => c.json(c.var.user));
   app.route("/users", userRoutes());
+  app.route("/my", myRoutes());
   app.route("/contacts", contactRoutes());
   app.route("/jobs", jobVisitRoutes());
   app.route("/jobs", jobRoutes());
