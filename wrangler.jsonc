@@ -14,8 +14,7 @@
     {
       "binding": "DB",
       "database_name": "happyhome-field",
-      // Replace with the id printed by `wrangler d1 create happyhome-field`.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "e3fbc5ce-593b-452e-96f7-7ba948417748",
       "migrations_dir": "migrations"
     }
   ],

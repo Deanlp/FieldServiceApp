@@ -50,7 +50,7 @@ Every push to the production branch is built and deployed automatically, and the
 
 **One-time set-up in the Cloudflare dashboard:**
 
-1. **Storage & Databases → D1 SQL database → Create database**, named `happyhome-field`. Copy its **Database ID** into `wrangler.jsonc` (replacing the zeros) and commit it.
+1. **Storage & Databases → D1 SQL database → Create database**, named `happyhome-field`. Copy its **Database ID** into `wrangler.jsonc` and commit it (already done: `e3fbc5ce-…`).
 2. **Storage & Databases → R2 object storage → Create bucket**, named `happyhome-field-photos`.
 3. **Workers & Pages → Create application → Workers → Hello World**, named exactly `happyhome-field`, then Deploy. (Creating the Worker first guarantees its name matches `wrangler.jsonc`; a mismatch fails the build.)
 4. On that Worker: **Settings → Builds → Connect**, choose GitHub and the `fieldserviceapp` repository. Allow Cloudflare's GitHub app access to that repository when GitHub asks.
@@ -70,7 +70,7 @@ The Node version is pinned to 22 by `.node-version`.
 You need Node 22 and Git. After `npm install`:
 
 1. `npx wrangler login`
-2. `npx wrangler d1 create happyhome-field`, then put the printed `database_id` into `wrangler.jsonc` and commit it.
+2. `npx wrangler d1 create happyhome-field`, then put the printed `database_id` into `wrangler.jsonc` and commit it (already done for the live database).
 3. `npx wrangler r2 bucket create happyhome-field-photos`
 4. `npm run deploy`
 5. `npx wrangler secret put SETUP_TOKEN`, then `RESEND_API_KEY`, then `MAIL_FROM`.
