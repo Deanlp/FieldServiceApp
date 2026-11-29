@@ -189,43 +189,26 @@ export function jobRoutes() {
   });
 
   r.post("/:id/transition", async (c) => {
-    const db = c.env.DB;
-    const id = c.req.param("id");
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; outcome?: unknown; note?: unknown };
-    const current = await db.prepare("SELECT status, warranty FROM job WHERE id = ?").bind(id).first<{ status: string; warranty: number }>();
-    if (!current) return c.json({ error: "not_found" }, 404);
-
-    const to = typeof b.to === "string" ? b.to : "";
-    const check = checkTransition(current.status, to, current.warranty === 1, b.outcome);
-    if (!check.ok) return c.json({ error: check.error }, 400);
-
-    const now = c.var.deps.clock.now();
-    const note = text(b.note);
-    // Guard on the current status so two people moving the same Job at once can't both win.
-    const [update] = await db.batch([
-      db.prepare("UPDATE job SET status = ?, outcome = ? WHERE id = ? AND status = ?").bind(to, isFinal(to) ? check.outcome : null, id, current.status),
-      db
-        .prepare(
-          `INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, outcome, note)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
-        )
-        .bind(crypto.randomUUID(), id, now, c.var.user.id, current.status, to, check.outcome, note),
-    ]);
-    if ((update?.meta.changes ?? 0) === 0) return c.json({ error: "transition_not_allowed" }, 409);
-
-    const transition: JobTransition = { jobId: id, from: current.status, to, outcome: check.outcome, at: now, byUserId: c.var.user.id };
-    for (const listener of c.var.jobListeners) await listener(transition, { db });
-    return c.json(await loadJob(db, id));
+    const res = await transitionJob(c, c.req.param("id"), typeof b.to === "string" ? b.to : "", { outcome: b.outcome, note: text(b.note) });
+    if (!res.ok) return c.json({ error: res.error }, res.error === "not_found" ? 404 : res.error === "conflict" ? 409 : 400);
+    return c.json(await loadJob(c.env.DB, c.req.param("id")));
   });
 
   r.get("/:id/timeline", async (c) => {
     const { results } = await c.env.DB.prepare(
-      `SELECT e.at, u.name AS by_name, e.from_status, e.to_status, e.outcome, e.note
+      `SELECT e.kind, e.at, u.name AS by_name, e.from_status, e.to_status, e.outcome, e.note
        FROM job_event e JOIN app_user u ON u.id = e.by_user WHERE e.job_id = ? ORDER BY e.at, e.rowid`,
     )
       .bind(c.req.param("id"))
-      .all<{ at: number; by_name: string; from_status: string | null; to_status: string; outcome: string | null; note: string | null }>();
-    return c.json(results.map((e) => ({ at: e.at, by: e.by_name, from: e.from_status, to: e.to_status, outcome: e.outcome, note: e.note })));
+      .all<{ kind: string; at: number; by_name: string; from_status: string | null; to_status: string; outcome: string | null; note: string | null }>();
+    return c.json(
+      results.map((e) =>
+        e.kind === "status"
+          ? { kind: e.kind, at: e.at, by: e.by_name, from: e.from_status, to: e.to_status, outcome: e.outcome, note: e.note }
+          : { kind: e.kind, at: e.at, by: e.by_name, from: null, to: null, outcome: null, note: e.note },
+      ),
+    );
   });
 
   return r;
@@ -251,4 +234,42 @@ export async function jobsForContact(db: D1Database, contactId: string) {
       (x): x is string => Boolean(x),
     ),
   }));
+}
+
+type Ctx = import("hono").Context<AppContext>;
+export type TransitionResult = { ok: true } | { ok: false; error: "not_found" | "transition_not_allowed" | "outcome_required" | "conflict" };
+
+/** The one place a Job's status changes: checks the move, records it on the timeline, and notifies listeners. */
+export async function transitionJob(c: Ctx, id: string, to: string, extra: { outcome?: unknown; note?: string | null } = {}): Promise<TransitionResult> {
+  const db = c.env.DB;
+  const current = await db.prepare("SELECT status, warranty FROM job WHERE id = ?").bind(id).first<{ status: string; warranty: number }>();
+  if (!current) return { ok: false, error: "not_found" };
+  const check = checkTransition(current.status, to, current.warranty === 1, extra.outcome);
+  if (!check.ok) return check;
+
+  const now = c.var.deps.clock.now();
+  // Guard on the current status so two people moving the same Job at once can't both win.
+  const [update] = await db.batch([
+    db.prepare("UPDATE job SET status = ?, outcome = ? WHERE id = ? AND status = ?").bind(to, isFinal(to) ? check.outcome : null, id, current.status),
+    db
+      .prepare(
+        `INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, outcome, note)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
+      )
+      .bind(crypto.randomUUID(), id, now, c.var.user.id, current.status, to, check.outcome, extra.note ?? null),
+  ]);
+  if ((update?.meta.changes ?? 0) === 0) return { ok: false, error: "conflict" };
+
+  const transition: JobTransition = { jobId: id, from: current.status, to, outcome: check.outcome, at: now, byUserId: c.var.user.id };
+  for (const listener of c.var.jobListeners) await listener(transition, { db });
+  return { ok: true };
+}
+
+/** Adds a non-status entry (e.g. a Visit change) to a Job's timeline. */
+export async function recordJobNote(c: Ctx, jobId: string, kind: string, note: string) {
+  await c.env.DB.prepare(
+    "INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, note, kind) SELECT ?, ?, ?, ?, status, status, ?, ? FROM job WHERE id = ?",
+  )
+    .bind(crypto.randomUUID(), jobId, c.var.deps.clock.now(), c.var.user.id, note, kind, jobId)
+    .run();
 }

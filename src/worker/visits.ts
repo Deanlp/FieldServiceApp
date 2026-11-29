@@ -1,0 +1,184 @@
+import { Hono } from "hono";
+import type { AppContext } from "./app";
+import { requireRole } from "./auth";
+import { recordJobNote, transitionJob } from "./jobs";
+
+export interface Visit {
+  id: string;
+  jobId: string;
+  technician: { id: string; name: string };
+  date: string;
+  startTime: string;
+  durationMinutes: number;
+  status: string;
+}
+
+export interface OverlapWarning {
+  visitId: string;
+  jobNumber: number;
+  startTime: string;
+  endTime: string;
+}
+
+const DEFAULT_DURATION = 120;
+type VisitRow = { id: string; job_id: string; technician_id: string; technician_name: string; date: string; start_time: string; duration_minutes: number; status: string };
+const VISIT_SELECT = `SELECT v.*, u.name AS technician_name FROM visit v JOIN app_user u ON u.id = v.technician_id`;
+const toVisit = (r: VisitRow): Visit => ({
+  id: r.id,
+  jobId: r.job_id,
+  technician: { id: r.technician_id, name: r.technician_name },
+  date: r.date,
+  startTime: r.start_time,
+  durationMinutes: r.duration_minutes,
+  status: r.status,
+});
+
+class Invalid extends Error {}
+
+function validDate(v: unknown): string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Invalid("invalid_date");
+  const d = new Date(`${v}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new Invalid("invalid_date");
+  return v;
+}
+function validTime(v: unknown): string {
+  if (typeof v !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new Invalid("invalid_time");
+  return v;
+}
+function validDuration(v: unknown): number {
+  if (v === undefined || v === null) return DEFAULT_DURATION;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 15 || v > 12 * 60) throw new Invalid("invalid_duration");
+  return v;
+}
+
+const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function describe(date: string, start: string, techName: string) {
+  const d = new Date(`${date}T00:00:00Z`);
+  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${start} with ${techName}`;
+}
+
+async function technician(db: D1Database, id: unknown) {
+  if (typeof id !== "string") throw new Invalid("technician_required");
+  const t = await db.prepare("SELECT id, name FROM app_user WHERE id = ? AND role = 'technician' AND active = 1").bind(id).first<{ id: string; name: string }>();
+  if (!t) throw new Invalid("technician_required");
+  return t;
+}
+
+async function overlaps(db: D1Database, techId: string, date: string, start: string, duration: number, exceptId: string): Promise<OverlapWarning[]> {
+  const { results } = await db
+    .prepare("SELECT v.id, v.start_time, v.duration_minutes, j.number FROM visit v JOIN job j ON j.id = v.job_id WHERE v.technician_id = ? AND v.date = ? AND v.id != ?")
+    .bind(techId, date, exceptId)
+    .all<{ id: string; start_time: string; duration_minutes: number; number: number }>();
+  const s = minutes(start);
+  const e = s + duration;
+  return results
+    .filter((v) => minutes(v.start_time) < e && s < minutes(v.start_time) + v.duration_minutes)
+    .map((v) => ({ visitId: v.id, jobNumber: v.number, startTime: v.start_time, endTime: hhmm(minutes(v.start_time) + v.duration_minutes) }));
+}
+
+async function loadVisit(db: D1Database, id: string) {
+  const r = await db.prepare(`${VISIT_SELECT} WHERE v.id = ?`).bind(id).first<VisitRow>();
+  return r ? toVisit(r) : null;
+}
+
+/** Routes under /jobs/:id/visits. */
+export function jobVisitRoutes() {
+  const r = new Hono<AppContext>();
+  r.use(requireRole("office"));
+  r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
+
+  r.get("/:jobId/visits", async (c) => {
+    const { results } = await c.env.DB.prepare(`${VISIT_SELECT} WHERE v.job_id = ? ORDER BY v.date, v.start_time`).bind(c.req.param("jobId")).all<VisitRow>();
+    return c.json(results.map(toVisit));
+  });
+
+  r.post("/:jobId/visits", async (c) => {
+    const db = c.env.DB;
+    const jobId = c.req.param("jobId");
+    const job = await db.prepare("SELECT status FROM job WHERE id = ?").bind(jobId).first<{ status: string }>();
+    if (!job) return c.json({ error: "not_found" }, 404);
+    if (job.status === "Closed" || job.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
+
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const tech = await technician(db, b.technicianId);
+    const date = validDate(b.date);
+    const start = validTime(b.startTime);
+    const duration = validDuration(b.durationMinutes);
+
+    const id = crypto.randomUUID();
+    const warnings = await overlaps(db, tech.id, date, start, duration, id);
+    await db
+      .prepare("INSERT INTO visit (id, job_id, technician_id, date, start_time, duration_minutes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(id, jobId, tech.id, date, start, duration, c.var.deps.clock.now(), c.var.user.id)
+      .run();
+    await recordJobNote(c, jobId, "visit", `Visit booked: ${describe(date, start, tech.name)}`);
+    if (job.status === "New" || job.status === "Awaiting parts") await transitionJob(c, jobId, "Scheduled");
+
+    return c.json({ visit: await loadVisit(db, id), warnings }, 201);
+  });
+
+  return r;
+}
+
+/** Routes under /visits and /schedule. */
+export function visitRoutes() {
+  const r = new Hono<AppContext>();
+  r.use(requireRole("office"));
+  r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
+
+  r.patch("/visits/:id", async (c) => {
+    const db = c.env.DB;
+    const before = await loadVisit(db, c.req.param("id"));
+    if (!before) return c.json({ error: "not_found" }, 404);
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const tech = b.technicianId !== undefined ? await technician(db, b.technicianId) : before.technician;
+    const date = b.date !== undefined ? validDate(b.date) : before.date;
+    const start = b.startTime !== undefined ? validTime(b.startTime) : before.startTime;
+    const duration = b.durationMinutes !== undefined ? validDuration(b.durationMinutes) : before.durationMinutes;
+
+    const warnings = await overlaps(db, tech.id, date, start, duration, before.id);
+    await db
+      .prepare("UPDATE visit SET technician_id = ?, date = ?, start_time = ?, duration_minutes = ? WHERE id = ?")
+      .bind(tech.id, date, start, duration, before.id)
+      .run();
+    const was = describe(before.date, before.startTime, before.technician.name);
+    const now = describe(date, start, tech.name);
+    if (was !== now) await recordJobNote(c, before.jobId, "visit", `Visit moved: ${was} → ${now}`);
+    return c.json({ visit: await loadVisit(db, before.id), warnings });
+  });
+
+  r.get("/technicians", async (c) => {
+    const { results } = await c.env.DB.prepare("SELECT id, name FROM app_user WHERE role = 'technician' AND active = 1 ORDER BY name").all();
+    return c.json(results);
+  });
+
+  r.get("/schedule", async (c) => {
+    const from = validDate(c.req.query("from"));
+    const to = validDate(c.req.query("to"));
+    const db = c.env.DB;
+    const [techs, visits] = await db.batch([
+      db.prepare("SELECT id, name FROM app_user WHERE role = 'technician' AND active = 1 ORDER BY name"),
+      db
+        .prepare(
+          `SELECT v.id, v.job_id, v.technician_id, v.date, v.start_time, v.duration_minutes, v.status,
+                  j.number, j.service_suburb, j.appliance_type, cu.name AS customer_name
+           FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
+           WHERE v.date BETWEEN ? AND ? ORDER BY v.date, v.start_time`,
+        )
+        .bind(from, to),
+    ]);
+    return c.json({
+      technicians: techs!.results,
+      visits: (visits!.results as Record<string, any>[]).map((v) => ({
+        id: v.id, jobId: v.job_id, technicianId: v.technician_id, date: v.date, startTime: v.start_time,
+        durationMinutes: v.duration_minutes, status: v.status, jobNumber: v.number, customerName: v.customer_name,
+        suburb: v.service_suburb, applianceType: v.appliance_type,
+      })),
+    });
+  });
+
+  return r;
+}

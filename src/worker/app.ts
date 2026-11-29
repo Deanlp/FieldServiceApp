@@ -6,6 +6,7 @@ import { contactRoutes } from "./contacts";
 import { jobRoutes, type JobTransitionListener } from "./jobs";
 import { picklistRoutes } from "./picklists";
 import { userRoutes } from "./users";
+import { jobVisitRoutes, visitRoutes } from "./visits";
 
 export interface Clock {
   now(): number;
@@ -43,7 +44,9 @@ export function createApp(deps: Deps) {
   app.get("/me", (c) => c.json(c.var.user));
   app.route("/users", userRoutes());
   app.route("/contacts", contactRoutes());
+  app.route("/jobs", jobVisitRoutes());
   app.route("/jobs", jobRoutes());
+  app.route("/", visitRoutes());
   app.route("/picklists", picklistRoutes());
 
   app.notFound((c) => c.json({ error: "not_found" }, 404));

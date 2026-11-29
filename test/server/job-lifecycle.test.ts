@@ -147,9 +147,9 @@ describe("the timeline", () => {
 
     const t0 = job.createdAt;
     expect(res.body).toEqual([
-      { at: t0, by: "Owner", from: null, to: "New", outcome: null, note: null },
-      { at: t0 + 5 * 60_000, by: "Owner", from: "New", to: "Scheduled", outcome: null, note: null },
-      { at: t0 + 10 * 60_000, by: "Owner", from: "Scheduled", to: "Cancelled", outcome: "Cancelled", note: "Customer cancelled" },
+      { kind: "status", at: t0, by: "Owner", from: null, to: "New", outcome: null, note: null },
+      { kind: "status", at: t0 + 5 * 60_000, by: "Owner", from: "New", to: "Scheduled", outcome: null, note: null },
+      { kind: "status", at: t0 + 10 * 60_000, by: "Owner", from: "Scheduled", to: "Cancelled", outcome: "Cancelled", note: "Customer cancelled" },
     ]);
   });
 });

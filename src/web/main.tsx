@@ -3,13 +3,14 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, type User } from "./api";
 import { Contacts } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
+import { Board } from "./Schedule";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
 import "./styles.css";
 
 function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [tab, setTab] = useState<"jobs" | "contacts" | "users">("jobs");
+  const [tab, setTab] = useState<"jobs" | "board" | "contacts" | "users">("jobs");
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
 
@@ -43,6 +44,7 @@ function App() {
         <>
           <nav className="tabs">
             <button className={tab === "jobs" ? "" : "secondary"} onClick={() => { setTab("jobs"); setOpenJob(null); }}>Jobs</button>
+            <button className={tab === "board" ? "" : "secondary"} onClick={() => { setTab("board"); setOpenJob(null); }}>Board</button>
             <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
             {user.isOwner && <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>}
           </nav>
@@ -50,8 +52,10 @@ function App() {
             <Users me={user} />
           ) : tab === "contacts" ? (
             <Contacts />
+          ) : tab === "board" && !openJob ? (
+            <Board onOpenJob={setOpenJob} />
           ) : openJob ? (
-            <JobView id={openJob} onBack={() => setOpenJob(null)} onOpenContact={() => setTab("contacts")} />
+            <JobView key={openJob} id={openJob} onBack={() => setOpenJob(null)} onOpenContact={() => setTab("contacts")} />
           ) : (
             <JobList onOpen={setOpenJob} />
           )}

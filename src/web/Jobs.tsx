@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api";
 import type { Contact } from "./Contacts";
+import { JobVisits } from "./Schedule";
 
 export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
 type Picklists = { applianceType: string[]; brand: string[]; faultCategory: string[] };
@@ -28,10 +29,11 @@ export interface Job {
 }
 
 interface TimelineEntry {
+  kind: "status" | "visit";
   at: number;
   by: string;
   from: string | null;
-  to: string;
+  to: string | null;
   outcome: string | null;
   note: string | null;
 }
@@ -352,16 +354,23 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         </p>
         {a.purchaseDate && <p className="muted small">Purchased {a.purchaseDate}</p>}
       </div>
+      <JobVisits jobId={job.id} open={job.nextStatuses.length > 0} onChanged={load} />
       <h3>Timeline</h3>
       <ol className="timeline">
         {timeline.map((e, i) => (
           <li key={i}>
             <span className="muted small">{when(e.at)} · {e.by}</span>
-            <div>
-              {e.from ? `${e.from} → ${e.to}` : `Created as ${e.to}`}
-              {e.outcome && e.outcome !== "Cancelled" ? ` (${e.outcome})` : ""}
-            </div>
-            {e.note && <div className="muted small">{e.note}</div>}
+            {e.kind === "status" ? (
+              <>
+                <div>
+                  {e.from ? `${e.from} → ${e.to}` : `Created as ${e.to}`}
+                  {e.outcome && e.outcome !== "Cancelled" ? ` (${e.outcome})` : ""}
+                </div>
+                {e.note && <div className="muted small">{e.note}</div>}
+              </>
+            ) : (
+              <div>{e.note}</div>
+            )}
           </li>
         ))}
       </ol>
