@@ -5,6 +5,7 @@ import { Contacts } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
 import { AwaitingParts } from "./Parts";
 import { Board } from "./Schedule";
+import { StatsView } from "./Stats";
 import { TechDay } from "./TechDay";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
@@ -12,7 +13,7 @@ import "./styles.css";
 
 function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [tab, setTab] = useState<"jobs" | "board" | "parts" | "contacts" | "users">("jobs");
+  const [tab, setTab] = useState<"jobs" | "board" | "parts" | "contacts" | "stats" | "users">("jobs");
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
 
@@ -49,12 +50,15 @@ function App() {
             <button className={tab === "board" ? "" : "secondary"} onClick={() => { setTab("board"); setOpenJob(null); }}>Board</button>
             <button className={tab === "parts" ? "" : "secondary"} onClick={() => { setTab("parts"); setOpenJob(null); }}>Parts</button>
             <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
+            <button className={tab === "stats" ? "" : "secondary"} onClick={() => setTab("stats")}>Stats</button>
             {user.isOwner && <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>}
           </nav>
           {tab === "users" && user.isOwner ? (
             <Users me={user} />
           ) : tab === "contacts" ? (
             <Contacts />
+          ) : tab === "stats" ? (
+            <StatsView />
           ) : tab === "board" && !openJob ? (
             <Board onOpenJob={setOpenJob} />
           ) : tab === "parts" && !openJob ? (

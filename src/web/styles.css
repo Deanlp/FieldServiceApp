@@ -107,3 +107,13 @@ button.danger { color: var(--danger); }
 .list li.ready { border-color: #2e7d5b; border-width: 2px; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .row-actions button { min-height: 40px; padding: 0 12px; }
+.row.between { justify-content: space-between; align-items: center; }
+.row.between > * { flex: 0 0 auto; }
+a.csv { font-weight: 600; color: var(--brand); text-decoration: none; padding: 8px 4px; }
+table.stats { width: 100%; border-collapse: collapse; }
+table.stats th, table.stats td { padding: 8px 4px; border-top: 1px solid var(--border); text-align: left; vertical-align: top; }
+table.stats th { font-size: 0.8rem; color: var(--muted); border-top: 0; }
+table.stats .num { text-align: right; white-space: nowrap; width: 4.5rem; }
+table.stats .bar { display: block; height: 6px; margin-top: 4px; border-radius: 3px; background: var(--brand); opacity: 0.55; }
+table.stats tr.pick { cursor: pointer; }
+table.stats tr.pick:hover td { background: color-mix(in srgb, var(--brand) 8%, var(--surface)); }

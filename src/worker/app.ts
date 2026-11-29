@@ -8,6 +8,7 @@ import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
 import { photoRoutes } from "./photos";
+import { statsRoutes } from "./stats";
 import { userRoutes } from "./users";
 import { jobVisitRoutes, visitRoutes } from "./visits";
 
@@ -48,6 +49,7 @@ export function createApp(deps: Deps) {
   app.route("/users", userRoutes());
   app.route("/my", myRoutes());
   app.route("/photos", photoRoutes());
+  app.route("/stats", statsRoutes());
   app.route("/contacts", contactRoutes());
   app.route("/jobs", jobVisitRoutes());
   app.route("/jobs", jobPartRoutes());
