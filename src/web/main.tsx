@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, ApiError, type User } from "./api";
 import { Contacts } from "./Contacts";
@@ -6,6 +6,7 @@ import { JobList, JobView } from "./Jobs";
 import { AwaitingParts } from "./Parts";
 import { Board } from "./Schedule";
 import { StatsView } from "./Stats";
+const LiveView = lazy(() => import("./Live"));
 import { TechDay } from "./TechDay";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
@@ -13,7 +14,7 @@ import "./styles.css";
 
 function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [tab, setTab] = useState<"jobs" | "board" | "parts" | "contacts" | "stats" | "users">("jobs");
+  const [tab, setTab] = useState<"jobs" | "board" | "live" | "parts" | "contacts" | "stats" | "users">("jobs");
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
 
@@ -48,6 +49,7 @@ function App() {
           <nav className="tabs">
             <button className={tab === "jobs" ? "" : "secondary"} onClick={() => { setTab("jobs"); setOpenJob(null); }}>Jobs</button>
             <button className={tab === "board" ? "" : "secondary"} onClick={() => { setTab("board"); setOpenJob(null); }}>Board</button>
+            <button className={tab === "live" ? "" : "secondary"} onClick={() => { setTab("live"); setOpenJob(null); }}>Live</button>
             <button className={tab === "parts" ? "" : "secondary"} onClick={() => { setTab("parts"); setOpenJob(null); }}>Parts</button>
             <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
             <button className={tab === "stats" ? "" : "secondary"} onClick={() => setTab("stats")}>Stats</button>
@@ -61,6 +63,10 @@ function App() {
             <StatsView />
           ) : tab === "board" && !openJob ? (
             <Board onOpenJob={setOpenJob} />
+          ) : tab === "live" && !openJob ? (
+            <Suspense fallback={<p className="muted">Loading map…</p>}>
+              <LiveView onOpenJob={(id) => setOpenJob(id)} />
+            </Suspense>
           ) : tab === "parts" && !openJob ? (
             <AwaitingParts onOpenJob={setOpenJob} />
           ) : openJob ? (

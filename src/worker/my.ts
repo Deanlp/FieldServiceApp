@@ -43,6 +43,15 @@ async function ownVisit(db: D1Database, visitId: string, userId: string) {
     .first<{ id: string; job_id: string; date: string; start_time: string; status: string; technician_name: string }>();
 }
 
+function savePosition(db: D1Database, visitId: string, loc: { lat: number; lng: number; accuracy: number | null }, at: number) {
+  return db
+    .prepare(
+      `INSERT INTO visit_position (visit_id, lat, lng, accuracy_meters, at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (visit_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, accuracy_meters = excluded.accuracy_meters, at = excluded.at`,
+    )
+    .bind(visitId, loc.lat, loc.lng, loc.accuracy, at);
+}
+
 async function statusState(db: D1Database, visitId: string, status: string, now: number) {
   const stamps: Stamp[] = (await stampsFor(db, [visitId])).get(visitId) ?? [];
   const last = stamps[stamps.length - 1];
@@ -107,6 +116,8 @@ export function myRoutes() {
       db
         .prepare("INSERT INTO visit_stamp (id, visit_id, status, at, lat, lng, accuracy_meters) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(crypto.randomUUID(), visit.id, to, now, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null),
+      // On the way: the tap's location is the first live position. Arrived: it is deleted.
+      to === "On my way" && loc ? savePosition(db, visit.id, loc, now) : db.prepare("DELETE FROM visit_position WHERE visit_id = ?").bind(visit.id),
     ]);
     const slot = `${describeSlot(visit.date, visit.start_time)} Visit`;
     const who = visit.technician_name;
@@ -201,6 +212,23 @@ export function myRoutes() {
     return c.json({ ok: true });
   });
 
+  r.post("/visits/:id/position", async (c) => {
+    const db = c.env.DB;
+    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
+    if (!visit) return c.json({ error: "not_found" }, 404);
+    if (visit.status !== "On my way") return c.json({ error: "not_on_the_way" }, 400);
+    let loc;
+    try {
+      loc = parseLocation(await c.req.json().catch(() => null));
+    } catch (e) {
+      if (e instanceof Invalid) return c.json({ error: e.message }, 400);
+      throw e;
+    }
+    if (!loc) return c.json({ error: "invalid_location" }, 400);
+    await savePosition(db, visit.id, loc, c.var.deps.clock.now()).run();
+    return c.json({ ok: true });
+  });
+
   r.post("/visits/:id/undo", async (c) => {
     const db = c.env.DB;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
@@ -214,6 +242,7 @@ export function myRoutes() {
     await db.batch([
       db.prepare("DELETE FROM visit_stamp WHERE visit_id = ? AND at = ? AND status = ?").bind(visit.id, last.at, last.status),
       db.prepare("UPDATE visit SET status = ? WHERE id = ?").bind(back, visit.id),
+      db.prepare("DELETE FROM visit_position WHERE visit_id = ?").bind(visit.id),
     ]);
     await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} undid a tap: back to ${back} (${describeSlot(visit.date, visit.start_time)} Visit)`);
     return c.json(await statusState(db, visit.id, back, now));

@@ -117,3 +117,8 @@ table.stats .num { text-align: right; white-space: nowrap; width: 4.5rem; }
 table.stats .bar { display: block; height: 6px; margin-top: 4px; border-radius: 3px; background: var(--brand); opacity: 0.55; }
 table.stats tr.pick { cursor: pointer; }
 table.stats tr.pick:hover td { background: color-mix(in srgb, var(--brand) 8%, var(--surface)); }
+.live-map { height: min(55vh, 28rem); min-height: 16rem; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; z-index: 0; }
+.small.stale { color: var(--danger); }
+a.button { display: inline-flex; align-items: center; min-height: 40px; padding: 0 12px; border-radius: 8px; font-weight: 600; text-decoration: none; }
+a.button.secondary { color: var(--brand); border: 1px solid var(--border); }
+.leaflet-tooltip { font-weight: 600; }

@@ -59,20 +59,57 @@ const displayPhone = (e164: string) => {
   return `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`;
 };
 
+/**
+ * While a Visit is "On my way" and the app is open, sends the phone's position to the office every 45 seconds.
+ * Stops by itself when the Visit moves on. Nothing is sent at any other time.
+ */
+function usePositionReporter(visitId: string | null) {
+  useEffect(() => {
+    if (!visitId) return;
+    let stopped = false;
+    const send = async () => {
+      if (document.visibilityState !== "visible") return;
+      const loc = await currentLocation(0); // always a fresh fix, never a cached one
+      if (stopped || !loc) return;
+      api("POST", `/my/visits/${visitId}/position`, loc).catch(() => {});
+    };
+    const t = setInterval(send, 45_000);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+    };
+  }, [visitId]);
+}
+
 export function TechDay() {
   const [date, setDate] = useState(todayInCapeTown());
   const [visits, setVisits] = useState<DayVisit[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [onTheWay, setOnTheWay] = useState<string | null>(null);
+  usePositionReporter(onTheWay);
 
   useEffect(() => {
     if (open) return;
     setVisits(null);
     setFailed(false);
-    api<DayVisit[]>("GET", `/my/visits?date=${date}`).then(setVisits).catch(() => setFailed(true));
+    api<DayVisit[]>("GET", `/my/visits?date=${date}`)
+      .then((v) => {
+        setVisits(v);
+        // Picks up a Visit already on the way when the app is reopened.
+        if (date === todayInCapeTown()) setOnTheWay(v.find((x) => x.status === "On my way")?.id ?? null);
+      })
+      .catch(() => setFailed(true));
   }, [date, open]);
 
-  if (open) return <VisitDetailView id={open} onBack={() => setOpen(null)} />;
+  if (open)
+    return (
+      <VisitDetailView
+        id={open}
+        onBack={() => setOpen(null)}
+        onStatus={(id, status) => setOnTheWay((cur) => (status === "On my way" ? id : cur === id ? null : cur))}
+      />
+    );
 
   const next = visits?.find((v) => v.status !== "Done");
   return (
@@ -118,13 +155,13 @@ const noticeSeen = () => {
 };
 
 /** The phone's location at this moment, or null if denied, unavailable or too slow. Only ever called on a tap. */
-function currentLocation(): Promise<{ lat: number; lng: number; accuracyMeters: number } | null> {
+function currentLocation(maximumAge = 15000): Promise<{ lat: number; lng: number; accuracyMeters: number } | null> {
   return new Promise((resolve) => {
     if (!("geolocation" in navigator)) return resolve(null);
     navigator.geolocation.getCurrentPosition(
       (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyMeters: p.coords.accuracy }),
       () => resolve(null),
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 15000 },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge },
     );
   });
 }
@@ -201,12 +238,13 @@ function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (p
       {v.canUndo && (
         <button className="link" disabled={busy} onClick={undo}>Tapped by mistake? Undo</button>
       )}
+      {v.status === "On my way" && <p className="muted small">📍 Sharing your location with the office until you tap "I'm on site".</p>}
       {message && <p className="muted small" role="status">{message}</p>}
     </div>
   );
 }
 
-function VisitDetailView({ id, onBack }: { id: string; onBack: () => void }) {
+function VisitDetailView({ id, onBack, onStatus }: { id: string; onBack: () => void; onStatus: (id: string, status: string) => void }) {
   const [v, setV] = useState<VisitDetail | null>(null);
   const [failed, setFailed] = useState(false);
   const [finishing, setFinishing] = useState(false);
@@ -243,7 +281,14 @@ function VisitDetailView({ id, onBack }: { id: string; onBack: () => void }) {
       <div className="card stack">
         <h2>{v.startTime}–{endTime(v.startTime, v.durationMinutes)} · Job {v.jobNumber}</h2>
         <p className="muted small">{dayLabel(v.date)} · {v.status}</p>
-        <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} onFinish={() => setFinishing(true)} />
+        <StatusButtons
+          v={v}
+          onChange={(patch) => {
+            setV({ ...v, ...patch });
+            if (patch.status) onStatus(v.id, patch.status);
+          }}
+          onFinish={() => setFinishing(true)}
+        />
         <p><strong>{v.customer.name}</strong></p>
         {v.customer.phones.map((p) => (
           <a key={p} className="action-link" href={`tel:${p}`}>📞 {displayPhone(p)}</a>

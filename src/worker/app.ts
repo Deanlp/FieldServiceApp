@@ -4,6 +4,7 @@ import { authRoutes, requireUser, type User } from "./auth";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
 import { jobRoutes, type JobTransitionListener } from "./jobs";
+import { liveRoutes } from "./live";
 import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
@@ -55,6 +56,7 @@ export function createApp(deps: Deps) {
   app.route("/jobs", jobPartRoutes());
   app.route("/jobs", jobRoutes());
   app.route("/", visitRoutes());
+  app.route("/", liveRoutes());
   app.route("/", partRoutes());
   app.route("/picklists", picklistRoutes());
 

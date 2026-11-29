@@ -161,7 +161,8 @@ export function visitRoutes() {
     const db = c.env.DB;
     const before = await loadVisit(db, c.req.param("id"));
     if (!before) return c.json({ error: "not_found" }, 404);
-    if (before.status === "Done") return c.json({ error: "visit_not_editable" }, 400);
+    // Once the Technician has set off, the Visit and its stamps belong to them; only a Scheduled Visit can be moved.
+    if (before.status !== "Scheduled") return c.json({ error: "visit_not_editable" }, 400);
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const tech = b.technicianId !== undefined ? await technician(db, b.technicianId) : before.technician;
     const date = b.date !== undefined ? validDate(b.date) : before.date;
