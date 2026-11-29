@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { checkTransition, isFinal, nextStatuses } from "../domain/job-lifecycle";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import { canonicalPicklistValue } from "./picklists";
@@ -26,8 +27,21 @@ export interface Job {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
+  outcome: string | null;
+  nextStatuses: string[];
   createdAt: number;
 }
+
+/** Sent to listeners after every status change (Partner Updates, claim readiness and invoicing hook in here). */
+export interface JobTransition {
+  jobId: string;
+  from: string | null;
+  to: string;
+  outcome: string | null;
+  at: number;
+  byUserId: string;
+}
+export type JobTransitionListener = (t: JobTransition, ctx: { db: D1Database }) => Promise<void>;
 
 class Invalid extends Error {}
 const fail = (code: string): never => {
@@ -57,7 +71,7 @@ type JobRow = Record<string, unknown> & {
   partner_id: string | null; partner_name: string | null; service_line: string; service_suburb: string; lead_channel: LeadChannel;
   partner_reference: string | null; payer_reference: string | null; warranty: number; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
-  created_at: number;
+  outcome: string | null; created_at: number;
 };
 
 const toJob = (r: JobRow): Job => ({
@@ -75,6 +89,8 @@ const toJob = (r: JobRow): Job => ({
   appliance: { type: r.appliance_type, brand: r.brand, model: r.model, serialNumber: r.serial_number, purchaseDate: r.purchase_date },
   reportedFault: r.reported_fault,
   faultCategory: r.fault_category,
+  outcome: r.outcome,
+  nextStatuses: nextStatuses(r.status, r.warranty === 1),
   createdAt: r.created_at,
 });
 
@@ -121,7 +137,9 @@ export function jobRoutes() {
     const purchaseDate = isoDate(a.purchaseDate);
 
     const id = crypto.randomUUID();
-    await db
+    const now = c.var.deps.clock.now();
+    await db.batch([
+      db
       .prepare(
         `INSERT INTO job (id, number, status, customer_id, payer_id, partner_id, service_line, service_suburb, lead_channel,
            partner_reference, payer_reference, warranty, appliance_type, brand, model, serial_number, purchase_date,
@@ -131,15 +149,83 @@ export function jobRoutes() {
       .bind(
         id, customer.id, payer.id, partnerId, line, suburb, leadChannel, text(b.partnerReference), text(b.payerReference),
         b.warranty === true ? 1 : 0, type, brand, upper(a.model), upper(a.serialNumber), purchaseDate, reportedFault, faultCategory,
-        c.var.deps.clock.now(), c.var.user.id,
-      )
-      .run();
+        now, c.var.user.id,
+      ),
+      db.prepare("INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status) VALUES (?, ?, ?, ?, NULL, 'New')").bind(
+        crypto.randomUUID(), id, now, c.var.user.id,
+      ),
+    ]);
     return c.json(await loadJob(db, id), 201);
+  });
+
+  r.get("/", async (c) => {
+    const statuses = c.req.queries("status") ?? [];
+    const open = c.req.query("open") === "true";
+    const where: string[] = [];
+    const binds: unknown[] = [];
+    if (statuses.length) {
+      where.push(`j.status IN (${statuses.map(() => "?").join(",")})`);
+      binds.push(...statuses);
+    }
+    if (open) where.push("j.status NOT IN ('Closed', 'Cancelled')");
+    const { results } = await c.env.DB.prepare(
+      `SELECT j.id, j.number, j.status, j.warranty, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name
+       FROM job j JOIN contact cu ON cu.id = j.customer_id
+       ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY j.number DESC LIMIT 200`,
+    )
+      .bind(...binds)
+      .all<{ id: string; number: number; status: string; warranty: number; appliance_type: string; reported_fault: string; service_suburb: string; created_at: number; customer_name: string }>();
+    return c.json(
+      results.map((j) => ({
+        id: j.id, number: j.number, status: j.status, warranty: j.warranty === 1, applianceType: j.appliance_type,
+        reportedFault: j.reported_fault, serviceSuburb: j.service_suburb, customerName: j.customer_name, createdAt: j.created_at,
+      })),
+    );
   });
 
   r.get("/:id", async (c) => {
     const job = await loadJob(c.env.DB, c.req.param("id"));
     return job ? c.json(job) : c.json({ error: "not_found" }, 404);
+  });
+
+  r.post("/:id/transition", async (c) => {
+    const db = c.env.DB;
+    const id = c.req.param("id");
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; outcome?: unknown; note?: unknown };
+    const current = await db.prepare("SELECT status, warranty FROM job WHERE id = ?").bind(id).first<{ status: string; warranty: number }>();
+    if (!current) return c.json({ error: "not_found" }, 404);
+
+    const to = typeof b.to === "string" ? b.to : "";
+    const check = checkTransition(current.status, to, current.warranty === 1, b.outcome);
+    if (!check.ok) return c.json({ error: check.error }, 400);
+
+    const now = c.var.deps.clock.now();
+    const note = text(b.note);
+    // Guard on the current status so two people moving the same Job at once can't both win.
+    const [update] = await db.batch([
+      db.prepare("UPDATE job SET status = ?, outcome = ? WHERE id = ? AND status = ?").bind(to, isFinal(to) ? check.outcome : null, id, current.status),
+      db
+        .prepare(
+          `INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, outcome, note)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
+        )
+        .bind(crypto.randomUUID(), id, now, c.var.user.id, current.status, to, check.outcome, note),
+    ]);
+    if ((update?.meta.changes ?? 0) === 0) return c.json({ error: "transition_not_allowed" }, 409);
+
+    const transition: JobTransition = { jobId: id, from: current.status, to, outcome: check.outcome, at: now, byUserId: c.var.user.id };
+    for (const listener of c.var.jobListeners) await listener(transition, { db });
+    return c.json(await loadJob(db, id));
+  });
+
+  r.get("/:id/timeline", async (c) => {
+    const { results } = await c.env.DB.prepare(
+      `SELECT e.at, u.name AS by_name, e.from_status, e.to_status, e.outcome, e.note
+       FROM job_event e JOIN app_user u ON u.id = e.by_user WHERE e.job_id = ? ORDER BY e.at, e.rowid`,
+    )
+      .bind(c.req.param("id"))
+      .all<{ at: number; by_name: string; from_status: string | null; to_status: string; outcome: string | null; note: string | null }>();
+    return c.json(results.map((e) => ({ at: e.at, by: e.by_name, from: e.from_status, to: e.to_status, outcome: e.outcome, note: e.note })));
   });
 
   return r;

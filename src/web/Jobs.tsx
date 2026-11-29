@@ -22,8 +22,35 @@ export interface Job {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
+  outcome: string | null;
+  nextStatuses: string[];
   createdAt: number;
 }
+
+interface TimelineEntry {
+  at: number;
+  by: string;
+  from: string | null;
+  to: string;
+  outcome: string | null;
+  note: string | null;
+}
+
+interface JobSummary {
+  id: string;
+  number: number;
+  status: string;
+  warranty: boolean;
+  applianceType: string;
+  reportedFault: string;
+  serviceSuburb: string;
+  customerName: string;
+  createdAt: number;
+}
+
+const CLOSING_OUTCOMES = ["Repaired", "Beyond economic repair", "Quote declined"];
+const when = (ms: number) =>
+  new Date(ms).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Johannesburg" });
 
 export interface ContactJob {
   id: string;
@@ -254,10 +281,29 @@ function PayerPicker({ payer, customer, onChange }: { payer: Contact; customer: 
 
 export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () => void; onOpenContact: (id: string) => void }) {
   const [job, setJob] = useState<Job | null>(null);
-  useEffect(() => {
+  const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [closing, setClosing] = useState<"Closed" | "Cancelled" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () => {
     api<Job>("GET", `/jobs/${id}`).then(setJob);
-  }, [id]);
+    api<TimelineEntry[]>("GET", `/jobs/${id}/timeline`).then(setTimeline);
+  };
+  useEffect(load, [id]);
+
+  async function move(to: string, extra: { outcome?: string; note?: string } = {}) {
+    setError(null);
+    try {
+      setJob(await api<Job>("POST", `/jobs/${id}/transition`, { to, ...extra }));
+      setClosing(null);
+      api<TimelineEntry[]>("GET", `/jobs/${id}/timeline`).then(setTimeline);
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === "outcome_required" ? "Choose an outcome." : "That move isn't allowed from here. Refresh and try again.");
+    }
+  }
+
   if (!job) return <p className="muted">Loading…</p>;
+  const moves = job.nextStatuses.filter((s) => s !== "Closed" && s !== "Cancelled");
   const a = job.appliance;
   return (
     <section className="stack">
@@ -274,7 +320,22 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         </p>
         <p>{job.reportedFault}</p>
         {job.faultCategory && <p className="muted small">Fault category: {job.faultCategory}</p>}
+        {job.outcome && <p><strong>Outcome:</strong> {job.outcome}</p>}
       </div>
+      {job.nextStatuses.length > 0 && (
+        <div className="card stack">
+          <h3>Move to</h3>
+          <div className="chips">
+            {moves.map((s) => (
+              <button key={s} className="secondary" onClick={() => move(s)}>{s}</button>
+            ))}
+            {job.nextStatuses.includes("Closed") && <button className="secondary" onClick={() => setClosing("Closed")}>Close…</button>}
+            <button className="secondary danger" onClick={() => setClosing("Cancelled")}>Cancel Job…</button>
+          </div>
+          {closing && <CloseForm kind={closing} fromStatus={job.status} onCancel={() => setClosing(null)} onConfirm={(outcome, note) => move(closing, { outcome, note })} />}
+          {error && <p className="error" role="alert">{error}</p>}
+        </div>
+      )}
       <div className="card stack">
         <p>
           <strong>Customer:</strong> <button className="link inline" onClick={() => onOpenContact(job.customer.id)}>{job.customer.name}</button>
@@ -291,6 +352,94 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         </p>
         {a.purchaseDate && <p className="muted small">Purchased {a.purchaseDate}</p>}
       </div>
+      <h3>Timeline</h3>
+      <ol className="timeline">
+        {timeline.map((e, i) => (
+          <li key={i}>
+            <span className="muted small">{when(e.at)} · {e.by}</span>
+            <div>
+              {e.from ? `${e.from} → ${e.to}` : `Created as ${e.to}`}
+              {e.outcome && e.outcome !== "Cancelled" ? ` (${e.outcome})` : ""}
+            </div>
+            {e.note && <div className="muted small">{e.note}</div>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function CloseForm({
+  kind, fromStatus, onCancel, onConfirm,
+}: { kind: "Closed" | "Cancelled"; fromStatus: string; onCancel: () => void; onConfirm: (outcome: string | undefined, note: string) => void }) {
+  const repairedAllowed = fromStatus === "Invoiced" || fromStatus === "Claimed";
+  const options = CLOSING_OUTCOMES.filter((o) => o !== "Repaired" || repairedAllowed);
+  const [outcome, setOutcome] = useState(options[0] ?? "");
+  const [note, setNote] = useState("");
+  return (
+    <div className="stack">
+      {kind === "Closed" && (
+        <label>
+          Outcome
+          <select value={outcome} onChange={(e) => setOutcome(e.target.value)}>
+            {options.map((o) => <option key={o}>{o}</option>)}
+          </select>
+        </label>
+      )}
+      <label>
+        Note {kind === "Cancelled" ? "(why is it cancelled?)" : "(optional)"}
+        <input value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      <div className="row">
+        <button className="secondary" onClick={onCancel}>Back</button>
+        <button onClick={() => onConfirm(kind === "Closed" ? outcome : undefined, note)}>{kind === "Closed" ? "Close Job" : "Cancel Job"}</button>
+      </div>
+    </div>
+  );
+}
+
+const FILTERS: { label: string; query: string }[] = [
+  { label: "Open", query: "open=true" },
+  { label: "New", query: "status=New" },
+  { label: "Scheduled", query: "status=Scheduled" },
+  { label: "Waiting", query: "status=Awaiting%20quote%20approval&status=Awaiting%20parts" },
+  { label: "To bill", query: "status=Ready%20to%20invoice&status=Ready%20to%20claim" },
+  { label: "All", query: "" },
+];
+
+export function JobList({ onOpen }: { onOpen: (id: string) => void }) {
+  const [filter, setFilter] = useState(FILTERS[0]!);
+  const [jobs, setJobs] = useState<JobSummary[] | null>(null);
+  useEffect(() => {
+    setJobs(null);
+    api<JobSummary[]>("GET", `/jobs${filter.query ? `?${filter.query}` : ""}`).then(setJobs);
+  }, [filter]);
+  return (
+    <section className="stack">
+      <div className="chips">
+        {FILTERS.map((f) => (
+          <button key={f.label} className={f === filter ? "" : "secondary"} onClick={() => setFilter(f)}>{f.label}</button>
+        ))}
+      </div>
+      {jobs === null ? (
+        <p className="muted">Loading…</p>
+      ) : jobs.length === 0 ? (
+        <p className="muted">No Jobs here.</p>
+      ) : (
+        <ul className="list">
+          {jobs.map((j) => (
+            <li key={j.id} className="clickable" onClick={() => onOpen(j.id)}>
+              <div>
+                <strong>Job {j.number}</strong> <span className="tag">{j.status}</span>
+                {j.warranty && <span className="tag">Warranty</span>}
+                <div className="muted small">
+                  {j.customerName} · {j.serviceSuburb} · {j.applianceType} · {j.reportedFault}
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

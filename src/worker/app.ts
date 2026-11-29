@@ -3,7 +3,7 @@ import type { Adapters } from "./adapters";
 import { authRoutes, requireUser, type User } from "./auth";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
-import { jobRoutes } from "./jobs";
+import { jobRoutes, type JobTransitionListener } from "./jobs";
 import { picklistRoutes } from "./picklists";
 import { userRoutes } from "./users";
 
@@ -14,14 +14,18 @@ export interface Clock {
 /** Everything the API depends on from outside: adapters for other systems, and the clock. */
 export type Deps = Adapters & { clock: Clock };
 
-export type AppContext = { Bindings: Env; Variables: { deps: Deps; user: User } };
+export type AppContext = { Bindings: Env; Variables: { deps: Deps; user: User; jobListeners: JobTransitionListener[] } };
 
 /** Builds the API. Dependencies are passed in so tests can use recording fakes and a fixed clock. */
 export function createApp(deps: Deps) {
   const app = new Hono<AppContext>().basePath("/api");
 
+  // Modules that react to Job status changes register here (Partner Updates, claim readiness, ...).
+  const jobListeners: JobTransitionListener[] = [];
+
   app.use(async (c, next) => {
     c.set("deps", deps);
+    c.set("jobListeners", jobListeners);
     await next();
   });
 

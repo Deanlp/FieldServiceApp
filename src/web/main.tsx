@@ -2,13 +2,15 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, ApiError, type User } from "./api";
 import { Contacts } from "./Contacts";
+import { JobList, JobView } from "./Jobs";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
 import "./styles.css";
 
 function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [tab, setTab] = useState<"contacts" | "users">("contacts");
+  const [tab, setTab] = useState<"jobs" | "contacts" | "users">("jobs");
+  const [openJob, setOpenJob] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
 
   useEffect(() => {
@@ -39,13 +41,20 @@ function App() {
       </header>
       {user.role === "office" ? (
         <>
-          {user.isOwner && (
-            <nav className="tabs">
-              <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
-              <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>
-            </nav>
+          <nav className="tabs">
+            <button className={tab === "jobs" ? "" : "secondary"} onClick={() => { setTab("jobs"); setOpenJob(null); }}>Jobs</button>
+            <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
+            {user.isOwner && <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>}
+          </nav>
+          {tab === "users" && user.isOwner ? (
+            <Users me={user} />
+          ) : tab === "contacts" ? (
+            <Contacts />
+          ) : openJob ? (
+            <JobView id={openJob} onBack={() => setOpenJob(null)} onOpenContact={() => setTab("contacts")} />
+          ) : (
+            <JobList onOpen={setOpenJob} />
           )}
-          {tab === "users" && user.isOwner ? <Users me={user} /> : <Contacts />}
         </>
       ) : (
         <p className="muted">Your jobs will appear here.</p>

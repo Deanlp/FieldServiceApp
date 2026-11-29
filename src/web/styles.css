@@ -68,3 +68,6 @@ legend { font-weight: 600; font-size: 0.9rem; margin-bottom: 4px; }
 .chips button { flex: 0 0 auto; min-height: 44px; }
 .row label { flex: 1; min-width: 0; }
 @media (max-width: 420px) { .row:has(label) { flex-direction: column; } }
+button.danger { color: var(--danger); }
+.timeline { list-style: none; margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+.timeline li { padding-left: 8px; }
