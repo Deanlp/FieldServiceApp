@@ -100,3 +100,10 @@ button.danger { color: var(--danger); }
 .part-row input { min-width: 0; padding: 10px; }
 .part-row button { padding: 0; }
 @media (max-width: 420px) { .part-row { grid-template-columns: 1fr 4.2rem 2.5rem; } .part-row input[placeholder="Description"] { grid-column: 1 / -1; order: 5; } }
+.tag.good { background: #2e7d5b; color: #fff; }
+.tag.bad { background: #b3261e; color: #fff; }
+.banner { background: color-mix(in srgb, #2e7d5b 16%, var(--surface)); border: 1px solid #2e7d5b; border-radius: 12px; padding: 12px; font-weight: 600; }
+.list li.overdue { border-color: var(--danger); border-width: 2px; }
+.list li.ready { border-color: #2e7d5b; border-width: 2px; }
+.row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.row-actions button { min-height: 40px; padding: 0 12px; }

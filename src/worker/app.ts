@@ -4,6 +4,7 @@ import { authRoutes, requireUser, type User } from "./auth";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
 import { jobRoutes, type JobTransitionListener } from "./jobs";
+import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
 import { photoRoutes } from "./photos";
@@ -49,8 +50,10 @@ export function createApp(deps: Deps) {
   app.route("/photos", photoRoutes());
   app.route("/contacts", contactRoutes());
   app.route("/jobs", jobVisitRoutes());
+  app.route("/jobs", jobPartRoutes());
   app.route("/jobs", jobRoutes());
   app.route("/", visitRoutes());
+  app.route("/", partRoutes());
   app.route("/picklists", picklistRoutes());
 
   app.notFound((c) => c.json({ error: "not_found" }, 404));

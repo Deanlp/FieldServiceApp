@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api";
 import type { Contact } from "./Contacts";
+import { JobPartsSection } from "./Parts";
 import { JobVisits } from "./Schedule";
 
 export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
@@ -26,11 +27,12 @@ export interface Job {
   outcome: string | null;
   nextStatuses: string[];
   partsNeeded: boolean;
+  partsIn: boolean;
   createdAt: number;
 }
 
 interface TimelineEntry {
-  kind: "status" | "visit";
+  kind: string;
   at: number;
   by: string;
   from: string | null;
@@ -316,6 +318,7 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         <h2>
           Job {job.number} <span className="tag">{job.status}</span> <span className="tag">{job.warranty ? "Warranty" : "Private"}</span>
           {job.partsNeeded && <span className="tag warn">Parts needed</span>}
+          {job.partsIn && job.status === "Awaiting parts" && <span className="tag good">Parts in</span>}
         </h2>
         <p>
           <strong>{a.type}</strong>
@@ -358,6 +361,7 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         {a.purchaseDate && <p className="muted small">Purchased {a.purchaseDate}</p>}
       </div>
       <JobVisits jobId={job.id} open={job.nextStatuses.length > 0} onChanged={load} />
+      <JobPartsSection jobId={job.id} status={job.status} canMoveToAwaitingParts={job.nextStatuses.includes("Awaiting parts")} onChanged={load} />
       <h3>Timeline</h3>
       <ol className="timeline">
         {timeline.map((e, i) => (

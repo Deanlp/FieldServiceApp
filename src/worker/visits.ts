@@ -60,6 +60,10 @@ export function describeSlot(date: string, start: string) {
   const d = new Date(`${date}T00:00:00Z`);
   return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${start}`;
 }
+export function describeDay(date: string) {
+  const d = new Date(`${date}T00:00:00Z`);
+  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+}
 function describe(date: string, start: string, techName: string) {
   return `${describeSlot(date, start)} with ${techName}`;
 }

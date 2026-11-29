@@ -29,7 +29,10 @@ export interface Job {
   faultCategory: string | null;
   outcome: string | null;
   nextStatuses: string[];
+  /** The Technician said parts are still needed and none has been ordered for them yet. */
   partsNeeded: boolean;
+  /** Parts have been ordered and every one has arrived. */
+  partsIn: boolean;
   createdAt: number;
 }
 
@@ -62,7 +65,8 @@ function isoDate(v: unknown): string | null {
 
 const JOB_SELECT = `
   SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name,
-    EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed') AS parts_needed
+    EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed,
+    (EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id) AND NOT EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id AND o.arrived_at IS NULL)) AS parts_in
   FROM job j
   JOIN contact cu ON cu.id = j.customer_id
   JOIN contact pa ON pa.id = j.payer_id
@@ -73,7 +77,7 @@ type JobRow = Record<string, unknown> & {
   partner_id: string | null; partner_name: string | null; service_line: string; service_suburb: string; lead_channel: LeadChannel;
   partner_reference: string | null; payer_reference: string | null; warranty: number; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
-  outcome: string | null; parts_needed: number; created_at: number;
+  outcome: string | null; parts_needed: number; parts_in: number; created_at: number;
 };
 
 const toJob = (r: JobRow): Job => ({
@@ -94,6 +98,7 @@ const toJob = (r: JobRow): Job => ({
   outcome: r.outcome,
   nextStatuses: nextStatuses(r.status, r.warranty === 1),
   partsNeeded: r.parts_needed === 1,
+  partsIn: r.parts_in === 1,
   createdAt: r.created_at,
 });
 
@@ -173,7 +178,7 @@ export function jobRoutes() {
     if (open) where.push("j.status NOT IN ('Closed', 'Cancelled')");
     const { results } = await c.env.DB.prepare(
       `SELECT j.id, j.number, j.status, j.warranty, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name,
-              EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed') AS parts_needed
+              EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed
        FROM job j JOIN contact cu ON cu.id = j.customer_id
        ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY j.number DESC LIMIT 200`,
     )
