@@ -42,11 +42,27 @@ CI runs typecheck, tests and build on every push.
 
 ## Deploy (first time)
 
-1. Log in: `npx wrangler login`
-2. Create the database: `npx wrangler d1 create happyhome-field`, then put the printed `database_id` into `wrangler.jsonc`.
-3. Create the photo bucket: `npx wrangler r2 bucket create happyhome-field-photos`
-4. Set secrets: `npx wrangler secret put SETUP_TOKEN` (any long random string), `npx wrangler secret put RESEND_API_KEY`, and set `MAIL_FROM` (e.g. `Happy Home <noreply@send.yourdomain.co.za>`) as a variable in `wrangler.jsonc` or with `wrangler secret put`. Email DNS steps are in `docs/research/email-provider.md`.
-5. Deploy: `npm run deploy` (builds, applies migrations to the remote database, deploys the Worker).
-6. Create the owner account with the `curl` command above, using the live URL and your `SETUP_TOKEN`. After that, setup refuses to run again.
+This app deploys as its own Cloudflare Worker named `happyhome-field`, with its own database and photo bucket. It does not touch the Happy Home website, which lives in a different repository (`deanlp/happy`) and deploys as a different Worker (`happyhome`). Deploying only ever updates the Worker named in `wrangler.jsonc`, so never rename this one to `happyhome`.
 
-After that, `npm run deploy` is all that is needed.
+You need Node 22 and Git on your computer. Run these from the project folder after `npm install`.
+
+1. Log in to Cloudflare: `npx wrangler login`
+2. Create the database: `npx wrangler d1 create happyhome-field`, then put the printed `database_id` into `wrangler.jsonc` and commit it.
+3. Create the photo bucket: `npx wrangler r2 bucket create happyhome-field-photos` (Cloudflare may ask you to enable R2 first).
+4. Deploy: `npm run deploy`. It builds the app, applies the database migrations to the live database, and deploys. It prints the address, like `https://happyhome-field.<your-subdomain>.workers.dev`.
+5. Set the secrets (each command asks you to paste the value):
+   - `npx wrangler secret put SETUP_TOKEN` (any long random string; used once, in step 6)
+   - `npx wrangler secret put RESEND_API_KEY`
+   - `npx wrangler secret put MAIL_FROM` (e.g. `Happy Home <noreply@send.yourdomain.co.za>`)
+
+   The email account and DNS records are in `docs/research/email-provider.md`. Sign-in codes can't be emailed until that is done.
+6. Create the owner account, using the live address and your `SETUP_TOKEN`:
+
+   ```bash
+   curl -X POST https://happyhome-field.<your-subdomain>.workers.dev/api/setup -H 'x-setup-token: <your SETUP_TOKEN>' -H 'content-type: application/json' -d '{"name":"Your name","email":"you@example.com"}'
+   ```
+
+   After this, setup refuses to run again.
+7. Open the address on a phone, sign in, then add Technicians under Users. On Android, use the browser menu: "Add to Home screen".
+
+After that, `npm run deploy` is all that is needed for updates.
