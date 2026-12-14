@@ -101,7 +101,29 @@ Until this is done the app works, but Contacts can't be sent to Zoho Books and t
    - Edit the test Contact's name in the app. The change should show in Zoho Books within a few seconds, without a second contact appearing.
    - Then delete the test contact in Zoho Books by hand (the app has no permission to delete).
 
-**How it behaves.** A Contact goes to Zoho Books only when a Quote or invoice needs it, or when the Office taps **Send to Zoho Books now** (ADR 0005). The first time, the app links to an existing Zoho contact with the same phone number or email instead of creating a duplicate. After that, every edit in the app is pushed to Zoho, overwriting changes made there. A failed push is shown on the Contact and retried automatically (after 5 min, 15 min, 1 h, 3 h, 12 h and 24 h); if Zoho rejected the details, it waits for the Office to tap **Retry now**. The parts list is copied from Zoho Books every night at 03:00 and on **Update now**. Its prices are never shown to Technicians.
+**How it behaves.** A Contact goes to Zoho Books only when a Quote or invoice needs it, or when the Office taps **Send to Zoho Books now** (ADR 0005). The first time, the app links to an existing Zoho contact with the same phone number or email instead of creating a duplicate. After that, every edit in the app is pushed to Zoho straight after saving, overwriting changes made there. A failed push is shown on the Contact and retried automatically (after 5 min, 15 min, 1 h, 3 h, 12 h and 24 h); if Zoho rejected the details, it waits for the Office to tap **Retry now**. The parts list is copied from Zoho Books every night at 03:00 and on **Update now**. Its prices are never shown to Technicians.
+
+### Connect Bigin
+
+Every new or edited Contact is pushed one way to Bigin, so Bigin stays useful for leads and marketing (ADR 0005). Until this is done, each Contact shows "Bigin is not connected yet". Background: `docs/research/bigin-api.md`.
+
+1. **Turn off Zoho's own Bigin ↔ Books contact sync**, if it is on (in Bigin's settings, under the Zoho Books integration). Pausing or disabling its Contacts and Companies sync leaves existing Books records alone. Otherwise Bigin edits and deletions flow into the ledger behind the app's back.
+2. **Add the matching field in Bigin.** In Bigin's settings, where modules and fields are customised, add a single-line field named exactly **App Contact ID** to **Contacts** and to **Companies**, and tick **Do not allow duplicate values** on both. Check its API name is `App_Contact_ID` (it is shown when you edit the field).
+3. **Generate a code** in the same Self Client you made for Zoho Books (Generate Code tab, 10 minutes, choose your **Bigin** organisation), with this scope:
+
+   ```
+   ZohoBigin.modules.contacts.ALL,ZohoBigin.modules.accounts.ALL,ZohoSearch.securesearch.READ,ZohoBigin.settings.fields.READ
+   ```
+
+4. **Swap it for a refresh token** with the same `curl` as for Zoho Books, step 4, and copy `refresh_token`.
+5. **Add the Worker secret** `BIGIN_REFRESH_TOKEN`. It uses the Zoho Books client id and secret and accounts server; only if you made a separate Self Client for Bigin, also add `BIGIN_CLIENT_ID` and `BIGIN_CLIENT_SECRET`.
+6. **Check it works** (once, and note the date in issue #25):
+   - Create a test Contact with your own phone number. Within a few seconds its Contact screen should show Bigin "Up to date", and it should appear in Bigin under Contacts with the name, mobile, email and suburb (no street address).
+   - Edit its name in the app. Bigin should show the change, with no second record.
+   - Create a test organisation Contact. It should appear under Companies.
+   - Delete both test records in Bigin by hand.
+
+**How it behaves.** The push runs straight after saving, so saving never waits for Bigin. The first time, the app links to an existing Bigin record with the same phone number (or, for a person, email) instead of creating a duplicate; after that it updates that record, overwriting edits made in Bigin. Nothing is read back. Only name, phone numbers, email and suburb are sent. Failures show on the Contact and are retried like Zoho Books pushes. Contacts saved before Bigin was connected are not sent until they are next edited or the Office taps **Retry now**; the launch import (issue #27) sends the rest.
 
 ### Create the owner account (once, either way)
 

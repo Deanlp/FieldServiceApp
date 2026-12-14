@@ -1,4 +1,4 @@
-import { LedgerError, type Adapters, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
+import { CrmError, LedgerError, type Adapters, type CrmContact, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
 import type { Deps } from "../../src/worker/app";
 
 /**
@@ -28,6 +28,30 @@ export function fakeAdapters(options: { roundTripKm?: number } = {}) {
     },
   };
   const failures: LedgerError[] = [];
+
+  // Bigin: an in-memory CRM, the same way. Records are keyed by id; `module` says where each lives.
+  type CrmCall = { op: "find" | "create" | "update"; recordId?: string; contact?: CrmContact };
+  const crmCalls: CrmCall[] = [];
+  const crmRecords = new Map<string, CrmContact & { module: "Contacts" | "Accounts" }>();
+  const crmFailures: CrmError[] = [];
+  const moduleOf = (kind: CrmContact["kind"]) => (kind === "person" ? "Contacts" : "Accounts");
+  let nextCrmId = 1;
+  const bigin = {
+    records: crmRecords,
+    failNext(count = 1, { retryable = true, message = "Bigin: Internal server error (INTERNAL_ERROR)" } = {}) {
+      crmFailures.push(...Array.from({ length: count }, () => new CrmError(message, retryable)));
+    },
+    /** Puts a record straight into Bigin, as if someone had created it there. */
+    seed(contact: CrmContact) {
+      const id = `b${nextCrmId++}`;
+      crmRecords.set(id, { ...contact, module: moduleOf(contact.kind) });
+      return id;
+    },
+  };
+  const crmMaybeFail = () => {
+    const f = crmFailures.shift();
+    if (f) throw f;
+  };
   const maybeFail = () => {
     const f = failures.shift();
     if (f) throw f;
@@ -76,7 +100,36 @@ export function fakeAdapters(options: { roundTripKm?: number } = {}) {
         return ledger.items.map((i) => ({ ...i }));
       },
     },
-    crm: {},
+    crm: {
+      async findContact(kind, { phones, email }) {
+        crmCalls.push({ op: "find" });
+        crmMaybeFail();
+        for (const [id, r] of crmRecords) {
+          if (r.module !== moduleOf(kind)) continue;
+          if (r.phones.some((p) => phones.includes(p)) || (email && r.email === email)) return id;
+        }
+        return null;
+      },
+      async createContact(contact) {
+        crmCalls.push({ op: "create", contact });
+        crmMaybeFail();
+        // Upsert on the app's id, like the real adapter.
+        for (const [id, r] of crmRecords) {
+          if (r.appId === contact.appId && r.module === moduleOf(contact.kind)) {
+            crmRecords.set(id, { ...contact, module: r.module });
+            return id;
+          }
+        }
+        return bigin.seed(contact);
+      },
+      async updateContact(recordId, contact) {
+        crmCalls.push({ op: "update", recordId, contact });
+        crmMaybeFail();
+        if (!crmRecords.has(recordId)) return bigin.seed(contact); // deleted in Bigin: created again
+        crmRecords.set(recordId, { ...contact, module: moduleOf(contact.kind) });
+        return recordId;
+      },
+    },
     distance: {
       async roundTripKm(from, to) {
         distanceLookups.push({ from, to });
@@ -86,5 +139,5 @@ export function fakeAdapters(options: { roundTripKm?: number } = {}) {
   };
 
   const deps: Deps = { ...adapters, clock };
-  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls }, zoho: ledger });
+  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls }, zoho: ledger, bigin });
 }

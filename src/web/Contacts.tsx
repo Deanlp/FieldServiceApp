@@ -23,7 +23,8 @@ export interface SyncStatus {
   nextAttemptAt: number | null;
   syncedAt: number | null;
 }
-type ContactWithSync = Contact & { sync?: { zohoBooks: SyncStatus | null } };
+type Syncs = { zohoBooks: SyncStatus | null; bigin: SyncStatus | null };
+type ContactWithSync = Contact & { sync?: Syncs };
 interface Warning {
   field: "phone" | "email";
   value: string;
@@ -138,6 +139,14 @@ function ContactView({
     setShownWarnings(warnings ?? []);
   }, [id]);
 
+  // Pushes run just after a save: look again shortly while one is still on its way.
+  const sending = contact?.sync?.zohoBooks?.status === "pending" || contact?.sync?.bigin?.status === "pending";
+  useEffect(() => {
+    if (!sending) return;
+    const t = setTimeout(() => load().catch(() => {}), 3000);
+    return () => clearTimeout(t);
+  }, [contact]);
+
   if (!contact) return <p className="muted">Loading…</p>;
   if (editing)
     return (
@@ -148,7 +157,7 @@ function ContactView({
           setContact(c);
           setShownWarnings(w);
           setEditing(false);
-          load(); // picks up the Zoho Books push the edit triggered
+          load(); // picks up the Bigin and Zoho Books pushes the edit started
         }}
       />
     );
@@ -174,7 +183,24 @@ function ContactView({
         ))}
         <button className="secondary" onClick={() => setEditing(true)}>Edit</button>
       </div>
-      <LedgerSync contactId={contact.id} status={contact.sync?.zohoBooks ?? null} onChange={(zohoBooks) => setContact({ ...contact, sync: { zohoBooks } })} />
+      <div className="card stack small">
+        <SyncLine
+          contactId={contact.id}
+          system="zoho-books"
+          label="Zoho Books"
+          notYet="Not in Zoho Books yet. It is sent automatically when a Quote or invoice needs it."
+          status={contact.sync?.zohoBooks ?? null}
+          onChange={(zohoBooks) => setContact({ ...contact, sync: { ...contact.sync!, zohoBooks } })}
+        />
+        <SyncLine
+          contactId={contact.id}
+          system="bigin"
+          label="Bigin"
+          notYet="Not sent to Bigin yet."
+          status={contact.sync?.bigin ?? null}
+          onChange={(bigin) => setContact({ ...contact, sync: { ...contact.sync!, bigin } })}
+        />
+      </div>
       <button onClick={() => onNewJob(contact)}>New Job</button>
       <h3>Jobs</h3>
       <ContactJobs contactId={contact.id} onOpen={onOpenJob} />
@@ -185,8 +211,12 @@ function ContactView({
 const when = (ms: number) =>
   new Date(ms).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-/** Whether this Contact is in Zoho Books, how the last push went, and a button to send or retry. */
-function LedgerSync({ contactId, status, onChange }: { contactId: string; status: SyncStatus | null; onChange: (s: SyncStatus) => void }) {
+/** Whether this Contact is in one outside system, how the last push went, and a button to send or retry. */
+function SyncLine({
+  contactId, system, label, notYet, status, onChange,
+}: {
+  contactId: string; system: "zoho-books" | "bigin"; label: string; notYet: string; status: SyncStatus | null; onChange: (s: SyncStatus) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -194,7 +224,7 @@ function LedgerSync({ contactId, status, onChange }: { contactId: string; status
     setBusy(true);
     setError(null);
     try {
-      onChange(await api<SyncStatus>("POST", `/contacts/${contactId}/sync/zoho-books`));
+      onChange(await api<SyncStatus>("POST", `/contacts/${contactId}/sync/${system}`));
     } catch {
       setError("Couldn't reach the app. Check your connection and try again.");
     } finally {
@@ -203,9 +233,9 @@ function LedgerSync({ contactId, status, onChange }: { contactId: string; status
   }
 
   return (
-    <div className="card stack small">
-      <strong>Zoho Books</strong>
-      {!status && <p className="muted">Not in Zoho Books yet. It is sent automatically when a Quote or invoice needs it.</p>}
+    <div className="stack sync-line">
+      <strong>{label}</strong>
+      {!status && <p className="muted">{notYet}</p>}
       {status?.status === "ok" && <p>✓ Up to date{status.syncedAt ? ` (sent ${when(status.syncedAt)})` : ""}</p>}
       {status?.status === "pending" && <p className="muted">Sending…</p>}
       {status?.status === "failed" && (
@@ -217,9 +247,12 @@ function LedgerSync({ contactId, status, onChange }: { contactId: string; status
         </div>
       )}
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="secondary" disabled={busy} onClick={push}>
-        {busy ? "Sending…" : !status ? "Send to Zoho Books now" : status.status === "failed" ? "Retry now" : "Send again"}
-      </button>
+      {/* Bigin gets every change by itself, so it only needs a button to retry. */}
+      {(system === "zoho-books" || status?.status !== "ok") && status?.status !== "pending" && (
+        <button className="secondary" disabled={busy} onClick={push}>
+          {busy ? "Sending…" : !status ? `Send to ${label} now` : status.status === "failed" ? "Retry now" : "Send again"}
+        </button>
+      )}
     </div>
   );
 }

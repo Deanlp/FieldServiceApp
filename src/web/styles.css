@@ -125,3 +125,4 @@ table.stats tr.pick:hover td { background: color-mix(in srgb, var(--brand) 8%, v
 a.button { display: inline-flex; align-items: center; min-height: 40px; padding: 0 12px; border-radius: 8px; font-weight: 600; text-decoration: none; }
 a.button.secondary { color: var(--brand); border: 1px solid var(--border); }
 .leaflet-tooltip { font-weight: 600; }
+.sync-line + .sync-line { border-top: 1px solid var(--border); padding-top: 10px; }

@@ -1,59 +1,17 @@
 import { nationalForm } from "../../domain/phone";
 import { LedgerError, type Ledger, type LedgerContact, type LedgerContactRef, type LedgerItem } from "./index";
+import { sendJson, zohoOAuth, type AccessToken, type TokenStore, type ZohoOAuthConfig } from "./zoho-oauth";
 
 /**
  * The real Ledger adapter: Zoho Books API v3 with a Self Client refresh token
  * (docs/research/zoho-books-api.md §2). Secrets come from Worker secrets only.
  */
-export interface ZohoBooksConfig {
-  clientId: string;
-  clientSecret: string;
-  refreshToken: string;
+export interface ZohoBooksConfig extends ZohoOAuthConfig {
   organizationId: string;
-  /** e.g. https://accounts.zoho.com (US) or https://accounts.zoho.eu (EU). */
-  accountsUrl: string;
 }
 
-export interface AccessToken {
-  accessToken: string;
-  /** e.g. https://www.zohoapis.com, as returned with the token. */
-  apiDomain: string;
-  expiresAt: number;
-}
+export type { AccessToken, TokenStore };
 
-/** Shared cache for the access token, so isolates don't each refresh (Zoho allows 10 refreshes per 10 minutes). */
-export interface TokenStore {
-  get(): Promise<AccessToken | null>;
-  put(token: AccessToken | null): Promise<void>;
-}
-
-/** Keeps the access token in D1 (table ledger_token). The refresh token never goes in D1. */
-export function d1TokenStore(db: D1Database): TokenStore {
-  return {
-    async get() {
-      const r = await db
-        .prepare("SELECT access_token, api_domain, expires_at FROM ledger_token WHERE id = 1")
-        .first<{ access_token: string; api_domain: string; expires_at: number }>();
-      return r ? { accessToken: r.access_token, apiDomain: r.api_domain, expiresAt: r.expires_at } : null;
-    },
-    async put(t) {
-      if (!t) {
-        await db.prepare("DELETE FROM ledger_token WHERE id = 1").run();
-        return;
-      }
-      await db
-        .prepare(
-          `INSERT INTO ledger_token (id, access_token, api_domain, expires_at) VALUES (1, ?, ?, ?)
-           ON CONFLICT (id) DO UPDATE SET access_token = excluded.access_token, api_domain = excluded.api_domain, expires_at = excluded.expires_at`,
-        )
-        .bind(t.accessToken, t.apiDomain, t.expiresAt)
-        .run();
-    },
-  };
-}
-
-const REFRESH_EARLY_MS = 5 * 60_000;
-const TIMEOUT_MS = 15_000;
 const MAX_ITEM_PAGES = 50;
 
 type ZohoBody = { code?: number; message?: string; [k: string]: unknown };
@@ -90,48 +48,10 @@ export function zohoBooksLedger(config: ZohoBooksConfig, store: TokenStore, opts
   const doFetch = opts.fetch ?? ((input, init) => fetch(input, init));
   const now = opts.now ?? (() => Date.now());
 
-  async function send(url: string, init: RequestInit): Promise<{ status: number; body: ZohoBody }> {
-    let res: Response;
-    try {
-      res = await doFetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    } catch (e) {
-      throw new LedgerError(`Couldn't reach Zoho Books: ${e instanceof Error ? e.message : String(e)}`, true);
-    }
-    const body = (await res.json().catch(() => ({}))) as ZohoBody;
-    return { status: res.status, body };
-  }
-
-  async function refresh(): Promise<AccessToken> {
-    const form = new URLSearchParams({
-      client_id: config.clientId,
-      client_secret: config.clientSecret,
-      refresh_token: config.refreshToken,
-      grant_type: "refresh_token",
-    });
-    const { status, body } = await send(`${config.accountsUrl}/oauth/v2/token`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: form.toString(),
-    });
-    const accessToken = body.access_token;
-    if (status !== 200 || typeof accessToken !== "string") {
-      const reason = typeof body.error === "string" ? body.error : `HTTP ${status}`;
-      throw new LedgerError(`Zoho Books sign-in failed (${reason}). Check the Zoho secrets on the Worker.`, status === 429 || status >= 500);
-    }
-    const token = {
-      accessToken,
-      apiDomain: typeof body.api_domain === "string" ? body.api_domain : "https://www.zohoapis.com",
-      expiresAt: now() + (typeof body.expires_in === "number" ? body.expires_in : 3600) * 1000,
-    };
-    await store.put(token);
-    return token;
-  }
-
-  async function token(): Promise<AccessToken> {
-    const cached = await store.get();
-    if (cached && cached.expiresAt - REFRESH_EARLY_MS > now()) return cached;
-    return refresh();
-  }
+  const fail = (message: string, retryable: boolean) => new LedgerError(message, retryable);
+  const send = (url: string, init: RequestInit) => sendJson(doFetch, url, init, fail, "Zoho Books") as Promise<{ status: number; body: ZohoBody }>;
+  const oauth = zohoOAuth(config, store, { fetch: doFetch, now, service: "Zoho Books", fail });
+  const token = () => oauth.token();
 
   async function call(method: string, path: string, opts: { query?: Record<string, string>; json?: unknown } = {}): Promise<ZohoBody> {
     for (let attempt = 0; ; attempt++) {
@@ -146,7 +66,7 @@ export function zohoBooksLedger(config: ZohoBooksConfig, store: TokenStore, opts
         body: opts.json === undefined ? undefined : JSON.stringify(opts.json),
       });
       if (status === 401 && attempt === 0) {
-        await store.put(null); // token revoked or expired early: refresh once and retry
+        await oauth.invalidate(); // token revoked or expired early: refresh once and retry
         continue;
       }
       if (status >= 200 && status < 300 && (body.code === undefined || body.code === 0)) return body;

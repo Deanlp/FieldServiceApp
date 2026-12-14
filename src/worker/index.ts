@@ -1,7 +1,9 @@
-import type { Ledger } from "./adapters";
+import type { Crm, Ledger } from "./adapters";
+import { biginCrm } from "./adapters/bigin";
 import { consoleMailer, resendMailer } from "./adapters/mailer";
 import { unconfiguredAdapters } from "./adapters/unconfigured";
-import { d1TokenStore, zohoBooksLedger } from "./adapters/zoho-books";
+import { zohoBooksLedger } from "./adapters/zoho-books";
+import { d1TokenStore } from "./adapters/zoho-oauth";
 import { createApp, type Deps } from "./app";
 import type { Env } from "./env";
 import { runScheduled } from "./scheduled";
@@ -15,11 +17,21 @@ function ledgerFor(env: Env, fallback: Ledger): Ledger {
       clientSecret: env.ZOHO_CLIENT_SECRET,
       refreshToken: env.ZOHO_REFRESH_TOKEN,
       organizationId: env.ZOHO_ORGANIZATION_ID,
-      accountsUrl: (env.ZOHO_ACCOUNTS_URL || "https://accounts.zoho.com").replace(/\/+$/, ""),
+      accountsUrl: accountsUrl(env),
     },
-    d1TokenStore(env.DB),
+    d1TokenStore(env.DB, "zoho_books"),
   );
 }
+
+/** Bigin, once its refresh token is set. It can share the Zoho Books Self Client (see README, "Connect Bigin"). */
+function crmFor(env: Env, fallback: Crm): Crm {
+  const clientId = env.BIGIN_CLIENT_ID || env.ZOHO_CLIENT_ID;
+  const clientSecret = env.BIGIN_CLIENT_SECRET || env.ZOHO_CLIENT_SECRET;
+  if (!clientId || !clientSecret || !env.BIGIN_REFRESH_TOKEN) return fallback;
+  return biginCrm({ clientId, clientSecret, refreshToken: env.BIGIN_REFRESH_TOKEN, accountsUrl: accountsUrl(env) }, d1TokenStore(env.DB, "bigin"));
+}
+
+const accountsUrl = (env: Env) => (env.ZOHO_ACCOUNTS_URL || "https://accounts.zoho.com").replace(/\/+$/, "");
 
 function depsFor(env: Env): Deps {
   const base = unconfiguredAdapters();
@@ -29,7 +41,7 @@ function depsFor(env: Env): Deps {
       : env.DEV_MAIL_TO_CONSOLE === "true"
         ? consoleMailer()
         : base.mailer;
-  return { ...base, mailer, ledger: ledgerFor(env, base.ledger), clock: { now: () => Date.now() } };
+  return { ...base, mailer, ledger: ledgerFor(env, base.ledger), crm: crmFor(env, base.crm), clock: { now: () => Date.now() } };
 }
 
 let app: ReturnType<typeof createApp> | undefined;

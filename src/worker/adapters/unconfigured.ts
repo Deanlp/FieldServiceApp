@@ -1,4 +1,4 @@
-import { LedgerError, type Adapters, type Ledger } from "./index";
+import { CrmError, LedgerError, type Adapters, type Crm, type Ledger } from "./index";
 
 const notConfigured = (name: string) => () => {
   throw new Error(`${name} adapter is not configured yet`);
@@ -14,12 +14,17 @@ const unconnectedLedger: Ledger = {
   listItems: ledgerNotConnected,
 };
 
+const crmNotConnected = () => {
+  throw new CrmError("Bigin is not connected yet. See the README section on connecting Bigin.", false);
+};
+const unconnectedCrm: Crm = { findContact: crmNotConnected, createContact: crmNotConnected, updateContact: crmNotConnected };
+
 /** Production adapters until each real integration ticket lands. */
 export function unconfiguredAdapters(): Adapters {
   return {
     mailer: { send: notConfigured("Mailer") },
     ledger: unconnectedLedger,
-    crm: {},
+    crm: unconnectedCrm,
     distance: { roundTripKm: notConfigured("Distance") },
   };
 }

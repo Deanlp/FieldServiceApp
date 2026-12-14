@@ -42,16 +42,22 @@ export interface LedgerItem {
   unit: string | null;
 }
 
-/** A failed ledger call. `retryable` is true for rate limits, outages and network errors. */
-export class LedgerError extends Error {
+/** A failed call to an outside system. `retryable` is true for rate limits, outages and network errors. */
+export class OutsideSystemError extends Error {
   constructor(
     message: string,
     public retryable: boolean,
   ) {
     super(message);
-    this.name = "LedgerError";
+    this.name = "OutsideSystemError";
   }
 }
+
+/** A failed Zoho Books call. */
+export class LedgerError extends OutsideSystemError {}
+
+/** A failed Bigin call. */
+export class CrmError extends OutsideSystemError {}
 
 /** Zoho Books: the ledger of record (ADR 0002). Operations per docs/research/zoho-books-api.md. */
 export interface Ledger {
@@ -64,8 +70,30 @@ export interface Ledger {
   listItems(): Promise<LedgerItem[]>;
 }
 
-/** Bigin: receives Contacts one way (ADR 0005). R2 shapes the operations. */
-export interface Crm {}
+/** A Contact as Bigin receives it: only what marketing needs (POPIA minimality). */
+export interface CrmContact {
+  appId: string;
+  kind: "person" | "organisation";
+  name: string;
+  email: string | null;
+  /** E.164. The first is the main number. */
+  phones: string[];
+  suburb: string | null;
+}
+
+/**
+ * Bigin: receives Contacts one way (ADR 0005), per docs/research/bigin-api.md.
+ * A person is a Bigin Contact; an organisation is a Bigin Company. Nothing is read back
+ * except the record id, when linking an existing record the first time.
+ */
+export interface Crm {
+  /** Looks for an existing Bigin record of this kind with one of these phone numbers or this email. */
+  findContact(kind: CrmContact["kind"], match: { phones: string[]; email: string | null }): Promise<string | null>;
+  /** Creates the record (idempotently, keyed on the app's Contact id) and returns its Bigin id. */
+  createContact(contact: CrmContact): Promise<string>;
+  /** Overwrites the Bigin record with the app's details; returns its id (a new one if it had been deleted in Bigin). */
+  updateContact(recordId: string, contact: CrmContact): Promise<string>;
+}
 
 /** Round-trip driving distance from base to a service address (R3 chooses the provider). */
 export interface Distance {

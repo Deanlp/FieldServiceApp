@@ -17,6 +17,10 @@ declare namespace Cloudflare {
     ZOHO_ORGANIZATION_ID?: string;
     /** Zoho accounts server for the organisation's data centre; defaults to https://accounts.zoho.com. */
     ZOHO_ACCOUNTS_URL?: string;
+    /** Bigin refresh token (secret). Client id and secret default to the Zoho Books ones (same Self Client). */
+    BIGIN_REFRESH_TOKEN?: string;
+    BIGIN_CLIENT_ID?: string;
+    BIGIN_CLIENT_SECRET?: string;
   }
   interface GlobalProps {
     mainModule: typeof import("./index");
