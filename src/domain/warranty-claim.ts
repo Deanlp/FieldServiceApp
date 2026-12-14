@@ -83,7 +83,10 @@ export interface BuildClaimInput {
 
 const SINGLE_BAND_FROM_KM = 120;
 const FREE_KM_PER_TRIP = 200;
-const CLAIM_DEADLINE_DAYS = 60;
+/** SMEG forfeits a ticket claimed more than this many days after the intervention. */
+export const CLAIM_DEADLINE_DAYS = 60;
+/** SMEG invoices us for an exchange or loan unit not returned within this many days of completion. */
+export const EXCHANGE_RETURN_DAYS = 14;
 
 export function buildWarrantyClaim({ jobs, settings, period, asOf }: BuildClaimInput): WarrantyClaim {
   const rows: ClaimRow[] = [];
@@ -143,14 +146,24 @@ function travelHours(excessKm: number): number {
   return whole + (excessKm % 100 >= 50 ? 0.5 : 0);
 }
 
+/**
+ * Why a Warranty Job can't go on a claim yet (empty when it can). The same rules
+ * the claim builder uses for its "Check before adding" list.
+ */
+export function claimReadiness(job: ClaimJob, asOf: string): string[] {
+  return readinessProblems(job, lastVisitDate(job), asOf);
+}
+
 function readinessProblems(job: ClaimJob, intervention: string | null, asOf: string): string[] {
   const reasons: string[] = [];
   if (!job.isWarranty) reasons.push("Not a Warranty Job");
+  if (job.ticketNumbers.length === 0) reasons.push("Missing SMEG ticket number");
   if (!job.sscClosedConfirmed) reasons.push("SSC not closed confirmed");
   if (!job.sparesReturned) reasons.push("Spares not returned");
   if (job.exchange && !job.unitReturned) reasons.push("Exchange unit not returned");
   if (!job.serialNumber || !job.purchaseDate) reasons.push("Missing serial number or purchase date");
-  if (job.visits.length === 0 || job.visits.some((v) => v.roundTripKm === null)) reasons.push("Missing km");
+  if (job.visits.length === 0) reasons.push("No finished Visit");
+  else if (job.visits.some((v) => v.roundTripKm === null)) reasons.push("Missing km");
   if (intervention !== null && daysBetween(intervention, asOf) > CLAIM_DEADLINE_DAYS) {
     reasons.push("Over 60 days since intervention");
   }
@@ -169,7 +182,26 @@ function notesFor(job: ClaimJob, extraBands: number): string {
   return parts.join(" ");
 }
 
-function lastVisitDate(job: ClaimJob): string | null {
+export interface Countdown {
+  /** The last day it can be done, ISO date. */
+  dueDate: string;
+  /** Negative once passed. */
+  daysLeft: number;
+  level: "ok" | "soon" | "overdue";
+}
+
+/**
+ * Days left until `days` after `fromIso`, as of `todayIso`. "soon" (amber) from
+ * `soonAt` days left, "overdue" (red) once the due date has passed.
+ */
+export function countdown(fromIso: string, days: number, soonAt: number, todayIso: string): Countdown {
+  const due = new Date(Date.parse(fromIso) + days * 86_400_000).toISOString().slice(0, 10);
+  const daysLeft = daysBetween(todayIso, due);
+  return { dueDate: due, daysLeft, level: daysLeft < 0 ? "overdue" : daysLeft <= soonAt ? "soon" : "ok" };
+}
+
+/** The intervention date: the last Visit's date, or null if there are none. */
+export function lastVisitDate(job: Pick<ClaimJob, "visits">): string | null {
   return job.visits.reduce<string | null>((latest, v) => (latest === null || v.date > latest ? v.date : latest), null);
 }
 

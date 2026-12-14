@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildWarrantyClaim, type ClaimJob } from "../../src/domain/warranty-claim";
+import { buildWarrantyClaim, claimReadiness, countdown, type ClaimJob } from "../../src/domain/warranty-claim";
 
 const settings = { rate: 425, bandAmount: 450, kmRate: 5.5, hourlyTravelRate: 150 };
 const period = { start: "2026-10-06", end: "2026-11-05" };
@@ -132,8 +132,44 @@ describe("check before adding", () => {
     expect(claim.exceptions).toEqual([{ jobId: "job-1", ticket: "636522", client: "A Customer", reasons: [reason] }]);
   });
 
+  it("Missing SMEG ticket number keeps the job off the claim", () => {
+    const claim = buildWarrantyClaim({ jobs: [job({ ticketNumbers: [] })], settings, period, asOf });
+    expect(claim.rows).toEqual([]);
+    expect(claim.exceptions[0]!.reasons).toEqual(["Missing SMEG ticket number"]);
+  });
+
   it("an exchange job with its unit returned is claimable", () => {
     const claim = buildWarrantyClaim({ jobs: [job({ exchange: true, unitReturned: true })], settings, period, asOf });
     expect(claim.rows.length).toBe(1);
+  });
+});
+
+describe("readiness outside a claim", () => {
+  it("gives the same reasons as the claim builder, with none for a claimable job", () => {
+    expect(claimReadiness(job(), asOf)).toEqual([]);
+    expect(claimReadiness(job({ sscClosedConfirmed: false, sparesReturned: false }), asOf)).toEqual(["SSC not closed confirmed", "Spares not returned"]);
+  });
+
+  it("says when no Visit has been finished, rather than asking for km", () => {
+    expect(claimReadiness(job({ visits: [] }), asOf)).toEqual(["No finished Visit"]);
+  });
+});
+
+describe("countdowns", () => {
+  it.each([
+    // from, days, soonAt, today, daysLeft, level
+    ["2026-11-01", 14, 3, "2026-11-01", 14, "ok"],
+    ["2026-11-01", 14, 3, "2026-11-11", 4, "ok"],
+    ["2026-11-01", 14, 3, "2026-11-12", 3, "soon"],
+    ["2026-11-01", 14, 3, "2026-11-15", 0, "soon"],
+    ["2026-11-01", 14, 3, "2026-11-16", -1, "overdue"],
+    ["2026-10-01", 60, 10, "2026-11-20", 10, "soon"],
+    ["2026-10-01", 60, 10, "2026-11-19", 11, "ok"],
+  ] as const)("from %s + %i days (amber at %i), on %s: %i days left, %s", (from, days, soonAt, today, daysLeft, level) => {
+    expect(countdown(from, days, soonAt, today)).toMatchObject({ daysLeft, level });
+  });
+
+  it("gives the due date", () => {
+    expect(countdown("2026-10-01", 60, 10, "2026-10-01").dueDate).toBe("2026-11-30");
   });
 });

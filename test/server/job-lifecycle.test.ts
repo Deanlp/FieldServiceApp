@@ -13,7 +13,8 @@ async function setup() {
         serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
         leadChannel: "Repeat",
         warranty,
-        appliance: { type: "Oven" },
+        // A Warranty Job needs these before it can be Ready to claim (see warranty-readiness.test.ts).
+        appliance: { type: "Oven", serialNumber: "ABC123", purchaseDate: "2025-06-01" },
         reportedFault: "Not heating",
       })
     ).body;

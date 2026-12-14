@@ -52,10 +52,10 @@ const fail = (code: string): never => {
   throw new Invalid(code);
 };
 
-const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+export const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 const upper = (v: unknown) => text(v)?.toUpperCase() ?? null;
 
-function isoDate(v: unknown): string | null {
+export function isoDate(v: unknown): string | null {
   const s = text(v);
   if (s === null) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return fail("invalid_purchase_date");
@@ -246,15 +246,22 @@ export async function jobsForContact(db: D1Database, contactId: string) {
 }
 
 export type Ctx = import("hono").Context<AppContext>;
-export type TransitionResult = { ok: true } | { ok: false; error: "not_found" | "transition_not_allowed" | "outcome_required" | "conflict" };
+export type TransitionResult =
+  | { ok: true }
+  | { ok: false; error: "not_found" | "transition_not_allowed" | "outcome_required" | "conflict" | "serial_and_purchase_date_required" };
 
 /** The one place a Job's status changes: checks the move, records it on the timeline, and notifies listeners. */
 export async function transitionJob(c: Ctx, id: string, to: string, extra: { outcome?: unknown; note?: string | null } = {}): Promise<TransitionResult> {
   const db = c.env.DB;
-  const current = await db.prepare("SELECT status, warranty FROM job WHERE id = ?").bind(id).first<{ status: string; warranty: number }>();
+  const current = await db
+    .prepare("SELECT status, warranty, serial_number, purchase_date FROM job WHERE id = ?")
+    .bind(id)
+    .first<{ status: string; warranty: number; serial_number: string | null; purchase_date: string | null }>();
   if (!current) return { ok: false, error: "not_found" };
   const check = checkTransition(current.status, to, current.warranty === 1, extra.outcome);
   if (!check.ok) return check;
+  // SMEG rejects a claim without these, so a Warranty Job can't be ready to claim without them.
+  if (to === "Ready to claim" && (!current.serial_number || !current.purchase_date)) return { ok: false, error: "serial_and_purchase_date_required" };
 
   const now = c.var.deps.clock.now();
   // Guard on the current status so two people moving the same Job at once can't both win.

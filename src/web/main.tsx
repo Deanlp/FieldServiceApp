@@ -10,11 +10,12 @@ const LiveView = lazy(() => import("./Live"));
 import { TechDay } from "./TechDay";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
+import { WarrantyOverview } from "./Warranty";
 import "./styles.css";
 
 function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [tab, setTab] = useState<"jobs" | "board" | "live" | "parts" | "contacts" | "stats" | "users">("jobs");
+  const [tab, setTab] = useState<"jobs" | "board" | "live" | "parts" | "warranty" | "contacts" | "stats" | "users">("jobs");
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
 
@@ -51,6 +52,7 @@ function App() {
             <button className={tab === "board" ? "" : "secondary"} onClick={() => { setTab("board"); setOpenJob(null); }}>Board</button>
             <button className={tab === "live" ? "" : "secondary"} onClick={() => { setTab("live"); setOpenJob(null); }}>Live</button>
             <button className={tab === "parts" ? "" : "secondary"} onClick={() => { setTab("parts"); setOpenJob(null); }}>Parts</button>
+            <button className={tab === "warranty" ? "" : "secondary"} onClick={() => { setTab("warranty"); setOpenJob(null); }}>Warranty</button>
             <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
             <button className={tab === "stats" ? "" : "secondary"} onClick={() => setTab("stats")}>Stats</button>
             {user.isOwner && <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>}
@@ -69,6 +71,8 @@ function App() {
             </Suspense>
           ) : tab === "parts" && !openJob ? (
             <AwaitingParts onOpenJob={setOpenJob} />
+          ) : tab === "warranty" && !openJob ? (
+            <WarrantyOverview onOpenJob={setOpenJob} />
           ) : openJob ? (
             <JobView key={openJob} id={openJob} onBack={() => setOpenJob(null)} onOpenContact={() => setTab("contacts")} />
           ) : (

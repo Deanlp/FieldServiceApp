@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api";
 import type { Contact } from "./Contacts";
 import { JobPartsSection } from "./Parts";
+import { WarrantySection } from "./Warranty";
 import { JobVisits } from "./Schedule";
 
 export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
@@ -304,7 +305,13 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
       setClosing(null);
       api<TimelineEntry[]>("GET", `/jobs/${id}/timeline`).then(setTimeline);
     } catch (err) {
-      setError(err instanceof ApiError && err.code === "outcome_required" ? "Choose an outcome." : "That move isn't allowed from here. Refresh and try again.");
+      setError(
+        err instanceof ApiError && err.code === "outcome_required"
+          ? "Choose an outcome."
+          : err instanceof ApiError && err.code === "serial_and_purchase_date_required"
+            ? "Add the serial number and purchase date under SMEG warranty first. SMEG rejects claims without them."
+            : "That move isn't allowed from here. Refresh and try again.",
+      );
     }
   }
 
@@ -360,6 +367,7 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         </p>
         {a.purchaseDate && <p className="muted small">Purchased {a.purchaseDate}</p>}
       </div>
+      {job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
       <JobVisits jobId={job.id} open={job.nextStatuses.length > 0} onChanged={load} />
       <JobPartsSection jobId={job.id} status={job.status} canMoveToAwaitingParts={job.nextStatuses.includes("Awaiting parts")} onChanged={load} />
       <h3>Timeline</h3>

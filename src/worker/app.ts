@@ -13,6 +13,7 @@ import { photoRoutes } from "./photos";
 import { statsRoutes } from "./stats";
 import { userRoutes } from "./users";
 import { jobVisitRoutes, visitRoutes } from "./visits";
+import { jobWarrantyRoutes, warrantyRoutes } from "./warranty";
 
 export interface Clock {
   now(): number;
@@ -55,6 +56,8 @@ export function createApp(deps: Deps) {
   app.route("/photos", photoRoutes());
   app.route("/stats", statsRoutes());
   app.route("/contacts", contactRoutes());
+  app.route("/warranty", warrantyRoutes());
+  app.route("/jobs", jobWarrantyRoutes());
   app.route("/jobs", jobVisitRoutes());
   app.route("/jobs", jobPartRoutes());
   app.route("/jobs", jobRoutes());
