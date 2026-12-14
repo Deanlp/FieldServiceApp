@@ -3,6 +3,7 @@ import { nationalForm, normaliseSaPhone, searchDigits } from "../domain/phone";
 import type { AppContext } from "./app";
 import { normaliseEmail, requireRole } from "./auth";
 import { jobsForContact } from "./jobs";
+import { contactChanged, ledgerSyncStatus, pushContactToLedger } from "./ledger";
 
 export interface Address {
   line: string;
@@ -161,7 +162,14 @@ export function contactRoutes() {
 
   r.get("/:id", async (c) => {
     const [contact] = await loadContacts(c.env.DB, [c.req.param("id")]);
-    return contact ? c.json(contact) : c.json({ error: "not_found" }, 404);
+    if (!contact) return c.json({ error: "not_found" }, 404);
+    return c.json({ ...contact, sync: { zohoBooks: await ledgerSyncStatus(c.env.DB, contact.id) } });
+  });
+
+  // Send this Contact to Zoho Books now, or retry a failed push.
+  r.post("/:id/sync/zoho-books", async (c) => {
+    const status = await pushContactToLedger(c.env.DB, c.var.deps.ledger, c.req.param("id"), c.var.deps.clock.now());
+    return status ? c.json(status) : c.json({ error: "not_found" }, 404);
   });
 
   r.patch("/:id", async (c) => {
@@ -176,6 +184,7 @@ export function contactRoutes() {
       ),
       ...writeStatements(c.env.DB, id, input),
     ]);
+    await contactChanged(c.env.DB, c.var.deps.ledger, id, c.var.deps.clock.now());
     const [contact] = await loadContacts(c.env.DB, [id]);
     return c.json({ contact, warnings });
   });

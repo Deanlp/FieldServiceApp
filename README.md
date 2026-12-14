@@ -75,6 +75,34 @@ You need Node 22 and Git. After `npm install`:
 4. `npm run deploy`
 5. `npx wrangler secret put SETUP_TOKEN`, then `RESEND_API_KEY`, then `MAIL_FROM`.
 
+### Connect Zoho Books
+
+Until this is done the app works, but Contacts can't be sent to Zoho Books and the parts list stays empty (Technicians can still type parts in). Background: `docs/research/zoho-books-api.md`.
+
+1. **Find your data centre.** Sign in to Zoho Books and look at the address bar: `books.zoho.com` means accounts server `https://accounts.zoho.com`; `books.zoho.eu` means `https://accounts.zoho.eu`. Also note the **Organization ID** (Settings → Organization Profile, or Manage Organizations).
+2. **Create a Self Client.** Go to the API console on the same data centre (`api-console.zoho.com` or `api-console.zoho.eu`), choose **Self Client**, and copy the **Client ID** and **Client Secret**.
+3. **Generate a code.** In the Self Client's **Generate Code** tab, paste this scope (it leaves out delete on purpose), set the time to 10 minutes, and choose your Books organisation:
+
+   ```
+   ZohoBooks.contacts.CREATE,ZohoBooks.contacts.READ,ZohoBooks.contacts.UPDATE,ZohoBooks.estimates.CREATE,ZohoBooks.estimates.READ,ZohoBooks.estimates.UPDATE,ZohoBooks.invoices.CREATE,ZohoBooks.invoices.READ,ZohoBooks.invoices.UPDATE,ZohoBooks.settings.READ
+   ```
+
+4. **Swap the code for a refresh token** within those 10 minutes, on your computer (use your accounts server if it isn't `.com`):
+
+   ```bash
+   curl -X POST https://accounts.zoho.com/oauth/v2/token -d grant_type=authorization_code -d client_id=<Client ID> -d client_secret=<Client Secret> -d code=<the code>
+   ```
+
+   Copy `refresh_token` from the reply. It doesn't expire, so treat it like a password.
+5. **Add the Worker secrets.** On the Worker, **Settings → Variables and secrets**, add as **Secret**: `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN`, `ZOHO_ORGANIZATION_ID`. If your accounts server isn't `https://accounts.zoho.com`, also add `ZOHO_ACCOUNTS_URL` (e.g. `https://accounts.zoho.eu`).
+6. **Check it works** (do this once, and note the date in issue #21):
+   - In the app, **Parts → Update now**. The item count should match the active items in Zoho Books, with no error.
+   - Create a test Contact with your own phone number, open it, and tap **Send to Zoho Books now**. It should show "Up to date", and the contact should appear in Zoho Books as a customer, with the phone and email on its primary contact person.
+   - Edit the test Contact's name in the app. The change should show in Zoho Books within a few seconds, without a second contact appearing.
+   - Then delete the test contact in Zoho Books by hand (the app has no permission to delete).
+
+**How it behaves.** A Contact goes to Zoho Books only when a Quote or invoice needs it, or when the Office taps **Send to Zoho Books now** (ADR 0005). The first time, the app links to an existing Zoho contact with the same phone number or email instead of creating a duplicate. After that, every edit in the app is pushed to Zoho, overwriting changes made there. A failed push is shown on the Contact and retried automatically (after 5 min, 15 min, 1 h, 3 h, 12 h and 24 h); if Zoho rejected the details, it waits for the Office to tap **Retry now**. The parts list is copied from Zoho Books every night at 03:00 and on **Update now**. Its prices are never shown to Technicians.
+
 ### Create the owner account (once, either way)
 
 Using your live address (shown on the Worker's page, like `https://happyhome-field.<your-subdomain>.workers.dev`) and your `SETUP_TOKEN`:

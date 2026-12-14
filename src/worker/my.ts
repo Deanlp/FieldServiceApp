@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import { recordJobNote, type Ctx } from "./jobs";
-import { closeOutsFor, InvalidPart, parseParts } from "./close-out";
+import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
+import { itemsById } from "./ledger";
 import { canonicalPicklistValue } from "./picklists";
 import { describeSlot, stampsFor, type Stamp } from "./visits";
 
@@ -157,10 +158,15 @@ export function myRoutes() {
     }
 
     const now = c.var.deps.clock.now();
-    const partRow = (kind: "used" | "needed", p: { partNumber: string; description: string; quantity: number }, i: number) =>
-      db.prepare("INSERT INTO visit_part (id, visit_id, kind, position, part_number, description, quantity) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
-        crypto.randomUUID(), visit.id, kind, i, p.partNumber, p.description, p.quantity,
-      );
+    // Parts picked from the item list keep their link and take the item's price; an id that is
+    // no longer on the list (refreshed meanwhile) is saved as a typed-in part.
+    const items = await itemsById(db, [...used, ...needed].flatMap((p) => (p.itemId ? [p.itemId] : [])));
+    const partRow = (kind: "used" | "needed", p: Part, i: number) => {
+      const item = p.itemId ? items.get(p.itemId) : undefined;
+      return db
+        .prepare("INSERT INTO visit_part (id, visit_id, kind, position, part_number, description, quantity, item_id, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), visit.id, kind, i, p.partNumber, p.description, p.quantity, item ? p.itemId : null, item ? item.rate : null);
+    };
     await db.batch([
       db.prepare("UPDATE visit SET status = 'Done', work_notes = ? WHERE id = ? AND status = 'On site'").bind(workNotes, visit.id),
       ...used.map((p, i) => partRow("used", p, i)),

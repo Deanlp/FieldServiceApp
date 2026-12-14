@@ -4,6 +4,7 @@ import { authRoutes, requireUser, type User } from "./auth";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
 import { jobRoutes, type JobTransitionListener } from "./jobs";
+import { itemRoutes } from "./ledger";
 import { liveRoutes } from "./live";
 import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
@@ -49,6 +50,8 @@ export function createApp(deps: Deps) {
   app.get("/me", (c) => c.json(c.var.user));
   app.route("/users", userRoutes());
   app.route("/my", myRoutes());
+  // Before the routers mounted at "/", whose Office-only guards would otherwise catch /items.
+  app.route("/items", itemRoutes());
   app.route("/photos", photoRoutes());
   app.route("/stats", statsRoutes());
   app.route("/contacts", contactRoutes());

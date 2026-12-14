@@ -15,6 +15,15 @@ export interface Contact {
   addresses: Address[];
   isPartner: boolean;
 }
+export interface SyncStatus {
+  status: "pending" | "ok" | "failed";
+  externalId: string | null;
+  lastError: string | null;
+  lastAttemptAt: number | null;
+  nextAttemptAt: number | null;
+  syncedAt: number | null;
+}
+type ContactWithSync = Contact & { sync?: { zohoBooks: SyncStatus | null } };
 interface Warning {
   field: "phone" | "email";
   value: string;
@@ -119,12 +128,13 @@ function ContactView({
 }: {
   id: string; warnings?: Warning[]; onBack: () => void; onOpen: (id: string) => void; onNewJob: (c: Contact) => void; onOpenJob: (id: string) => void;
 }) {
-  const [contact, setContact] = useState<Contact | null>(null);
+  const [contact, setContact] = useState<ContactWithSync | null>(null);
   const [editing, setEditing] = useState(false);
   const [shownWarnings, setShownWarnings] = useState(warnings ?? []);
 
+  const load = () => api<ContactWithSync>("GET", `/contacts/${id}`).then(setContact);
   useEffect(() => {
-    api<Contact>("GET", `/contacts/${id}`).then(setContact);
+    load();
     setShownWarnings(warnings ?? []);
   }, [id]);
 
@@ -138,6 +148,7 @@ function ContactView({
           setContact(c);
           setShownWarnings(w);
           setEditing(false);
+          load(); // picks up the Zoho Books push the edit triggered
         }}
       />
     );
@@ -163,10 +174,53 @@ function ContactView({
         ))}
         <button className="secondary" onClick={() => setEditing(true)}>Edit</button>
       </div>
+      <LedgerSync contactId={contact.id} status={contact.sync?.zohoBooks ?? null} onChange={(zohoBooks) => setContact({ ...contact, sync: { zohoBooks } })} />
       <button onClick={() => onNewJob(contact)}>New Job</button>
       <h3>Jobs</h3>
       <ContactJobs contactId={contact.id} onOpen={onOpenJob} />
     </section>
+  );
+}
+
+const when = (ms: number) =>
+  new Date(ms).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Whether this Contact is in Zoho Books, how the last push went, and a button to send or retry. */
+function LedgerSync({ contactId, status, onChange }: { contactId: string; status: SyncStatus | null; onChange: (s: SyncStatus) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function push() {
+    setBusy(true);
+    setError(null);
+    try {
+      onChange(await api<SyncStatus>("POST", `/contacts/${contactId}/sync/zoho-books`));
+    } catch {
+      setError("Couldn't reach the app. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="card stack small">
+      <strong>Zoho Books</strong>
+      {!status && <p className="muted">Not in Zoho Books yet. It is sent automatically when a Quote or invoice needs it.</p>}
+      {status?.status === "ok" && <p>✓ Up to date{status.syncedAt ? ` (sent ${when(status.syncedAt)})` : ""}</p>}
+      {status?.status === "pending" && <p className="muted">Sending…</p>}
+      {status?.status === "failed" && (
+        <div role="alert">
+          <p className="error">Last send failed{status.lastAttemptAt ? ` (${when(status.lastAttemptAt)})` : ""}: {status.lastError}</p>
+          <p className="muted">
+            {status.nextAttemptAt ? `It will try again automatically at ${when(status.nextAttemptAt)}.` : "It won't try again by itself. Fix the details if needed, then retry."}
+          </p>
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="secondary" disabled={busy} onClick={push}>
+        {busy ? "Sending…" : !status ? "Send to Zoho Books now" : status.status === "failed" ? "Retry now" : "Send again"}
+      </button>
+    </div>
   );
 }
 

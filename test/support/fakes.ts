@@ -1,4 +1,4 @@
-import type { Adapters, OutgoingEmail } from "../../src/worker/adapters";
+import { LedgerError, type Adapters, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
 import type { Deps } from "../../src/worker/app";
 
 /**
@@ -8,6 +8,30 @@ import type { Deps } from "../../src/worker/app";
 export function fakeAdapters(options: { roundTripKm?: number } = {}) {
   const sentEmails: OutgoingEmail[] = [];
   const distanceLookups: { from: string; to: string }[] = [];
+
+  // Zoho Books: an in-memory ledger. `contacts` is what Zoho would hold; `ledgerCalls` records every call.
+  type LedgerCall = { op: "find" | "create" | "update" | "listItems"; contactId?: string; contact?: LedgerContact };
+  const ledgerCalls: LedgerCall[] = [];
+  const ledgerContacts = new Map<string, LedgerContact & { personId: string }>();
+  const ledger = {
+    contacts: ledgerContacts,
+    items: [] as LedgerItem[],
+    /** The next `count` calls fail. Retryable failures look like a Zoho outage; others like a rejected request. */
+    failNext(count = 1, { retryable = true, message = "Zoho Books: Service unavailable" } = {}) {
+      failures.push(...Array.from({ length: count }, () => new LedgerError(message, retryable)));
+    },
+    /** Puts a contact straight into Zoho, as if someone had created it there. */
+    seed(contact: LedgerContact) {
+      const id = `zc_${ledgerContacts.size + 1}`;
+      ledgerContacts.set(id, { ...contact, personId: `zp_${id}` });
+      return id;
+    },
+  };
+  const failures: LedgerError[] = [];
+  const maybeFail = () => {
+    const f = failures.shift();
+    if (f) throw f;
+  };
 
   let now = Date.parse("2026-11-02T08:00:00Z");
   const clock = {
@@ -22,7 +46,36 @@ export function fakeAdapters(options: { roundTripKm?: number } = {}) {
         sentEmails.push(email);
       },
     },
-    ledger: {},
+    ledger: {
+      async findContact({ phones, email }) {
+        ledgerCalls.push({ op: "find" });
+        maybeFail();
+        for (const [id, c] of ledgerContacts) {
+          if (c.phones.some((p) => phones.includes(p)) || (email && c.email === email)) return id;
+        }
+        return null;
+      },
+      async createContact(contact) {
+        ledgerCalls.push({ op: "create", contact });
+        maybeFail();
+        const id = `zc_${ledgerContacts.size + 1}`;
+        ledgerContacts.set(id, { ...contact, personId: `zp_${id}` });
+        return { contactId: id, personId: `zp_${id}` };
+      },
+      async updateContact(ref, contact) {
+        ledgerCalls.push({ op: "update", contactId: ref.contactId, contact });
+        maybeFail();
+        const existing = ledgerContacts.get(ref.contactId);
+        if (!existing) throw new LedgerError("Zoho Books: Contact does not exist. (code 1002)", false);
+        ledgerContacts.set(ref.contactId, { ...contact, personId: existing.personId });
+        return { contactId: ref.contactId, personId: existing.personId };
+      },
+      async listItems() {
+        ledgerCalls.push({ op: "listItems" });
+        maybeFail();
+        return ledger.items.map((i) => ({ ...i }));
+      },
+    },
     crm: {},
     distance: {
       async roundTripKm(from, to) {
@@ -33,5 +86,5 @@ export function fakeAdapters(options: { roundTripKm?: number } = {}) {
   };
 
   const deps: Deps = { ...adapters, clock };
-  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups } });
+  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls }, zoho: ledger });
 }

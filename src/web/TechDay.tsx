@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api";
+import { ItemSearch } from "./ItemSearch";
 import { dayLabel, todayInCapeTown } from "./Schedule";
 
 interface DayVisit {
@@ -43,6 +44,8 @@ interface Part {
   partNumber: string;
   description: string;
   quantity: number;
+  /** Set when picked from the Zoho Books item list. */
+  itemId?: string;
 }
 
 const addDays = (iso: string, n: number) => {
@@ -365,15 +368,26 @@ function PartRows({ label, parts, onChange }: { label: string; parts: Part[]; on
   return (
     <fieldset className="stack">
       <legend>{label}</legend>
-      {parts.map((p, i) => (
+      {parts.map((p, i) =>
+        p.itemId ? (
+          <div key={i} className="part-row picked">
+            <span className="part-picked">
+              <strong>{p.partNumber}</strong> {p.description !== p.partNumber && p.description}
+            </span>
+            <input aria-label="Quantity" type="number" inputMode="numeric" min={1} value={p.quantity} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, quantity: Number(e.target.value) } : x)))} />
+            <button type="button" className="secondary" aria-label="Remove part" onClick={() => onChange(parts.filter((_, j) => j !== i))}>×</button>
+          </div>
+        ) : (
         <div key={i} className="part-row">
           <input aria-label="Part number" placeholder="Part no." value={p.partNumber} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, partNumber: e.target.value } : x)))} />
           <input aria-label="Description" placeholder="Description" value={p.description} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
           <input aria-label="Quantity" type="number" inputMode="numeric" min={1} value={p.quantity} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, quantity: Number(e.target.value) } : x)))} />
           <button type="button" className="secondary" aria-label="Remove part" onClick={() => onChange(parts.filter((_, j) => j !== i))}>×</button>
         </div>
-      ))}
-      <button type="button" className="link" onClick={() => onChange([...parts, emptyPart()])}>+ Add a part</button>
+        ),
+      )}
+      <ItemSearch onPick={(item) => onChange([...parts, { itemId: item.itemId, partNumber: item.partNumber, description: item.description, quantity: 1 }])} />
+      <button type="button" className="link" onClick={() => onChange([...parts, emptyPart()])}>+ Type a part</button>
     </fieldset>
   );
 }

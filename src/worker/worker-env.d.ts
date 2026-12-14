@@ -10,6 +10,13 @@ declare namespace Cloudflare {
     MAIL_FROM?: string;
     /** Local development: print emails (including sign-in codes) to the console instead of sending. */
     DEV_MAIL_TO_CONSOLE?: string;
+    /** Zoho Books Self Client (secrets) and organisation. Unset: Zoho Books is "not connected yet". */
+    ZOHO_CLIENT_ID?: string;
+    ZOHO_CLIENT_SECRET?: string;
+    ZOHO_REFRESH_TOKEN?: string;
+    ZOHO_ORGANIZATION_ID?: string;
+    /** Zoho accounts server for the organisation's data centre; defaults to https://accounts.zoho.com. */
+    ZOHO_ACCOUNTS_URL?: string;
   }
   interface GlobalProps {
     mainModule: typeof import("./index");

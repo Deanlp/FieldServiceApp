@@ -119,7 +119,7 @@ export function jobVisitRoutes() {
   r.get("/:jobId/visits", async (c) => {
     const { results } = await c.env.DB.prepare(`${VISIT_SELECT} WHERE v.job_id = ? ORDER BY v.date, v.start_time`).bind(c.req.param("jobId")).all<VisitRow>();
     const ids = results.map((v) => v.id);
-    const [stamps, closeOuts] = await Promise.all([stampsFor(c.env.DB, ids), closeOutsFor(c.env.DB, ids)]);
+    const [stamps, closeOuts] = await Promise.all([stampsFor(c.env.DB, ids), closeOutsFor(c.env.DB, ids, { withPrices: true })]);
     return c.json(results.map((v) => ({ ...toVisit(v), stamps: stamps.get(v.id) ?? [], closeOut: closeOuts.get(v.id) })));
   });
 

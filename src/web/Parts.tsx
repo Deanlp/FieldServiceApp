@@ -2,6 +2,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api";
 import { dayLabel, todayInCapeTown } from "./Schedule";
 
+interface ItemListStatus {
+  count: number;
+  refreshedAt: number | null;
+  lastError: string | null;
+}
+
 interface PartOrder {
   id: string;
   jobId: string;
@@ -234,6 +240,38 @@ function OrderForm({ jobId, needed, offerMove, onCancel, onOrdered }: { jobId: s
   );
 }
 
+/** The copy of the Zoho Books item list that parts are picked from, with a refresh button. */
+function ItemListPanel() {
+  const [status, setStatus] = useState<ItemListStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<ItemListStatus>("GET", "/items/status").then(setStatus).catch(() => {});
+  }, []);
+  async function refresh() {
+    setBusy(true);
+    try {
+      setStatus(await api<ItemListStatus>("POST", "/items/refresh"));
+    } catch {
+      setStatus((s) => (s ? { ...s, lastError: "Couldn't reach the app. Check your connection and try again." } : s));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!status) return null;
+  const at = status.refreshedAt
+    ? new Date(status.refreshedAt).toLocaleString("en-ZA", { timeZone: "Africa/Johannesburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+    : null;
+  return (
+    <div className="card small stack">
+      <div>
+        <strong>Zoho Books parts list:</strong> {status.count} items{at ? `, updated ${at}` : ", never loaded"}. It updates every night.
+      </div>
+      {status.lastError && <p className="error" role="alert">Last update failed: {status.lastError}</p>}
+      <button className="secondary" disabled={busy} onClick={refresh}>{busy ? "Updating…" : "Update now"}</button>
+    </div>
+  );
+}
+
 /** Every Job waiting on parts, most urgent first. */
 export function AwaitingParts({ onOpenJob }: { onOpenJob: (jobId: string) => void }) {
   const [rows, setRows] = useState<AwaitingRow[] | null>(null);
@@ -241,9 +279,16 @@ export function AwaitingParts({ onOpenJob }: { onOpenJob: (jobId: string) => voi
     api<AwaitingRow[]>("GET", "/parts/awaiting").then(setRows);
   }, []);
   if (!rows) return <p className="muted">Loading…</p>;
-  if (rows.length === 0) return <p className="muted">No Jobs are waiting on parts.</p>;
+  if (rows.length === 0)
+    return (
+      <section className="stack">
+        <p className="muted">No Jobs are waiting on parts.</p>
+        <ItemListPanel />
+      </section>
+    );
   return (
     <section className="stack">
+      <ItemListPanel />
       <ul className="list">
         {rows.map((r) => (
           <li key={r.jobId} className={`clickable${r.overdue ? " overdue" : ""}${r.partsIn ? " ready" : ""}`} onClick={() => onOpenJob(r.jobId)}>

@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { createApp } from "../../src/worker/app";
+import { runScheduled } from "../../src/worker/scheduled";
 import { fakeAdapters } from "./fakes";
 
 export const SETUP_TOKEN = "test-setup-token";
@@ -50,5 +51,8 @@ export function harness() {
     return signIn(email);
   }
 
-  return { deps, call, callRaw, signIn, setupOwner, lastCodeSentTo };
+  /** Runs the Worker's scheduled jobs as the given cron would. */
+  const scheduled = (cron: string) => runScheduled(cron, { ...env, SETUP_TOKEN }, deps);
+
+  return { deps, call, callRaw, signIn, setupOwner, lastCodeSentTo, scheduled };
 }

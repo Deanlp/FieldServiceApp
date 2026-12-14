@@ -99,6 +99,9 @@ button.danger { color: var(--danger); }
 .part-row { display: grid; grid-template-columns: 1fr 1.6fr 4.2rem 2.5rem; gap: 6px; align-items: center; }
 .part-row input { min-width: 0; padding: 10px; }
 .part-row button { padding: 0; }
+.part-row.picked, .part-row.picked + .part-row.picked { grid-template-columns: 1fr 4.2rem 2.5rem; }
+.part-picked { overflow-wrap: anywhere; }
+.item-search .list button.link { text-align: left; width: 100%; }
 @media (max-width: 420px) { .part-row { grid-template-columns: 1fr 4.2rem 2.5rem; } .part-row input[placeholder="Description"] { grid-column: 1 / -1; order: 5; } }
 .tag.good { background: #2e7d5b; color: #fff; }
 .tag.bad { background: #b3261e; color: #fff; }

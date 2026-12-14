@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api";
+import { rands } from "./ItemSearch";
 
 export interface Visit {
   id: string;
@@ -12,7 +13,7 @@ export interface Visit {
   stamps?: { status: string; at: number; lat: number | null; lng: number | null }[];
   closeOut?: {
     workNotes: string | null;
-    partsUsed: { partNumber: string; description: string; quantity: number }[];
+    partsUsed: { partNumber: string; description: string; quantity: number; unitPrice?: number | null }[];
     partsNeeded: { partNumber: string; description: string; quantity: number }[];
     photos: { id: string }[];
   };
@@ -184,7 +185,7 @@ export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boo
                 <div className="muted small">{v.technician.name} · {v.status}</div>
                 {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
                 {v.closeOut && v.closeOut.partsUsed.length > 0 && (
-                  <div className="small">Fitted: {v.closeOut.partsUsed.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}`).join("; ")}</div>
+                  <div className="small">Fitted: {v.closeOut.partsUsed.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}${p.unitPrice != null ? ` @ ${rands(p.unitPrice)}` : ""}`).join("; ")}</div>
                 )}
                 {v.closeOut && v.closeOut.partsNeeded.length > 0 && (
                   <div className="small"><strong>Parts needed:</strong> {v.closeOut.partsNeeded.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}`).join("; ")}</div>
