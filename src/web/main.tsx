@@ -10,12 +10,13 @@ const LiveView = lazy(() => import("./Live"));
 import { TechDay } from "./TechDay";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
+import { SettingsView } from "./Travel";
 import { WarrantyOverview } from "./Warranty";
 import "./styles.css";
 
 function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [tab, setTab] = useState<"jobs" | "board" | "live" | "parts" | "warranty" | "contacts" | "stats" | "users">("jobs");
+  const [tab, setTab] = useState<"jobs" | "board" | "live" | "parts" | "warranty" | "contacts" | "stats" | "settings" | "users">("jobs");
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
 
@@ -55,6 +56,7 @@ function App() {
             <button className={tab === "warranty" ? "" : "secondary"} onClick={() => { setTab("warranty"); setOpenJob(null); }}>Warranty</button>
             <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
             <button className={tab === "stats" ? "" : "secondary"} onClick={() => setTab("stats")}>Stats</button>
+            <button className={tab === "settings" ? "" : "secondary"} onClick={() => setTab("settings")}>Settings</button>
             {user.isOwner && <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>}
           </nav>
           {tab === "users" && user.isOwner ? (
@@ -63,6 +65,8 @@ function App() {
             <Contacts />
           ) : tab === "stats" ? (
             <StatsView />
+          ) : tab === "settings" ? (
+            <SettingsView />
           ) : tab === "board" && !openJob ? (
             <Board onOpenJob={setOpenJob} />
           ) : tab === "live" && !openJob ? (

@@ -1,13 +1,24 @@
-import { CrmError, LedgerError, type Adapters, type CrmContact, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
+import { CrmError, DistanceError, LedgerError, type Adapters, type CrmContact, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
 import type { Deps } from "../../src/worker/app";
 
 /**
  * Recording fakes for every outside system. Tests inspect `.calls` to see what
  * the app tried to send, without anything leaving the machine.
  */
-export function fakeAdapters(options: { roundTripKm?: number } = {}) {
+export function fakeAdapters() {
   const sentEmails: OutgoingEmail[] = [];
-  const distanceLookups: { from: string; to: string }[] = [];
+
+  // Maps (Geoapify): every address is 12.3 km out and 12.7 km back unless a test sets its own legs.
+  const distanceLookups: { base: string; address: string }[] = [];
+  const distanceFailures: DistanceError[] = [];
+  const maps = {
+    defaultLegs: { outboundKm: 12.3, returnKm: 12.7 },
+    /** Legs for a particular service address, keyed by the full address text the app sends. */
+    legs: new Map<string, { outboundKm: number; returnKm: number }>(),
+    failNext(count = 1, { retryable = true, message = "Geoapify: Service unavailable" } = {}) {
+      distanceFailures.push(...Array.from({ length: count }, () => new DistanceError(message, retryable)));
+    },
+  };
 
   // Zoho Books: an in-memory ledger. `contacts` is what Zoho would hold; `ledgerCalls` records every call.
   type LedgerCall = { op: "find" | "create" | "update" | "listItems"; contactId?: string; contact?: LedgerContact };
@@ -131,13 +142,15 @@ export function fakeAdapters(options: { roundTripKm?: number } = {}) {
       },
     },
     distance: {
-      async roundTripKm(from, to) {
-        distanceLookups.push({ from, to });
-        return options.roundTripKm ?? 20;
+      async roundTrip(base, address) {
+        distanceLookups.push({ base, address });
+        const f = distanceFailures.shift();
+        if (f) throw f;
+        return { ...(maps.legs.get(address) ?? maps.defaultLegs), method: "Fake maps (drive)" };
       },
     },
   };
 
   const deps: Deps = { ...adapters, clock };
-  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls }, zoho: ledger, bigin });
+  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls }, zoho: ledger, bigin, maps });
 }

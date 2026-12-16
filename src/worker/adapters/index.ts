@@ -95,9 +95,20 @@ export interface Crm {
   updateContact(recordId: string, contact: CrmContact): Promise<string>;
 }
 
-/** Round-trip driving distance from base to a service address (R3 chooses the provider). */
+/** A failed distance lookup (Geoapify). */
+export class DistanceError extends OutsideSystemError {}
+
+/** A driving round trip, as two directed legs: they differ with one-way streets and freeway ramps. */
+export interface RoundTrip {
+  outboundKm: number;
+  returnKm: number;
+  /** How it was worked out, kept with the figure so a claim can be explained later, e.g. "Geoapify drive (balanced)". */
+  method: string;
+}
+
+/** Driving distance from the base to a service address and back (docs/research/maps-distance-provider.md). */
 export interface Distance {
-  roundTripKm(from: string, to: string): Promise<number>;
+  roundTrip(base: string, address: string): Promise<RoundTrip>;
 }
 
 export interface Adapters {

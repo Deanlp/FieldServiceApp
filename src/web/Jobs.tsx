@@ -4,6 +4,7 @@ import type { Contact } from "./Contacts";
 import { JobPartsSection } from "./Parts";
 import { WarrantySection } from "./Warranty";
 import { JobVisits } from "./Schedule";
+import { km } from "./Travel";
 
 export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
 type Picklists = { applianceType: string[]; brand: string[]; faultCategory: string[] };
@@ -29,6 +30,7 @@ export interface Job {
   nextStatuses: string[];
   partsNeeded: boolean;
   partsIn: boolean;
+  travel: { totalKm: number; visitsMissingKm: number };
   createdAt: number;
 }
 
@@ -355,7 +357,11 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         <p>
           <strong>Customer:</strong> <button className="link inline" onClick={() => onOpenContact(job.customer.id)}>{job.customer.name}</button>
         </p>
-        <p>{job.serviceAddress.line}{job.serviceAddress.suburb ? `, ${job.serviceAddress.suburb}` : ""}</p>
+        <ServiceAddress job={job} onSaved={(j) => { setJob(j); load(); }} />
+        <p className="small">
+          <strong>Travel:</strong> {km(job.travel.totalKm)} across all Visits
+          {job.travel.visitsMissingKm > 0 && <span className="tag warn">{job.travel.visitsMissingKm} missing km</span>}
+        </p>
         <p>
           <strong>Payer:</strong> <button className="link inline" onClick={() => onOpenContact(job.payer.id)}>{job.payer.name}</button>
           {job.payerReference ? ` · Ref ${job.payerReference}` : ""}
@@ -390,6 +396,54 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         ))}
       </ol>
     </section>
+  );
+}
+
+/** The service address, with Edit for the Office. Saving works out the Visits' travel km again. */
+function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [line, setLine] = useState(job.serviceAddress.line);
+  const [suburb, setSuburb] = useState(job.serviceAddress.suburb);
+  const [error, setError] = useState<string | null>(null);
+  const open = job.status !== "Closed" && job.status !== "Cancelled";
+  const text = [job.serviceAddress.line, job.serviceAddress.suburb].filter(Boolean).join(", ");
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      onSaved(await api<Job>("PATCH", `/jobs/${job.id}/service-address`, { line, suburb }));
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === "service_address_required" ? "Enter the street address or suburb." : "Couldn't save the address. Try again.");
+    }
+  }
+
+  if (!editing) {
+    return (
+      <p>
+        {text}{" "}
+        {open && (
+          <button className="link inline small" onClick={() => { setLine(job.serviceAddress.line); setSuburb(job.serviceAddress.suburb); setEditing(true); }}>
+            Edit address
+          </button>
+        )}
+      </p>
+    );
+  }
+  return (
+    <form className="stack" onSubmit={save}>
+      <div className="row">
+        <label>Street address<input value={line} onChange={(e) => setLine(e.target.value)} maxLength={200} autoFocus /></label>
+        <label>Suburb<input value={suburb} onChange={(e) => setSuburb(e.target.value)} maxLength={100} /></label>
+      </div>
+      <p className="muted small">Travel km for this Job's Visits will be worked out again, except km someone typed in{job.status === "Claimed" ? " (this Job is claimed, so its km stay as they are)" : ""}.</p>
+      <div className="row">
+        <button>Save address</button>
+        <button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button>
+      </div>
+      {error && <p className="error" role="alert">{error}</p>}
+    </form>
   );
 }
 

@@ -56,9 +56,9 @@ async function statesFor(db: D1Database, rows: Row[], today: string): Promise<Wa
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const { results: visits } = await db
-    .prepare(`SELECT job_id, date FROM visit WHERE status = 'Done' AND job_id IN (${ids.map(() => "?").join(",")})`)
+    .prepare(`SELECT job_id, date, round_trip_km FROM visit WHERE status = 'Done' AND job_id IN (${ids.map(() => "?").join(",")})`)
     .bind(...ids)
-    .all<{ job_id: string; date: string }>();
+    .all<{ job_id: string; date: string; round_trip_km: number | null }>();
 
   return rows.map((r) => {
     const claimJob: ClaimJob = {
@@ -68,8 +68,7 @@ async function statesFor(db: D1Database, rows: Row[], today: string): Promise<Wa
       ticketNumbers: ticketNumbers(r.partner_reference),
       repairDescription: "",
       town: r.service_suburb,
-      // Travel km per Visit arrives with ticket 11 (#16); until then every trip's km is missing.
-      visits: visits.filter((v) => v.job_id === r.id).map((v) => ({ date: v.date, roundTripKm: null })),
+      visits: visits.filter((v) => v.job_id === r.id).map((v) => ({ date: v.date, roundTripKm: v.round_trip_km })),
       partsFitted: [],
       extras: { amount: r.extras_amount, note: r.extras_note ?? "" },
       serialNumber: r.serial_number,

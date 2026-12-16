@@ -3,6 +3,7 @@ import { checkTransition, isFinal, nextStatuses } from "../domain/job-lifecycle"
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import { canonicalPicklistValue } from "./picklists";
+import { calculateAfterResponse, joinAddress, queueJobLookups } from "./travel";
 
 export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
 export type LeadChannel = (typeof LEAD_CHANNELS)[number];
@@ -33,6 +34,8 @@ export interface Job {
   partsNeeded: boolean;
   /** Parts have been ordered and every one has arrived. */
   partsIn: boolean;
+  /** Round-trip km added up across the Job's Visits, and how many Visits have no km yet. */
+  travel: { totalKm: number; visitsMissingKm: number };
   createdAt: number;
 }
 
@@ -66,7 +69,9 @@ export function isoDate(v: unknown): string | null {
 const JOB_SELECT = `
   SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name,
     EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed,
-    (EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id) AND NOT EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id AND o.arrived_at IS NULL)) AS parts_in
+    (EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id) AND NOT EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id AND o.arrived_at IS NULL)) AS parts_in,
+    (SELECT COALESCE(SUM(round_trip_km), 0) FROM visit WHERE job_id = j.id) AS travel_km,
+    (SELECT COUNT(*) FROM visit WHERE job_id = j.id AND round_trip_km IS NULL) AS visits_missing_km
   FROM job j
   JOIN contact cu ON cu.id = j.customer_id
   JOIN contact pa ON pa.id = j.payer_id
@@ -77,7 +82,7 @@ type JobRow = Record<string, unknown> & {
   partner_id: string | null; partner_name: string | null; service_line: string; service_suburb: string; lead_channel: LeadChannel;
   partner_reference: string | null; payer_reference: string | null; warranty: number; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
-  outcome: string | null; parts_needed: number; parts_in: number; created_at: number;
+  outcome: string | null; parts_needed: number; parts_in: number; travel_km: number; visits_missing_km: number; created_at: number;
 };
 
 const toJob = (r: JobRow): Job => ({
@@ -99,6 +104,7 @@ const toJob = (r: JobRow): Job => ({
   nextStatuses: nextStatuses(r.status, r.warranty === 1),
   partsNeeded: r.parts_needed === 1,
   partsIn: r.parts_in === 1,
+  travel: { totalKm: Math.round(r.travel_km * 10) / 10, visitsMissingKm: r.visits_missing_km },
   createdAt: r.created_at,
 });
 
@@ -195,6 +201,28 @@ export function jobRoutes() {
   r.get("/:id", async (c) => {
     const job = await loadJob(c.env.DB, c.req.param("id"));
     return job ? c.json(job) : c.json({ error: "not_found" }, 404);
+  });
+
+  /** Corrects where the repair is. Visits' travel km are worked out again (unless typed in, or the Job is claimed). */
+  r.patch("/:id/service-address", async (c) => {
+    const db = c.env.DB;
+    const id = c.req.param("id");
+    const current = await db.prepare("SELECT status, service_line, service_suburb FROM job WHERE id = ?").bind(id).first<{ status: string; service_line: string; service_suburb: string }>();
+    if (!current) return c.json({ error: "not_found" }, 404);
+    if (current.status === "Closed" || current.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as { line?: unknown; suburb?: unknown };
+    const line = text(b.line) ?? "";
+    const suburb = text(b.suburb) ?? "";
+    if (!line && !suburb) return c.json({ error: "service_address_required" }, 400);
+    if (line.length > 200 || suburb.length > 100) return c.json({ error: "service_address_too_long" }, 400);
+    if (line === current.service_line && suburb === current.service_suburb) return c.json(await loadJob(db, id));
+
+    await db.prepare("UPDATE job SET service_line = ?, service_suburb = ? WHERE id = ?").bind(line, suburb, id).run();
+    await recordJobNote(c, id, "address", `Service address changed: ${joinAddress(current.service_line, current.service_suburb)} → ${joinAddress(line, suburb)}`);
+    const queued = await queueJobLookups(db, id, c.var.deps.clock.now());
+    const body = await loadJob(db, id);
+    await calculateAfterResponse(c, queued);
+    return c.json(body);
   });
 
   r.post("/:id/transition", async (c) => {

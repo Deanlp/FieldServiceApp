@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { km, parseKmInput } from "./Travel";
 import { api, ApiError } from "./api";
 import { ItemSearch } from "./ItemSearch";
 import { dayLabel, todayInCapeTown } from "./Schedule";
@@ -28,6 +29,7 @@ interface VisitDetail {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
+  travel: { roundTripKm: number | null; source: "calculated" | "office" | "technician" | null };
   pastVisits: {
     id: string;
     date: string;
@@ -396,6 +398,7 @@ const CLOSE_ERRORS: Record<string, string> = {
   work_notes_required: "Write what you did (a line is enough).",
   invalid_part: "Each part needs a part number, a description and a quantity of 1 or more.",
   unknown_fault_category: "Choose a fault category from the list.",
+  invalid_km: "Travel km must be a number from 0 to 2 000.",
 };
 
 function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCancel: () => void; onDone: () => void }) {
@@ -408,6 +411,8 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
   const [uploading, setUploading] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Blank means "keep the km the app worked out"; a figure replaces it and is recorded as the Technician's.
+  const [kmOverride, setKmOverride] = useState("");
 
   useEffect(() => {
     api<string[]>("GET", "/my/fault-categories").then(setCategories);
@@ -438,8 +443,10 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
   }
 
   async function save() {
-    setBusy(true);
     setError(null);
+    const roundTripKm = kmOverride.trim() ? parseKmInput(kmOverride) : undefined;
+    if (roundTripKm !== undefined && (!Number.isFinite(roundTripKm) || roundTripKm < 0 || roundTripKm > 2000)) return setError(CLOSE_ERRORS.invalid_km!);
+    setBusy(true);
     try {
       const location = await currentLocation();
       await api("POST", `/my/visits/${visit.id}/close-out`, {
@@ -448,6 +455,7 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
         partsUsed: used.filter((p) => p.partNumber || p.description),
         partsNeeded: needed.filter((p) => p.partNumber || p.description),
         location,
+        roundTripKm,
       });
       onDone();
     } catch (err) {
@@ -482,6 +490,15 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
       </div>
       <PartRows label="Parts fitted" parts={used} onChange={setUsed} />
       <PartRows label="Parts still needed to finish the repair" parts={needed} onChange={setNeeded} />
+      <label>
+        Travel km (round trip)
+        <input inputMode="decimal" value={kmOverride} onChange={(e) => setKmOverride(e.target.value)} placeholder={visit.travel.roundTripKm !== null ? String(visit.travel.roundTripKm) : "e.g. 34"} />
+        <span className="muted small">
+          {visit.travel.roundTripKm !== null
+            ? `${km(visit.travel.roundTripKm)} ${visit.travel.source === "calculated" ? "worked out by the app" : "entered by hand"}. Only fill this in if you drove a different distance.`
+            : "The app couldn't work out the km for this Visit. Enter the round trip if you know it."}
+        </span>
+      </label>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="big-button" disabled={busy || uploading > 0} onClick={save}>{busy ? "Saving…" : "Save and finish"}</button>
     </section>

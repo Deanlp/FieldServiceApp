@@ -1,5 +1,6 @@
 import type { Crm, Ledger } from "./adapters";
 import { biginCrm } from "./adapters/bigin";
+import { geoapifyDistance } from "./adapters/geoapify";
 import { consoleMailer, resendMailer } from "./adapters/mailer";
 import { unconfiguredAdapters } from "./adapters/unconfigured";
 import { zohoBooksLedger } from "./adapters/zoho-books";
@@ -41,7 +42,9 @@ function depsFor(env: Env): Deps {
       : env.DEV_MAIL_TO_CONSOLE === "true"
         ? consoleMailer()
         : base.mailer;
-  return { ...base, mailer, ledger: ledgerFor(env, base.ledger), crm: crmFor(env, base.crm), clock: { now: () => Date.now() } };
+  return { ...base, mailer, ledger: ledgerFor(env, base.ledger), crm: crmFor(env, base.crm),
+    distance: env.GEOAPIFY_API_KEY ? geoapifyDistance({ apiKey: env.GEOAPIFY_API_KEY }) : base.distance,
+    clock: { now: () => Date.now() } };
 }
 
 let app: ReturnType<typeof createApp> | undefined;

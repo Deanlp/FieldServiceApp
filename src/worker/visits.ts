@@ -3,6 +3,7 @@ import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import { closeOutsFor } from "./close-out";
 import { recordJobNote, transitionJob } from "./jobs";
+import { calculateAfterResponse, InvalidKm, isFrozen, KM_SET_BY_JOIN, KM_SET_BY_NAME, parseKm, queueVisitLookup, toTravel, type TravelRow, type VisitTravel } from "./travel";
 
 export interface Visit {
   id: string;
@@ -12,6 +13,7 @@ export interface Visit {
   startTime: string;
   durationMinutes: number;
   status: string;
+  travel: VisitTravel;
 }
 
 export interface OverlapWarning {
@@ -22,8 +24,8 @@ export interface OverlapWarning {
 }
 
 const DEFAULT_DURATION = 120;
-type VisitRow = { id: string; job_id: string; technician_id: string; technician_name: string; date: string; start_time: string; duration_minutes: number; status: string };
-const VISIT_SELECT = `SELECT v.*, u.name AS technician_name FROM visit v JOIN app_user u ON u.id = v.technician_id`;
+type VisitRow = TravelRow & { id: string; job_id: string; technician_id: string; technician_name: string; date: string; start_time: string; duration_minutes: number; status: string };
+const VISIT_SELECT = `SELECT v.*, u.name AS technician_name, ${KM_SET_BY_NAME} FROM visit v JOIN app_user u ON u.id = v.technician_id ${KM_SET_BY_JOIN}`;
 const toVisit = (r: VisitRow): Visit => ({
   id: r.id,
   jobId: r.job_id,
@@ -32,6 +34,7 @@ const toVisit = (r: VisitRow): Visit => ({
   startTime: r.start_time,
   durationMinutes: r.duration_minutes,
   status: r.status,
+  travel: toTravel(r),
 });
 
 class Invalid extends Error {}
@@ -145,7 +148,11 @@ export function jobVisitRoutes() {
     await recordJobNote(c, jobId, "visit", `Visit booked: ${describe(date, start, tech.name)}`);
     if (job.status === "New" || job.status === "Awaiting parts") await transitionJob(c, jobId, "Scheduled");
 
-    return c.json({ visit: await loadVisit(db, id), warnings }, 201);
+    // Travel km is looked up after the response, so booking never waits on the maps service.
+    const queued = await queueVisitLookup(db, id, c.var.deps.clock.now());
+    const body = { visit: await loadVisit(db, id), warnings };
+    await calculateAfterResponse(c, queued);
+    return c.json(body, 201);
   });
 
   return r;
@@ -178,6 +185,47 @@ export function visitRoutes() {
     const now = describe(date, start, tech.name);
     if (was !== now) await recordJobNote(c, before.jobId, "visit", `Visit moved: ${was} → ${now}`);
     return c.json({ visit: await loadVisit(db, before.id), warnings });
+  });
+
+  /** The Office types the round trip in by hand ({roundTripKm: 42.5}), or asks for it to be worked out again ({roundTripKm: null}). */
+  r.patch("/visits/:id/km", async (c) => {
+    const db = c.env.DB;
+    const before = await loadVisit(db, c.req.param("id"));
+    if (!before) return c.json({ error: "not_found" }, 404);
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as { roundTripKm?: unknown };
+    if (!("roundTripKm" in b)) return c.json({ error: "invalid_km" }, 400);
+    let value;
+    try {
+      value = parseKm(b.roundTripKm);
+    } catch (e) {
+      if (e instanceof InvalidKm) return c.json({ error: e.message }, 400);
+      throw e;
+    }
+    const now = c.var.deps.clock.now();
+    const slot = `${describeSlot(before.date, before.startTime)} Visit`;
+    const was = before.travel.roundTripKm === null ? "missing" : `${before.travel.roundTripKm.toFixed(1)} km`;
+
+    if (value === null || value === undefined) {
+      const job = await db.prepare("SELECT status FROM job WHERE id = ?").bind(before.jobId).first<{ status: string }>();
+      if (job && isFrozen(job.status)) return c.json({ error: "km_frozen" }, 400);
+      // Drop the typed-in figure's ownership so the lookup may replace it.
+      await db.prepare("UPDATE visit SET km_source = NULL WHERE id = ?").bind(before.id).run();
+      const queued = await queueVisitLookup(db, before.id, now);
+      await recordJobNote(c, before.jobId, "visit", `Travel km to be worked out again (${slot}; was ${was})`);
+      const body = await loadVisit(db, before.id);
+      await calculateAfterResponse(c, queued);
+      return c.json(body);
+    }
+
+    await db
+      .prepare(
+        `UPDATE visit SET outbound_km = NULL, return_km = NULL, round_trip_km = ?, km_source = 'office', km_set_by = ?, km_set_at = ?,
+           km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL WHERE id = ?`,
+      )
+      .bind(value, c.var.user.id, now, before.id)
+      .run();
+    await recordJobNote(c, before.jobId, "visit", `Travel km entered by hand: ${value.toFixed(1)} km (${slot}; was ${was})`);
+    return c.json(await loadVisit(db, before.id));
   });
 
   r.get("/technicians", async (c) => {

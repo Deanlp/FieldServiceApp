@@ -21,6 +21,8 @@ declare namespace Cloudflare {
     BIGIN_REFRESH_TOKEN?: string;
     BIGIN_CLIENT_ID?: string;
     BIGIN_CLIENT_SECRET?: string;
+    /** Geoapify server-side API key (secret), for travel km. Unset: travel km is "not connected yet". */
+    GEOAPIFY_API_KEY?: string;
   }
   interface GlobalProps {
     mainModule: typeof import("./index");

@@ -125,6 +125,18 @@ Every new or edited Contact is pushed one way to Bigin, so Bigin stays useful fo
 
 **How it behaves.** The push runs straight after saving, so saving never waits for Bigin. The first time, the app links to an existing Bigin record with the same phone number (or, for a person, email) instead of creating a duplicate; after that it updates that record, overwriting edits made in Bigin. Nothing is read back. Only name, phone numbers, email and suburb are sent. Failures show on the Contact and are retried like Zoho Books pushes. Contacts saved before Bigin was connected are not sent until they are next edited or the Office taps **Retry now**; the launch import (issue #27) sends the rest.
 
+### Connect Geoapify (travel km)
+
+Each Visit's travel km (the driving round trip from the base address to the service address and back) is worked out by Geoapify and stored on the Visit for the SMEG Warranty Claim. Until this is done, Visits show "km missing" and the Office or Technician types the km in. Background and why Geoapify: `docs/research/maps-distance-provider.md`.
+
+1. **Ask Geoapify for their Data Processing Agreement** and sign it (POPIA: Customer addresses are sent to Geoapify, which hosts in the EU). Their privacy policy says a DPA is available on request.
+2. **Create a free account and an API key** at geoapify.com (the free plan allows commercial use; our volume is well under its daily credits). Keep this key server-side only; don't reuse it in the browser.
+3. **Add the Worker secret** `GEOAPIFY_API_KEY`.
+4. **Set the base address** in the app: Office → **Settings**. Visits still missing km are worked out straight away.
+5. **Check it works** (once, and note the date in issue #16): book a Visit for a Job with a known address. Within a few seconds the Visit should show "Travel: N km round trip (… out, … back)". Compare it with a maps app; one-way streets mean the two legs can differ.
+
+**How it behaves.** Km is worked out after a Visit is booked and again when the Job's service address changes, so saving never waits for the maps service. Each figure keeps its two legs and how it was worked out ("Geoapify drive (balanced); address matched to building"). A temporary failure is retried by the 15-minute schedule; an address Geoapify can't find is not, and shows why. Km someone typed in (the Office under the Visit, or the Technician at close-out) is never replaced automatically, and is recorded with who entered it. Once a Job is Claimed, its km stay as they are. Changing the base address only affects Visits that have no km yet.
+
 ### Create the owner account (once, either way)
 
 Using your live address (shown on the Worker's page, like `https://happyhome-field.<your-subdomain>.workers.dev`) and your `SETUP_TOKEN`:

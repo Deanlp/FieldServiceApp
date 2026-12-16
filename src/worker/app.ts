@@ -11,6 +11,7 @@ import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
 import { photoRoutes } from "./photos";
 import { statsRoutes } from "./stats";
+import { settingsRoutes } from "./travel";
 import { userRoutes } from "./users";
 import { jobVisitRoutes, visitRoutes } from "./visits";
 import { jobWarrantyRoutes, warrantyRoutes } from "./warranty";
@@ -56,6 +57,7 @@ export function createApp(deps: Deps) {
   app.route("/photos", photoRoutes());
   app.route("/stats", statsRoutes());
   app.route("/contacts", contactRoutes());
+  app.route("/settings", settingsRoutes());
   app.route("/warranty", warrantyRoutes());
   app.route("/jobs", jobWarrantyRoutes());
   app.route("/jobs", jobVisitRoutes());

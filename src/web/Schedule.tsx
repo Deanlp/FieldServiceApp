@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError } from "./api";
 import { rands } from "./ItemSearch";
+import { TravelLine, type VisitTravel } from "./Travel";
 
 export interface Visit {
   id: string;
@@ -10,6 +11,7 @@ export interface Visit {
   startTime: string;
   durationMinutes: number;
   status: string;
+  travel: VisitTravel;
   stamps?: { status: string; at: number; lat: number | null; lng: number | null }[];
   closeOut?: {
     workNotes: string | null;
@@ -156,6 +158,17 @@ export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boo
   useEffect(() => {
     load();
   }, [jobId]);
+  // Km is worked out in the background after booking: look again shortly while any is pending.
+  const pending = visits.some((v) => v.travel.pending && !v.travel.error);
+  useEffect(() => {
+    if (!pending) return;
+    const t = setTimeout(() => load().then(onChanged), 3000);
+    return () => clearTimeout(t);
+  }, [pending, visits]);
+  const kmChanged = async () => {
+    await load();
+    onChanged();
+  };
 
   return (
     <section className="stack">
@@ -183,6 +196,7 @@ export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boo
               <div>
                 <strong>{dayLabel(v.date)} {v.startTime}–{endTime(v.startTime, v.durationMinutes)}</strong>
                 <div className="muted small">{v.technician.name} · {v.status}</div>
+                <TravelLine visitId={v.id} travel={v.travel} onChanged={kmChanged} />
                 {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
                 {v.closeOut && v.closeOut.partsUsed.length > 0 && (
                   <div className="small">Fitted: {v.closeOut.partsUsed.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}${p.unitPrice != null ? ` @ ${rands(p.unitPrice)}` : ""}`).join("; ")}</div>

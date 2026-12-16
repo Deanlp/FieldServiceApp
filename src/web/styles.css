@@ -137,3 +137,9 @@ a.button.secondary { color: var(--brand); border: 1px solid var(--border); }
 .tile.warn { border-color: #c58a00; background: color-mix(in srgb, #f5b400 14%, var(--surface)); }
 .tile.bad { border-color: var(--danger); background: color-mix(in srgb, #b3261e 10%, var(--surface)); }
 .warning ul { margin: 6px 0 0; padding-left: 20px; }
+
+/* Travel km under a Visit */
+.travel { margin-top: 2px; }
+.travel .tag { margin-left: 0; }
+form.row.small input { width: 6rem; flex: none; }
+form.row.small label { flex: none; }

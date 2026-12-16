@@ -5,6 +5,7 @@ import { recordJobNote, type Ctx } from "./jobs";
 import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
 import { itemsById } from "./ledger";
 import { canonicalPicklistValue } from "./picklists";
+import { InvalidKm, parseKm } from "./travel";
 import { describeSlot, stampsFor, type Stamp } from "./visits";
 
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
@@ -140,12 +141,14 @@ export function myRoutes() {
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     let loc;
     let used, needed;
+    let km: number | null | undefined;
     try {
       loc = parseLocation(b.location);
       used = parseParts(b.partsUsed);
       needed = parseParts(b.partsNeeded);
+      km = parseKm(b.roundTripKm);
     } catch (e) {
-      if (e instanceof Invalid || e instanceof InvalidPart) return c.json({ error: e.message }, 400);
+      if (e instanceof Invalid || e instanceof InvalidPart || e instanceof InvalidKm) return c.json({ error: e.message }, 400);
       throw e;
     }
     const workNotes = typeof b.workNotes === "string" ? b.workNotes.trim() : "";
@@ -172,11 +175,24 @@ export function myRoutes() {
       ...used.map((p, i) => partRow("used", p, i)),
       ...needed.map((p, i) => partRow("needed", p, i)),
       ...(faultCategory ? [db.prepare("UPDATE job SET fault_category = ? WHERE id = ?").bind(faultCategory, visit.job_id)] : []),
+      // The Technician corrects the round trip (a detour, a road closed): theirs replaces the calculated figure.
+      ...(typeof km === "number"
+        ? [
+            db
+              .prepare(
+                `UPDATE visit SET outbound_km = NULL, return_km = NULL, round_trip_km = ?, km_source = 'technician', km_set_by = ?, km_set_at = ?,
+                   km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL WHERE id = ?`,
+              )
+              .bind(km, c.var.user.id, now, visit.id),
+          ]
+        : []),
       db
         .prepare("INSERT INTO visit_stamp (id, visit_id, status, at, lat, lng, accuracy_meters) VALUES (?, ?, 'Done', ?, ?, ?, ?)")
         .bind(crypto.randomUUID(), visit.id, now, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null),
     ]);
-    await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} finished the Visit (${describeSlot(visit.date, visit.start_time)} Visit)`);
+    const slot = `${describeSlot(visit.date, visit.start_time)} Visit`;
+    await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} finished the Visit (${slot})`);
+    if (typeof km === "number") await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} entered travel km: ${km.toFixed(1)} km (${slot})`);
     return c.json(await statusState(db, visit.id, "Done", now));
   });
 
@@ -259,6 +275,7 @@ export function myRoutes() {
     const v = await db
       .prepare(
         `SELECT v.id, v.job_id, v.date, v.start_time, v.duration_minutes, v.status,
+                v.round_trip_km, v.km_source,
                 j.number, j.customer_id, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.model,
                 j.serial_number, j.purchase_date, j.reported_fault, j.fault_category, cu.name AS customer_name
          FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
@@ -295,6 +312,8 @@ export function myRoutes() {
       appliance: { type: v.appliance_type, brand: v.brand, model: v.model, serialNumber: v.serial_number, purchaseDate: v.purchase_date },
       reportedFault: v.reported_fault,
       faultCategory: v.fault_category,
+      // Just the figure and where it came from, so the Technician can correct it at close-out.
+      travel: { roundTripKm: v.round_trip_km, source: v.km_source },
       pastVisits: (past!.results as { id: string; date: string; start_time: string; status: string; technician_name: string }[]).map((p) => ({
         id: p.id,
         date: p.date,
