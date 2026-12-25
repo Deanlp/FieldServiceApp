@@ -1,7 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { FEATURES } from "../domain/features";
-import { api, ApiError, type User } from "./api";
+import { api, ApiError, roleName, SESSION_ENDED, type User } from "./api";
 import { Contacts } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
 import { WaitingForParts } from "./Parts";
@@ -9,6 +9,7 @@ import { Board } from "./Schedule";
 import { StatsView } from "./Stats";
 const LiveView = lazy(() => import("./Live"));
 import { TechDay } from "./TechDay";
+import { Setup } from "./Setup";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
 import { Settings } from "./Settings";
@@ -20,6 +21,16 @@ function App() {
   const [tab, setTab] = useState<"jobs" | "board" | "live" | "parts" | "warranty" | "contacts" | "stats" | "settings" | "users">("jobs");
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
+  const [ended, setEnded] = useState(false);
+  const [settingUp, setSettingUp] = useState(window.location.pathname === "/setup");
+  const [codeSentTo, setCodeSentTo] = useState<string>();
+
+  /** Takes everything about clients off the screen. */
+  function clear() {
+    setUser(null);
+    setOpenJob(null);
+    setTab("jobs");
+  }
 
   useEffect(() => {
     api<User>("GET", "/me")
@@ -27,13 +38,45 @@ function App() {
       .catch((err) => (err instanceof ApiError && err.status === 401 ? setUser(null) : setOffline(true)));
   }, []);
 
+  // Signed out from another device, or switched off: the server says so on the next request. Looking again
+  // when the app comes back into view means that a phone that was put away doesn't keep showing clients.
+  const signedIn = Boolean(user);
+  useEffect(() => {
+    if (!signedIn) return;
+    const end = () => { setEnded(true); clear(); };
+    const look = () => { if (document.visibilityState === "visible") api("GET", "/me").catch(() => {}); };
+    window.addEventListener(SESSION_ENDED, end);
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      window.removeEventListener(SESSION_ENDED, end);
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [signedIn]);
+
   if (offline) return <main className="shell"><p className="error">Can't reach the server. Check your connection.</p></main>;
   if (user === undefined) return <main className="shell"><p className="muted">Loading…</p></main>;
-  if (user === null) return <SignIn onSignedIn={setUser} />;
+  if (user === null && settingUp)
+    return (
+      <Setup
+        onDone={(email) => {
+          window.history.replaceState(null, "", "/");
+          setCodeSentTo(email);
+          setSettingUp(false);
+        }}
+      />
+    );
+  if (user === null)
+    return (
+      <SignIn
+        codeSentTo={codeSentTo}
+        notice={ended ? "You've been signed out. Sign in again to go on." : undefined}
+        onSignedIn={(u) => { setEnded(false); setCodeSentTo(undefined); setUser(u); }}
+      />
+    );
 
   async function signOut() {
     await api("POST", "/auth/sign-out").catch(() => {});
-    setUser(null);
+    clear();
   }
 
   return (
@@ -42,7 +85,7 @@ function App() {
         <div>
           <h1>Happy Home</h1>
           <p className="muted small">
-            {user.name} · {user.role === "office" ? "Office" : "Technician"}
+            {user.name} · {roleName(user)}
           </p>
         </div>
         <button className="secondary" onClick={signOut}>Sign out</button>

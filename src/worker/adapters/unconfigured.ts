@@ -22,7 +22,7 @@ const unconnectedCrm: Crm = { findContact: crmNotConnected, createContact: crmNo
 /** Production adapters until each real integration ticket lands. */
 export function unconfiguredAdapters(): Adapters {
   return {
-    mailer: { send: notConfigured("Mailer") },
+    mailer: { ready: false, send: notConfigured("Mailer") },
     ledger: unconnectedLedger,
     crm: unconnectedCrm,
     distance: {

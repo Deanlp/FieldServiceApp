@@ -38,13 +38,7 @@ npm run dev
 
 This builds the web app, applies migrations to a local database, and serves everything at http://localhost:8787. With `.dev.vars` copied, emails (including sign-in codes) are printed in the terminal instead of being sent.
 
-Create the first (owner) account once:
-
-```bash
-curl -X POST http://localhost:8787/api/setup -H 'x-setup-token: dev-setup-token' -H 'content-type: application/json' -d '{"name":"Your name","email":"you@example.com"}'
-```
-
-Then open the app and sign in with that email.
+Make the first (owner) login once, at http://localhost:8787/setup. The setup key is the `SETUP_TOKEN` in `.dev.vars`.
 
 ## Test
 
@@ -76,7 +70,7 @@ Every push to the production branch is built and deployed automatically, and the
    - Turn **Preview builds** off.
 6. The build uses an API token Cloudflare creates for you, which does not include D1 by default. In **My Profile → API Tokens**, edit the token Cloudflare made for this build and add **Account → D1 → Edit**.
 7. Save, then push any commit (or retry the build) to run the first deploy.
-8. **Settings → Variables and secrets** on the Worker: add these as **Secret** (not plain text) so they survive deploys: `SETUP_TOKEN` (any long random string), `RESEND_API_KEY`, `MAIL_FROM` (e.g. `Happy Home <noreply@send.yourdomain.co.za>`). Email set-up is in `docs/research/email-provider.md`.
+8. **Settings → Variables and secrets** on the Worker: add these as **Secret** (not plain text) so they survive deploys: `SETUP_TOKEN` (a random string of at least 20 characters), `RESEND_API_KEY`, `MAIL_FROM` (e.g. `Happy Home <noreply@send.yourdomain.co.za>`). Email set-up is in `docs/research/email-provider.md`.
 
 The Node version is pinned to 22 by `.node-version`.
 
@@ -158,12 +152,13 @@ Each Visit's travel km (the driving round trip from the base address to the serv
 
 **How it behaves.** Km is worked out after a Visit is booked and again when the Job's service address changes, so saving never waits for the maps service. Each figure keeps its two legs and how it was worked out ("Geoapify drive (balanced); address matched to building"). A temporary failure is retried by the 15-minute schedule; an address Geoapify can't find is not, and shows why. Km someone typed in (the Office under the Visit, or the Technician at close-out) is never replaced automatically, and is recorded with who entered it. Once a Job is Claimed, its km stay as they are. Changing the base address only affects Visits that have no km yet.
 
-### Create the owner account (once, either way)
+### Make the first login (once, either way)
 
-Using your live address (shown on the Worker's page, like `https://happyhome-field.<your-subdomain>.workers.dev`) and your `SETUP_TOKEN`:
+1. Check on the Worker's page, under **Settings → Variables and secrets**, that `SETUP_TOKEN`, `RESEND_API_KEY` and `MAIL_FROM` are there.
+2. Open `/setup` on your live address (shown on the Worker's page).
+3. Enter the setup key, your name and your email. The app emails you a 6-digit code.
+4. Enter the code. You're the owner now, and you add everyone else under **Users**.
 
-```bash
-curl -X POST https://happyhome-field.<your-subdomain>.workers.dev/api/setup -H 'x-setup-token: <your SETUP_TOKEN>' -H 'content-type: application/json' -d '{"name":"Your name","email":"you@example.com"}'
-```
+To try it before your own domain is set up in Resend, use `Happy Home <onboarding@resend.dev>` as `MAIL_FROM`. Resend then only mails the address of your own Resend account, so use that address for the first login.
 
-After this, setup refuses to run again. Then open the address on a phone, sign in, and add Technicians under Users. On Android, use the browser menu: "Add to Home screen".
+If the code doesn't arrive, or the email address was wrong, open `/setup` again and correct it. That works until somebody has signed in, and never after that. On Android, use the browser menu: "Add to Home screen".

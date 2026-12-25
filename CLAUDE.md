@@ -14,6 +14,7 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - A Job's status and labels change in one place: `applyJobEvent` in `src/worker/jobs.ts`, which asks `src/domain/job-lifecycle.ts` (ADR 0011). Never write `job.status` anywhere else.
 - Never test a partner's name. What a partner needs is a rule on the `partner` table that the owner can tick (ADR 0012).
 - Fees, names and message wording come from `loadSettings` in `src/worker/settings.ts`, read each time. Leave real amounts out of the code and tests.
+- Who may do what is guarded in the worker with `requireOwner` and `requireRole`, never only by hiding a button (ADR 0013).
 - A new route goes in the lists in `test/server/businesses.test.ts`, which fails until it is there.
 - D1 accepts at most 100 bound values in a query. For a list of ids, use `selectByIds` in `src/worker/by-ids.ts`.
 

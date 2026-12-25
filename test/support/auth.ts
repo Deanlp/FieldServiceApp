@@ -4,7 +4,7 @@ import { createApp } from "../../src/worker/app";
 import { runScheduled } from "../../src/worker/scheduled";
 import { fakeAdapters } from "./fakes";
 
-export const SETUP_TOKEN = "test-setup-token";
+export const SETUP_TOKEN = "only-for-tests-setup-token";
 
 /**
  * A test harness around the real API with recording fakes and a controllable clock.

@@ -12,6 +12,8 @@ export interface OutgoingEmail {
 
 /** Sends sign-in codes and Partner Updates (R4 chooses the provider). */
 export interface Mailer {
+  /** False while no mail service is set up: then no code can be sent to anyone. */
+  ready: boolean;
   send(email: OutgoingEmail): Promise<void>;
 }
 

@@ -8,6 +8,8 @@ export interface User {
   active: boolean;
 }
 
+export const roleName = (user: User) => (user.isOwner ? "Owner" : user.role === "office" ? "Office" : "Technician");
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -17,14 +19,18 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Fired when the server says that the session has ended, so that the app can clear the screen. */
+export const SESSION_ENDED = "session-ended";
+
+export async function api<T>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
     credentials: "same-origin",
-    headers: body === undefined ? {} : { "content-type": "application/json" },
+    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (res.status === 401 && data.error === "unauthenticated") window.dispatchEvent(new Event(SESSION_ENDED));
   if (!res.ok) throw new ApiError(res.status, data.error ?? "error");
   return data;
 }

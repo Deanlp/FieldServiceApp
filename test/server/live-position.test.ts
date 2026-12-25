@@ -179,7 +179,7 @@ describe("access", () => {
 
     expect((await report(nearer, techTwo.cookie)).status).toBe(404);
     expect((await report(nearer, techOne.cookie, "missing")).status).toBe(404);
-    expect((await call("POST", `/api/my/visits/${visit.id}/position`, nearer)).status).toBe(403);
+    expect((await call("POST", `/api/my/visits/${visit.id}/position`, nearer)).status).toBe(404);
     expect((await call("GET", "/api/live", undefined, techOne.cookie)).status).toBe(403);
     expect((await h.callRaw("GET", "/api/live", undefined, {})).status).toBe(401);
   });

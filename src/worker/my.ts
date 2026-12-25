@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
-import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { applyJobEvent, recordJobNote, type Ctx } from "./jobs";
 import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
@@ -62,13 +61,12 @@ async function statusState(db: BusinessDb, visitId: string, status: string, now:
 }
 
 /**
- * A Technician's own view: only Visits assigned to them, and only what is
+ * Someone's own work, whatever their role: only Visits assigned to them, and only what is
  * needed on site. Payer, Partner, references, pricing and the Customer's
  * email are deliberately never selected here (POPIA: need-to-know).
  */
 export function myRoutes() {
   const r = new Hono<AppContext>();
-  r.use(requireRole("technician"));
 
   r.get("/visits", async (c) => {
     const date = c.req.query("date") ?? capeTownDate(c.var.deps.clock.now());

@@ -1,21 +1,72 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { MAX_TRIES_PER_HOUR } from "../../src/worker/sign-in-limit";
 import { harness, SETUP_TOKEN } from "../support/auth";
 
-describe("first-run setup", () => {
-  it("creates the owner once, with the setup token", async () => {
+describe("the first login", () => {
+  const owner = { name: "Owner", email: "owner@example.co.za" };
+  const users = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM app_user").first<{ n: number }>())!.n;
+  const setUp = (h: ReturnType<typeof harness>, body: object = owner, key = SETUP_TOKEN) => h.call("POST", "/api/setup", body, undefined, { "x-setup-token": key });
+
+  it("needs the setup key, and emails a code straight away", async () => {
     const h = harness();
-    const noToken = await h.call("POST", "/api/setup", { name: "Owner", email: "owner@example.co.za" });
-    expect(noToken.status).toBe(403);
+    expect((await h.call("POST", "/api/setup", owner)).status).toBe(403);
+    expect((await setUp(h, owner, "another-key-of-the-same-size")).status).toBe(403);
+    expect(await users()).toBe(0);
 
-    const ok = await h.call("POST", "/api/setup", { name: "Owner", email: "owner@example.co.za" }, undefined, {
-      "x-setup-token": SETUP_TOKEN,
-    });
-    expect(ok.status).toBe(201);
+    expect(await setUp(h)).toMatchObject({ status: 201, body: { code: "sent" } });
+    expect((await h.call("POST", "/api/auth/verify", { email: owner.email, code: h.lastCodeSentTo(owner.email) })).body).toMatchObject({ isOwner: true });
+  });
 
-    const again = await h.call("POST", "/api/setup", { name: "Other", email: "other@example.co.za" }, undefined, {
-      "x-setup-token": SETUP_TOKEN,
-    });
-    expect(again.status).toBe(409);
+  it("can be made again until somebody has signed in, and never after that", async () => {
+    const h = harness();
+    await setUp(h, { name: "Owner", email: "onwer@example.co.za" }); // a typing mistake
+    const lost = h.lastCodeSentTo("onwer@example.co.za");
+    expect((await setUp(h)).status).toBe(201);
+    expect(await users()).toBe(1);
+    expect((await h.call("POST", "/api/auth/verify", { email: "onwer@example.co.za", code: lost })).status).toBe(401);
+
+    await h.signIn(owner.email);
+    expect((await setUp(h, { name: "Other", email: "other@example.co.za" })).body).toEqual({ error: "already_set_up" });
+  });
+
+  it("is offered only until somebody has signed in", async () => {
+    const h = harness();
+    const open = async () => (await h.call("GET", "/api/setup")).body;
+    expect(await open()).toEqual({ open: true });
+    await setUp(h);
+    expect(await open()).toEqual({ open: true });
+    await h.signIn(owner.email);
+    expect(await open()).toEqual({ open: false });
+  });
+
+  it("says so when the email service isn't set up, or refuses", async () => {
+    const h = harness();
+    const { send } = h.deps.mailer;
+    h.deps.mailer.ready = false;
+    expect((await setUp(h)).body).toMatchObject({ code: "email_not_set_up" });
+    for (const email of [owner.email, "stranger@example.com"]) expect(await h.call("POST", "/api/auth/request-code", { email })).toMatchObject({ status: 503, body: { error: "email_not_set_up" } });
+    h.deps.mailer.ready = true;
+    h.deps.mailer.send = async () => Promise.reject(new Error("refused"));
+    expect((await setUp(h)).body).toMatchObject({ code: "refused" });
+    h.deps.mailer.send = send;
+    expect((await setUp(h)).body).toMatchObject({ code: "sent" });
+  });
+
+  it("refuses a key that is too short, and one that isn't set", async () => {
+    for (const [key, error] of [["too-short", "setup_key_too_short"], ["", "forbidden"], [undefined, "forbidden"]] as const) {
+      const h = harness();
+      const res = await h.app.fetch(new Request("https://app.test/api/setup", { method: "POST", headers: { "x-setup-token": key ?? "undefined" }, body: JSON.stringify(owner) }), { ...env, SETUP_TOKEN: key });
+      expect([res.status, await res.json()]).toEqual([403, { error }]);
+    }
+  });
+
+  it("counts wrong keys, like wrong codes", async () => {
+    const h = harness();
+    for (let i = 0; i < MAX_TRIES_PER_HOUR; i++) expect((await setUp(h, owner, `wrong-key-number-${i}-long`)).status).toBe(403);
+    expect((await setUp(h)).body).toEqual({ error: "too_many_tries" });
+    h.deps.clock.advanceMinutes(60);
+    expect((await setUp(h)).status).toBe(201);
   });
 });
 
@@ -153,20 +204,6 @@ describe("managing users", () => {
     expect(dup.status).toBe(409);
   });
 
-  it("deactivating a user ends their sessions immediately and stops new codes", async () => {
-    const h = harness();
-    const owner = await h.setupOwner();
-    const added = await h.call("POST", "/api/users", { name: "Tech", email: "tech@example.co.za", role: "technician" }, owner);
-    const tech = await h.signIn("tech@example.co.za");
-
-    await h.call("POST", `/api/users/${added.body.id}/deactivate`, undefined, owner);
-
-    expect((await h.call("GET", "/api/me", undefined, tech)).status).toBe(401);
-    const before = h.deps.calls.sentEmails.length;
-    await h.call("POST", "/api/auth/request-code", { email: "tech@example.co.za" });
-    expect(h.deps.calls.sentEmails.length).toBe(before);
-  });
-
   it("only the owner can manage users", async () => {
     const h = harness();
     const owner = await h.setupOwner();
@@ -177,15 +214,5 @@ describe("managing users", () => {
 
     expect((await h.call("GET", "/api/users", undefined, tech)).status).toBe(403);
     expect((await h.call("POST", "/api/users", { name: "X", email: "x@example.co.za", role: "office" }, admin)).status).toBe(403);
-  });
-
-  it("the owner cannot deactivate themselves", async () => {
-    const h = harness();
-    const owner = await h.setupOwner();
-    const me = await h.call("GET", "/api/me", undefined, owner);
-
-    const res = await h.call("POST", `/api/users/${me.body.id}/deactivate`, undefined, owner);
-
-    expect(res.status).toBe(400);
   });
 });

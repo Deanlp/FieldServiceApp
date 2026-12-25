@@ -152,10 +152,12 @@ describe("a Visit's detail", () => {
 });
 
 describe("access", () => {
-  it("is for Technicians only", async () => {
-    const { call, owner } = await setup();
+  it("holds only a person's own Visits for the Office too", async () => {
+    const { call, addTech, newJob, book, owner } = await setup();
+    const techOne = await addTech("TechOne");
+    const visit = await book((await newJob()).id, techOne.user.id, "2026-12-03", "08:00");
 
-    expect((await call("GET", "/api/my/visits", undefined, owner)).status).toBe(403);
-    expect((await call("GET", "/api/my/visits/anything", undefined, owner)).status).toBe(403);
+    expect((await call("GET", "/api/my/visits?date=2026-12-03", undefined, owner)).body).toEqual([]);
+    expect((await call("GET", `/api/my/visits/${visit.id}`, undefined, owner)).status).toBe(404);
   });
 });

@@ -134,7 +134,7 @@ describe("finishing a Visit", () => {
     await onSite(visit);
 
     expect((await closeOut(visit, {}, techTwo.cookie)).status).toBe(404);
-    expect((await closeOut(visit, {}, owner)).status).toBe(403);
+    expect((await closeOut(visit, {}, owner)).status).toBe(404);
   });
 });
 
@@ -154,7 +154,7 @@ describe("photos", () => {
       const got = await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, cookie);
       expect(got.status).toBe(200);
       expect(got.headers.get("content-type")).toBe("image/jpeg");
-      expect(got.headers.get("cache-control")).toContain("private");
+      expect(got.headers.get("cache-control")).toBe("no-store");
       expect(new Uint8Array(await got.arrayBuffer())).toEqual(bytes);
     }
     expect((await call("GET", `/api/jobs/${job.id}/visits`)).body[0].closeOut.photos).toEqual([{ id }]);
@@ -240,12 +240,11 @@ describe("history for the next Visit", () => {
     ]);
   });
 
-  it("gives Technicians the fault categories to choose from", async () => {
-    const { call, techOne, owner } = await setup();
+  it("gives the fault categories to choose from", async () => {
+    const { call, techOne } = await setup();
 
     const res = await call("GET", "/api/my/fault-categories", undefined, techOne.cookie);
 
     expect(res.body).toContain("Thermocouple / flame failure");
-    expect((await call("GET", "/api/my/fault-categories", undefined, owner)).status).toBe(403);
   });
 });

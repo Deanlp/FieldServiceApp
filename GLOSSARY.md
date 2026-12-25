@@ -84,12 +84,20 @@ _Avoid_: Bill-to, account holder, debtor
 An organisation that sends us work (e.g. SMEG, Hirschs, Azoza). The owner keeps the list in the settings (ADR 0012). A **Job** has at most one **Partner**, and a **Warranty Job** always has one. On screen, a **Job** without one says "None, came direct".
 _Avoid_: Referrer, dealer
 
+**Owner**:
+An **Office** person who can also change the **Settings** and the **Users**. There is always at least one (ADR 0013).
+_Avoid_: Admin, administrator, superuser
+
+**User**:
+A person with a login: **Owner**, **Office** or **Technician**. Switched off when they leave, never deleted.
+_Avoid_: Account, member
+
 **Technician**:
-A Happy Home employee who carries out **Visits**.
+A Happy Home employee who carries out **Visits**. Sees their own **Visits** and the history of those **Jobs**, and nothing else.
 _Avoid_: Tech, engineer, field agent
 
 **Office**:
-The Happy Home staff (owner and admin) who create **Jobs**, schedule **Visits**, and deal with **Partners**, mostly from a desktop.
+The Happy Home staff who create **Jobs**, schedule **Visits**, and deal with **Partners**, mostly from a desktop.
 _Avoid_: Dispatcher, back office
 
 ### Leads and references
