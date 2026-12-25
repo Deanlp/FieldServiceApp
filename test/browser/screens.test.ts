@@ -232,7 +232,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
 
   it("offers to copy the text when the number isn't valid", async () => {
     await office.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: ORIGIN });
-    const odd = (await send(office, "POST", "/contacts", { kind: "person", name: "Odile Number", phones: ["+44 20 7946 0958"], keepNumbers: true })).contact;
+    const odd = (await send(office, "POST", "/contacts", { kind: "person", name: "Odile Number", phones: ["072 555 014 (old)"], keepNumbers: true })).contact;
     const job = await send(office, "POST", "/jobs", { customerId: odd.id, serviceAddress: { line: "", suburb: "Milkwood" }, appliance: { type: "Oven" }, reportedFault: "Cold" });
     await office.goto(`/jobs/AR${job.number}/message`);
     await office.getByText("Check this number").waitFor();
@@ -242,6 +242,27 @@ describe("finding the way", { timeout: 60_000 }, () => {
     expect(await office.evaluate(() => navigator.clipboard.readText())).toBe(await office.getByRole("textbox", { name: "Message" }).inputValue());
     expect(await flaws(office)).toEqual([]);
     if (SHOTS) await office.screenshot({ path: `${SHOTS}/message-odd-number.png`, fullPage: true });
+  });
+
+  it("opens WhatsApp for somebody with a number from another country", async () => {
+    const opened = await whatsApp(office);
+    await office.goto("/people/new");
+    await office.getByLabel("Name").fill("Olivia Overseas");
+    await office.getByLabel("Phone", { exact: true }).fill("+44 (0)20 7946 0958");
+    await office.getByLabel("Suburb").fill("Milkwood");
+    await office.getByRole("button", { name: "Save", exact: true }).click();
+    await office.getByRole("link", { name: "+44 207 946 0958" }).waitFor();
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/overseas-contact.png`, fullPage: true });
+    const id = at(office).split("/").pop();
+    const job = await send(office, "POST", "/jobs", { customerId: id, serviceAddress: { line: "", suburb: "Milkwood" }, appliance: { type: "Oven" }, reportedFault: "Cold", feeBeforeVisit: false });
+    await office.goto(`/jobs/AR${job.number}/message?kind=booked`);
+    await office.getByText("+44 207 946 0958").waitFor();
+    expect(await office.getByText("Check this number").count()).toBe(0);
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/overseas-message.png`, fullPage: true });
+    const [tab] = await Promise.all([office.waitForEvent("popup"), office.getByRole("link", { name: "Open in WhatsApp" }).click()]);
+    await tab.close();
+    await office.getByText("Opened in WhatsApp for Olivia Overseas, and noted on the job.").waitFor();
+    expect(opened.at(-1)!.pathname).toBe("/442079460958");
   });
 
   it("gives a technician only their two messages, from the visit", async () => {
@@ -347,7 +368,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => heading(office).textContent()).toBe("Lindiwe Demo");
     await office.getByRole("button", { name: "Edit" }).click();
-    await office.getByLabel("Phone", { exact: true }).fill("+44 20 7946 0958");
+    await office.getByLabel("Phone", { exact: true }).fill("20 7946 0958");
     await office.getByRole("button", { name: "Save", exact: true }).click();
     await office.getByText("Check it, or save it as it is.").waitFor();
     expect(await flaws(office)).toEqual([]);

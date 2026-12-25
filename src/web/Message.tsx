@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { blanks, greetSomebodyElse, MAX_MESSAGE } from "../domain/client-messages";
 import { jobRef } from "../domain/job-number";
-import { isSaPhone } from "../domain/phone";
+import { displayPhone, isPhone } from "../domain/phone";
 import { whatsAppLink } from "../domain/whatsapp";
 import { api } from "./api";
-import { displayPhone } from "./Contacts";
 import { Link, setQuery, useAddress } from "./router";
 import { applianceName, ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
 
@@ -89,7 +88,7 @@ function Write({ from, back, number, appliance, suggested, kinds, people }: Choi
               <label key={p.role} className="checkbox">
                 <input type="radio" name="to" checked={p === person} onChange={() => switchTo(p)} />
                 <span>
-                  {p.name}{p.phone && `, ${displayPhone(p.phone)}`} {p.phone === null ? <Pill tone="warn">No number</Pill> : !isSaPhone(p.phone) && <Pill tone="warn">Check this number</Pill>}
+                  {p.name}{p.phone && `, ${displayPhone(p.phone)}`} {p.phone === null ? <Pill tone="warn">No number</Pill> : !isPhone(p.phone) && <Pill tone="warn">Check this number</Pill>}
                   <br />
                   <span className="muted small">{people.length === 1 ? "Address and billing contact" : p.role === "atAddress" ? "At the address" : "Billing contact"}</span>
                 </span>

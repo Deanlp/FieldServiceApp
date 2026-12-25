@@ -17,11 +17,17 @@ describe("the link that opens WhatsApp", () => {
     expect([url.origin, url.pathname, url.searchParams.get("text"), url.hash]).toEqual(["https://wa.me", "/27825550101", text, ""]);
   });
 
-  it.each([null, "", "072 555 014 (old)", "0825550101", "+44 20 7946 0958", "+27825550101?x=1"])("isn't there for %s", (phone) => {
+  it.each([null, "", "072 555 014 (old)", "0825550101", "+44 20 7946 0958", "+44020794609", "+27825550101?x=1"])("isn't there for %s", (phone) => {
     expect(whatsAppLink(phone, "Hi")).toBeNull();
   });
 
+  it("opens the chat of a number from another country", () => {
+    expect(whatsAppLink("+442079460958", "Hi")).toBe("https://wa.me/442079460958?text=Hi");
+  });
+
   it.each<[string, string[], string | null]>([
+    ["a number from another country before a landline here", ["+27215550000", "+442079460958"], "+442079460958"],
+    ["the first of two that both can have WhatsApp", ["+442079460958", "+27825550101"], "+442079460958"],
     ["a cell phone before a landline", ["+27215550000", "+27825550101"], "+27825550101"],
     ["a landline when that is all there is", ["+27215550000"], "+27215550000"],
     ["a valid number before one to check", ["072 555 014 (old)", "+27215550000"], "+27215550000"],

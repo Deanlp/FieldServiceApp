@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { FEATURES } from "../domain/features";
 import { CLOSING_REASONS, isOpen, JOB_STATUSES, type JobStatus } from "../domain/job-lifecycle";
-import { isSaPhone } from "../domain/phone";
+import { displayPhone, isPhone } from "../domain/phone";
 import { jobRef } from "../domain/job-number";
 import { api } from "./api";
-import { displayPhone, type Contact } from "./Contacts";
+import { type Contact } from "./Contacts";
 import { ApplianceForm, ERRORS, PeopleForm, PicklistSelect, ContactPicker, ProblemForm, useLists } from "./JobEdit";
 import { SuggestedMessage, type JobMessages } from "./Message";
 import { JobPartsSection } from "./Parts";
@@ -444,7 +444,7 @@ const PhotoSlot = ({ label }: { label: string }) => (
 );
 
 const Phone = ({ phone }: { phone: string | null }) =>
-  phone === null ? null : isSaPhone(phone) ? <><br /><a href={`tel:${phone}`}>{displayPhone(phone)}</a></> : <><br />{phone} <Pill tone="warn">Check this number</Pill></>;
+  phone === null ? null : isPhone(phone) ? <><br /><a href={`tel:${phone}`}>{displayPhone(phone)}</a></> : <><br />{phone} <Pill tone="warn">Check this number</Pill></>;
 
 function People({ job, onSave }: { job: Job; onSave: Save }) {
   const { customer, payer } = job;
