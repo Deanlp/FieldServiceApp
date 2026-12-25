@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { EVERY_15_MINUTES } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 const BASE = "5 Beacon Hill, Lantern Bay, Cape Town";
 const OAK_ROAD = "14 Kettle Lane, Milkwood, South Africa";
 
@@ -29,14 +28,11 @@ async function setup({ base = BASE as string | null } = {}) {
       })
     ).body;
   const book = async (jobId: string, date = "2026-11-03") =>
-    (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: tech.id, date, startTime: "08:00" })).body.visit;
+    (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: tech.id, date })).body;
   const visits = async (jobId: string) => (await call("GET", `/api/jobs/${jobId}/visits`)).body as any[];
   const travelOf = async (jobId: string, i = 0) => (await visits(jobId))[i].travel;
   const job = async (jobId: string) => (await call("GET", `/api/jobs/${jobId}`)).body;
-  const reachSite = async (visitId: string) => {
-    for (const to of ["On my way", "On site"]) await call("POST", `/api/my/visits/${visitId}/status`, { to, location: here }, techCookie);
-  };
-  return { h, call, tech, techCookie, newJob, book, visits, travelOf, job, reachSite };
+  return { h, call, tech, techCookie, newJob, book, visits, travelOf, job };
 }
 
 describe("base address (Settings)", () => {
@@ -78,20 +74,20 @@ describe("travel km when a Visit is booked", () => {
   });
 
   it("adds up across a Job's Visits for the Office", async () => {
-    const { h, newJob, book, job } = await setup();
+    const { h, call, techCookie, newJob, book, job } = await setup();
     const j = await newJob();
-    await book(j.id, "2026-11-03");
+    const first = await book(j.id, "2026-11-03");
+    await call("POST", `/api/my/visits/${first.id}/close-out`, { workNotes: "Needs an element" }, techCookie);
     h.deps.maps.defaultLegs = { outboundKm: 30.04, returnKm: 31.02 };
     await book(j.id, "2026-11-10");
     expect((await job(j.id)).travel).toEqual({ totalKm: 86.1, visitsMissingKm: 0 });
   });
 
   it("feeds the warranty claim, so a finished Visit no longer blocks it for missing km", async () => {
-    const { call, newJob, book, reachSite, techCookie } = await setup();
+    const { call, newJob, book, techCookie } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    await reachSite(visit.id);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here }, techCookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element" }, techCookie);
     const w = (await call("GET", `/api/jobs/${j.id}/warranty`)).body;
     expect(w.reasons ?? []).not.toContain("Missing km");
   });
@@ -155,7 +151,7 @@ describe("when the lookup fails", () => {
     expect((await travelOf(j.id)).roundTripKm).toBe(41.3);
 
     const timeline = (await call("GET", `/api/jobs/${j.id}/timeline`)).body;
-    expect(timeline.at(-1)).toMatchObject({ kind: "visit", by: "Owner", note: "Travel km entered by hand: 41.3 km (Tue 3 Nov 08:00 Visit; was missing)" });
+    expect(timeline.at(-1)).toMatchObject({ kind: "visit", by: "Owner", note: "Travel km entered by hand: 41.3 km (Tue 3 Nov Visit; was missing)" });
   });
 
   it("lets the Office ask for the km to be worked out again", async () => {
@@ -210,11 +206,10 @@ describe("when the service address changes", () => {
   });
 
   it("doesn't touch the km of a closed Job", async () => {
-    const { h, call, newJob, book, reachSite, techCookie, travelOf } = await setup();
+    const { h, call, newJob, book, techCookie, travelOf } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    await reachSite(visit.id);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here }, techCookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element" }, techCookie);
     for (const step of ["checked", "claimed"]) expect((await call("POST", `/api/jobs/${j.id}/step`, { step })).status).toBe(200);
 
     await call("PATCH", `/api/jobs/${j.id}`, { serviceAddress: { line: "7 Harbour Steps", suburb: "Seaview" } });
@@ -232,35 +227,32 @@ describe("when the service address changes", () => {
 
 describe("Technician override at close-out", () => {
   it("shows the Technician the km, and records their figure and that it was theirs", async () => {
-    const { call, newJob, book, reachSite, techCookie, travelOf } = await setup();
+    const { call, newJob, book, techCookie, travelOf } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
     expect((await call("GET", `/api/my/visits/${visit.id}`, undefined, techCookie)).body.travel).toEqual({ roundTripKm: 25, source: "calculated" });
 
-    await reachSite(visit.id);
-    const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here, roundTripKm: 31.04 }, techCookie);
+    const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", roundTripKm: 31.04 }, techCookie);
     expect(res.status).toBe(200);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 31, outboundKm: null, returnKm: null, source: "technician", setBy: "TechOne" });
     const timeline = (await call("GET", `/api/jobs/${j.id}/timeline`)).body;
-    expect(timeline).toContainEqual(expect.objectContaining({ kind: "visit", by: "TechOne", note: "TechOne entered travel km: 31.0 km (Tue 3 Nov 08:00 Visit)" }));
+    expect(timeline).toContainEqual(expect.objectContaining({ kind: "visit", by: "TechOne", note: "TechOne entered travel km: 31.0 km (Tue 3 Nov Visit)" }));
   });
 
   it("leaves the calculated km alone when the Technician doesn't send one", async () => {
-    const { call, newJob, book, reachSite, techCookie, travelOf } = await setup();
+    const { call, newJob, book, techCookie, travelOf } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    await reachSite(visit.id);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here }, techCookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element" }, techCookie);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 25, source: "calculated" });
   });
 
   it("rejects an impossible figure without closing the Visit", async () => {
-    const { call, newJob, book, reachSite, techCookie, visits } = await setup();
+    const { call, newJob, book, techCookie, visits } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    await reachSite(visit.id);
-    const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here, roundTripKm: 5000 }, techCookie);
+    const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", roundTripKm: 5000 }, techCookie);
     expect(res.body).toEqual({ error: "invalid_km" });
-    expect((await visits(j.id))[0].status).toBe("On site");
+    expect((await visits(j.id))[0].status).toBe("Planned");
   });
 });

@@ -4,8 +4,6 @@
  * work doesn't run. Its tables and its code stay. To bring one back, set it to true here.
  */
 export interface Features {
-  /** The map of technicians on the way, and asking their phones for a location. */
-  liveMap: boolean;
   /** The Warranty screen, the warranty section on a Job, and the details SMEG's portal needs. */
   warranty: boolean;
   /** Travel km per Visit, and the base address in Settings. Uses Geoapify. */
@@ -21,7 +19,6 @@ export interface Features {
 }
 
 export const FEATURES: Features = {
-  liveMap: false,
   warranty: false,
   travelKm: false,
   stats: false,

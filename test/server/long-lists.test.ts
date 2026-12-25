@@ -47,10 +47,9 @@ describe(`lists of ${N}`, () => {
     const { get, job, visit } = await setup();
     await job(0).run();
     await each((i) => visit(i, "j000"));
-    await each((i) => env.DB.prepare("INSERT INTO visit_stamp (id, visit_id, status, at) VALUES (?, ?, 'Done', ?)").bind(`s${nr(i)}`, `v${nr(i)}`, i));
     const res = await get("/api/jobs/j000/visits");
     expect(res.status).toBe(200);
-    expect(res.body.map((v: any) => [v.id, v.closeOut.workNotes, v.stamps[0].at])).toEqual(Array.from({ length: N }, (_, i) => [`v${nr(i)}`, `Note ${nr(i)}`, i]));
+    expect(res.body.map((v: any) => [v.id, v.closeOut.workNotes])).toEqual(Array.from({ length: N }, (_, i) => [`v${nr(i)}`, `Note ${nr(i)}`]));
   });
 
   it("parts on one job, and jobs that wait for parts", async () => {

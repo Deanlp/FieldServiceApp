@@ -25,8 +25,7 @@ async function setup() {
   const dropdown = async () => (await call("GET", "/partners", undefined, office)).body.map((p: { name: string }) => p.name);
   /** Takes a Job through a finished Visit and the check. Answers where it ends. */
   const finish = async (job: { id: string }) => {
-    const visit = (await call("POST", `/jobs/${job.id}/visits`, { technicianId: technician.id, date: DAY, startTime: "08:00" })).body.visit;
-    for (const to of ["On my way", "On site"]) await call("POST", `/my/visits/${visit.id}/status`, { to }, tech);
+    const visit = (await call("POST", `/jobs/${job.id}/visits`, { technicianId: technician.id, date: DAY })).body;
     await call("POST", `/my/visits/${visit.id}/close-out`, { workNotes: "Fixed" }, tech);
     return (await call("POST", `/jobs/${job.id}/step`, { step: "checked" }, office)).body.status;
   };

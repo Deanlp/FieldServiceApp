@@ -4,7 +4,7 @@ import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
 /** Who may use which route (the table in #36, checked for every route in #44). */
-const ON: Features = { liveMap: true, warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true };
+const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true };
 
 /** Without signing in. Nothing here says anything about a client. */
 const OPEN = ["GET /health", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out"];
@@ -13,7 +13,7 @@ const OPEN = ["GET /health", "GET /setup", "POST /setup", "POST /auth/request-co
 const SIGNED_IN = [
   "GET /me", "GET /items", "GET /photos/:id",
   "GET /my/visits", "GET /my/visits/:id", "GET /my/jobs", "GET /my/fault-categories",
-  "POST /my/visits/:id/status", "POST /my/visits/:id/undo", "POST /my/visits/:id/position", "POST /my/visits/:id/close-out",
+  "POST /my/visits/:id/close-out",
   "POST /my/visits/:id/photos", "DELETE /my/visits/:id/photos/:photoId", "GET /my/visits/:id/messages/new", "POST /my/visits/:id/messages",
 ];
 

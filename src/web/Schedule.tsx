@@ -1,23 +1,19 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
 import { jobRef } from "../domain/job-number";
 import { api } from "./api";
 import { rands } from "./ItemSearch";
 import { Link, setQuery, useAddress } from "./router";
 import { TravelLine, type VisitTravel } from "./Travel";
-import { ErrorText, explain, Page, say, useLoad } from "./ui";
+import { applianceName, ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
 
 export interface Visit {
   id: string;
   jobId: string;
   technician: { id: string; name: string };
   date: string;
-  /** Null: it came from Bigin, which has a day and no time. */
-  startTime: string | null;
-  durationMinutes: number;
-  status: string;
+  status: "Planned" | "Done";
   travel: VisitTravel;
-  stamps?: { status: string; at: number; lat: number | null; lng: number | null }[];
   closeOut?: {
     workNotes: string | null;
     partsUsed: { partNumber: string; description: string; quantity: number; unitPrice?: number | null }[];
@@ -25,29 +21,26 @@ export interface Visit {
     photos: { id: string }[];
   };
 }
-const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Johannesburg" });
 interface Tech {
   id: string;
   name: string;
 }
-interface Overlap {
-  visitId: string;
-  jobNumber: number;
-  startTime: string;
-  endTime: string;
-}
-interface BoardVisit {
-  id: string;
+/** What the planner shows of a job, on a day or waiting for one. */
+interface PlannerJob {
   jobId: string;
-  technicianId: string;
-  date: string;
-  startTime: string | null;
-  durationMinutes: number;
-  status: string;
   jobNumber: number;
   customerName: string;
-  suburb: string;
-  applianceType: string;
+  address: { line: string; suburb: string };
+  appliance: { type: string; brand: string | null };
+  isReturn: boolean;
+  fromBigin: boolean;
+}
+type Stop = PlannerJob & { id: string; technicianId: string; date: string; status: "Planned" | "Done" };
+type Waiting = PlannerJob & { labels: string[]; planned: { date: string; technician: string } | null };
+interface Plan {
+  technicians: (Tech & { canBePlanned: boolean })[];
+  visits: Stop[];
+  toBook: Waiting[];
 }
 
 export const todayInCapeTown = () => new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Johannesburg" });
@@ -59,49 +52,26 @@ const addDays = (iso: string, n: number) => {
 const mondayOf = (iso: string) => addDays(iso, -((new Date(`${iso}T00:00:00Z`).getUTCDay() + 6) % 7));
 export const dayLabel = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-ZA", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const endTime = (start: string, mins: number) => {
-  const m = Number(start.slice(0, 2)) * 60 + Number(start.slice(3)) + mins;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-};
-
-/** "08:00 to 10:00", or nothing when only the day is known. */
-export const times = (v: { startTime: string | null; durationMinutes: number }) => (v.startTime ? `${v.startTime} to ${endTime(v.startTime, v.durationMinutes)}` : "");
-
 const ERRORS: Record<string, string> = {
   technician_required: "Choose a technician.",
   invalid_date: "Choose a date.",
-  invalid_time: "Choose a start time.",
   fee_not_paid: "The client hasn't paid the fee yet. Refresh the page to book it anyway.",
-  invalid_duration: "Duration must be between 15 minutes and 12 hours.",
   job_not_open: "This job is closed.",
+  visit_already_planned: "This job already has a visit planned. Move that one, or take it off its day first.",
+  visit_not_editable: "The report of this visit is already in, so it stays where it is.",
+  visit_started: "The technician has already added photos to this visit, so it can't be taken off. Move it to another day, or wait for the report.",
 };
 
-function OverlapNote({ overlaps }: { overlaps: Overlap[] }) {
-  if (!overlaps.length) return null;
-  return (
-    <div className="note" role="status">
-      <strong>It overlaps another visit</strong>
-      {overlaps.map((o) => (
-        <p key={o.visitId}>{jobRef(o.jobNumber)}, {o.startTime} to {o.endTime}</p>
-      ))}
-    </div>
-  );
-}
-
-export function VisitForm({
-  initial, submitLabel, onSubmit, onCancel,
-}: {
-  initial?: Partial<Pick<Visit, "date" | "startTime" | "durationMinutes">> & { technicianId?: string };
+/** Who goes, and on which day. The order of the stops is set in the planner. */
+export function VisitForm({ initial, submitLabel, onSubmit, onCancel }: {
+  initial?: { technicianId?: string; date?: string };
   submitLabel: string;
-  onSubmit: (body: { technicianId: string; date: string; startTime: string; durationMinutes: number }) => Promise<Overlap[]>;
+  onSubmit: (body: { technicianId: string; date: string }) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [techs, setTechs] = useState<Tech[]>([]);
   const [technicianId, setTechnicianId] = useState(initial?.technicianId ?? "");
   const [date, setDate] = useState(initial?.date ?? todayInCapeTown());
-  const [startTime, setStartTime] = useState(initial?.startTime ?? "08:00");
-  const [duration, setDuration] = useState(initial?.durationMinutes || 120);
-  const [overlaps, setOverlaps] = useState<Overlap[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -117,7 +87,7 @@ export function VisitForm({
     e.preventDefault();
     setError(null);
     try {
-      setOverlaps(await onSubmit({ technicianId, date, startTime, durationMinutes: duration }));
+      await onSubmit({ technicianId, date });
     } catch (err) {
       setError(explain(err, "Couldn't save the visit.", ERRORS));
     }
@@ -138,19 +108,6 @@ export function VisitForm({
           <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
       </div>
-      <div className="row">
-        <label>
-          Start
-          <input type="time" required step={900} value={startTime} onChange={(e) => setStartTime(e.target.value)} />
-        </label>
-        <label>
-          Duration
-          <select value={duration} onChange={(e) => setDuration(Number(e.target.value))}>
-            {[30, 60, 90, 120, 180, 240].map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} h`}</option>)}
-          </select>
-        </label>
-      </div>
-      <OverlapNote overlaps={overlaps} />
       <ErrorText>{error}</ErrorText>
       <div className="row">
         {onCancel && <button type="button" className="secondary" onClick={onCancel}>Cancel</button>}
@@ -174,6 +131,8 @@ export function JobVisits({ jobId, visits: { data, reload: load, waiting }, plan
   const visits = data ?? [];
   const booking = planning === "new";
   const editing = planning === null || planning === "new" ? null : planning.visit;
+  const [error, setError] = useState<string | null>(null);
+  const planned = visits.some((v) => v.status === "Planned");
   // Km is worked out in the background after booking: look again shortly while any is pending.
   const pending = visits.some((v) => v.travel.pending && !v.travel.error);
   useEffect(() => {
@@ -186,6 +145,17 @@ export function JobVisits({ jobId, visits: { data, reload: load, waiting }, plan
     onChanged();
   };
 
+  async function takeOff(v: Visit) {
+    setError(null);
+    try {
+      await api("DELETE", `/visits/${v.id}`);
+      say("The visit is off the planner");
+    } catch (err) {
+      setError(explain(err, "Couldn't take the visit off.", ERRORS));
+    }
+    await kmChanged();
+  }
+
   return (
     <section id="visits" tabIndex={-1}>
       <h2>Visits</h2>
@@ -196,23 +166,22 @@ export function JobVisits({ jobId, visits: { data, reload: load, waiting }, plan
           editing === v.id ? (
             <li key={v.id}>
               <VisitForm
-                initial={{ technicianId: v.technician.id, date: v.date, startTime: v.startTime, durationMinutes: v.durationMinutes }}
+                initial={{ technicianId: v.technician.id, date: v.date }}
                 submitLabel="Save"
                 onCancel={() => setPlanning(null)}
                 onSubmit={async (body) => {
-                  const res = await api<{ warnings: Overlap[] }>("PATCH", `/visits/${v.id}`, body);
+                  await api("PATCH", `/visits/${v.id}`, body);
                   await load();
                   onChanged();
-                  say("The visit is saved");
-                  if (!res.warnings.length) setPlanning(null);
-                  return res.warnings;
+                  say("The visit is moved");
+                  setPlanning(null);
                 }}
               />
             </li>
           ) : (
             <li key={v.id}>
               <div>
-                <strong>{[dayLabel(v.date), times(v)].filter(Boolean).join(", ")}</strong>
+                <strong>{dayLabel(v.date)}</strong>
                 <div className="muted small">{v.technician.name}, {v.status.toLowerCase()}</div>
                 {FEATURES.travelKm && <TravelLine visitId={v.id} travel={v.travel} onChanged={kmChanged} />}
                 {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
@@ -222,17 +191,18 @@ export function JobVisits({ jobId, visits: { data, reload: load, waiting }, plan
                 {v.closeOut && v.closeOut.partsNeeded.length > 0 && (
                   <div className="small"><strong>Parts needed:</strong> {v.closeOut.partsNeeded.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}`).join("; ")}</div>
                 )}
-                {v.stamps && v.stamps.length > 0 && (
-                  <div className="muted small">
-                    {v.stamps.map((st) => `${st.status} ${clock(st.at)}${FEATURES.liveMap && st.lat === null ? " (no location)" : ""}`).join(" · ")}
-                  </div>
-                )}
               </div>
-              {open && v.status === "Scheduled" && <button className="secondary" onClick={() => setPlanning({ visit: v.id })}>Move</button>}
+              {open && v.status === "Planned" && (
+                <div className="stop-buttons">
+                  <button className="secondary" onClick={() => setPlanning({ visit: v.id })}>Move</button>
+                  <button className="secondary" onClick={() => takeOff(v)}>Take off</button>
+                </div>
+              )}
             </li>
           ),
         )}
       </ul>
+      <ErrorText>{error}</ErrorText>
       {open &&
         (booking ? (
           <div className="card stack">
@@ -241,76 +211,171 @@ export function JobVisits({ jobId, visits: { data, reload: load, waiting }, plan
               submitLabel={feeDue ? "Book it anyway" : "Book the visit"}
               onCancel={() => setPlanning(null)}
               onSubmit={async (body) => {
-                const res = await api<{ warnings: Overlap[] }>("POST", `/jobs/${jobId}/visits`, { ...body, withoutFee: feeDue });
+                await api("POST", `/jobs/${jobId}/visits`, { ...body, withoutFee: feeDue });
                 await load();
                 onChanged();
                 say("The visit is booked");
-                if (!res.warnings.length) setPlanning(null);
-                return res.warnings;
+                setPlanning(null);
               }}
             />
           </div>
         ) : (
-          data && <button className="secondary" onClick={() => setPlanning("new")}>{visits.length ? "Book another visit" : "Book a visit"}</button>
+          data && !planned && <button className="secondary" onClick={() => setPlanning("new")}>{visits.length ? "Book another visit" : "Book a visit"}</button>
         ))}
     </section>
   );
 }
 
-/** The day or the week of every technician, at /planner?day=2026-12-28&view=week. */
+/** Which day it is at /planner?day=2026-12-28: the jobs that wait on one side, and each technician's stops in driving order on the other. */
 export function Planner() {
   const { query } = useAddress();
   const today = todayInCapeTown();
   const asked = query.get("day") ?? "";
-  const anchor = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked)) ? asked : today;
-  // A phone has room for a day, and a computer for the week.
-  const mode = query.get("view") ?? (window.matchMedia("(min-width: 900px)").matches ? "week" : "day");
-  const from = mode === "day" ? anchor : mondayOf(anchor);
-  const days = mode === "day" ? [anchor] : Array.from({ length: 7 }, (_, i) => addDays(from, i));
-  const to = days[days.length - 1]!;
-  const { data, waiting } = useLoad<{ technicians: Tech[]; visits: BoardVisit[] }>(`/schedule?from=${from}&to=${to}`, "Couldn't load the planner.");
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked)) ? asked : today;
+  const days = Array.from({ length: 7 }, (_, i) => addDays(mondayOf(day), i));
+  const { data, reload, waiting } = useLoad<Plan>(`/schedule?from=${days[0]}&to=${days[6]}`, "Couldn't load the planner.");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** The stop that is moved to another day or technician. */
+  const [moving, setMoving] = useState<string | null>(null);
+  /** The job that was given a day last, so that its client can be told. */
+  const [told, setTold] = useState<{ job: string; name: string; when: string } | null>(null);
+  const go = (to: string) => {
+    setMoving(null);
+    setQuery({ day: to === today ? null : to });
+  };
 
-  const step = mode === "day" ? 1 : 7;
-  const go = (day: string) => setQuery({ day: day === today ? null : day });
+  // On a phone the days don't all fit: show the one that is chosen.
+  const chosen = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const [chip, row] = [chosen.current, chosen.current?.parentElement];
+    if (chip && row) row.scrollLeft = chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2;
+  }, [day, data]);
+
+  /** Does one thing, and then shows the day as it is now, also when somebody else changed it in the meantime. */
+  async function act(what: string, work: () => Promise<unknown>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (err) {
+      setError(explain(err, what, ERRORS));
+    }
+    await reload();
+    setBusy(false);
+  }
+  const add = (job: Waiting, t: Tech) =>
+    act(`Couldn't add ${jobRef(job.jobNumber)}.`, async () => {
+      await api("POST", `/jobs/${job.jobId}/visits`, { technicianId: t.id, date: day, withoutFee: true });
+      setTold({ job: jobRef(job.jobNumber), name: job.customerName, when: `${dayLabel(day)} with ${t.name}` });
+    });
+
+  const technicians = data?.technicians.filter((t) => t.canBePlanned || data.visits.some((v) => v.technicianId === t.id && v.date === day)) ?? [];
+  const canGo = technicians.filter((t) => t.canBePlanned);
   return (
-    <Page title="Planner" sub={mode === "day" ? dayLabel(from) : `${dayLabel(from)} to ${dayLabel(to)}`}>
-      <div className="chips">
-        <button aria-pressed={mode === "day"} onClick={() => setQuery({ view: "day" })}>Day</button>
-        <button aria-pressed={mode !== "day"} onClick={() => setQuery({ view: "week" })}>Week</button>
-        <button aria-label={mode === "day" ? "The day before" : "The week before"} onClick={() => go(addDays(anchor, -step))}>‹</button>
-        <button onClick={() => go(today)}>Today</button>
-        <button aria-label={mode === "day" ? "The day after" : "The week after"} onClick={() => go(addDays(anchor, step))}>›</button>
+    <Page title="Planner" sub="Pick a day, then add jobs in the order you'll drive">
+      <div className="chips scroll" role="group" aria-label="Day">
+        <button aria-label="The week before" onClick={() => go(addDays(day, -7))}>‹</button>
+        {days.map((d) => (
+          <button key={d} ref={d === day ? chosen : undefined} aria-pressed={d === day} onClick={() => go(d)}>
+            {d === today ? "Today" : dayLabel(d)}{data && ` (${data.visits.filter((v) => v.date === d).length})`}
+          </button>
+        ))}
+        <button aria-label="The week after" onClick={() => go(addDays(day, 7))}>›</button>
+        {!days.includes(today) && <button onClick={() => go(today)}>Today</button>}
       </div>
+      {told && (
+        <p className="note good" role="status">
+          {told.job}, {told.name}, is on {told.when}. <Link className="inline" to={`/jobs/${told.job}/message?kind=booked`}>Tell the client the day</Link>
+        </p>
+      )}
+      <ErrorText>{error}</ErrorText>
       {!data ? (
         waiting
-      ) : data.technicians.length === 0 ? (
+      ) : technicians.length === 0 && data.toBook.length === 0 ? (
         <p className="muted">There are no technicians yet. The owner adds them under Users in the menu.</p>
       ) : (
-        <div className="board">
-          {data.technicians.map((t) => (
-            <section key={t.id} className="board-tech" style={{ ["--days" as string]: days.length }}>
-              <h2>{t.name}</h2>
-              {days.map((d) => {
-                const vs = data.visits.filter((v) => v.technicianId === t.id && v.date === d);
-                return (
-                  <div key={d} className={`board-day${d === today ? " today" : ""}`}>
-                    {mode !== "day" && <h3 className="small">{dayLabel(d)}{d === today && ", today"}</h3>}
-                    {vs.length === 0 ? (
-                      <p className="muted small">Nothing planned</p>
-                    ) : (
-                      vs.map((v) => (
-                        <Link key={v.id} className={`board-visit${v.status === "Done" ? " done" : ""}`} to={`/jobs/${jobRef(v.jobNumber)}`}>
-                          <strong>{jobRef(v.jobNumber)} {v.applianceType}</strong>
-                          <span className="small">{[times(v), v.status.toLowerCase()].filter(Boolean).join(", ")}</span>
-                          <span className="muted small">{[v.suburb, v.customerName].filter(Boolean).join(", ")}</span>
-                        </Link>
-                      ))
-                    )}
+        <div className="planner" aria-busy={busy}>
+          <section>
+            <h2>To book ({data.toBook.length})</h2>
+            {data.toBook.length === 0 && <p className="muted">Nothing is waiting to be booked.</p>}
+            <ul className="list">
+              {data.toBook.map((j) => (
+                <li key={j.jobId} className="to-book">
+                  <div>
+                    <Link className="big-link" to={`/jobs/${jobRef(j.jobNumber)}`}><span><strong>{jobRef(j.jobNumber)}</strong> {applianceName(j.appliance)}</span></Link>
+                    <div>{[j.address.line, j.address.suburb].filter(Boolean).join(", ")}</div>
+                    <div className="muted small">{j.customerName}. {j.isReturn ? "Return visit" : "First visit"}</div>
+                    {j.labels.map((l) => <Pill key={l} tone="warn">{l}</Pill>)}
                   </div>
-                );
-              })}
-            </section>
-          ))}
+                  {j.planned ? (
+                    <p className="note">There's no report yet from {dayLabel(j.planned.date)}, {j.planned.technician}. <button className="link inline" onClick={() => go(j.planned!.date)}>Go to that day</button></p>
+                  ) : j.fromBigin ? (
+                    <p className="muted small">Book this one in Bigin for now.</p>
+                  ) : (
+                    <div className="row fit">
+                      {canGo.map((t) => <button key={t.id} className="secondary" disabled={busy} onClick={() => add(j, t)}>{j.labels.includes("Waiting for fee") ? "Add anyway to" : "Add to"} {t.name}</button>)}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+          <div className="planner-days">
+            {technicians.map((t) => {
+              const stops = data.visits.filter((v) => v.technicianId === t.id && v.date === day);
+              return (
+                <section key={t.id} aria-label={t.name}>
+                  <h2>{t.name}, {day === today ? "today" : dayLabel(day)}</h2>
+                  {stops.length === 0 && <p className="muted">Nothing planned.</p>}
+                  <ol className="stops">
+                    {stops.map((v, i) => {
+                      const ref = jobRef(v.jobNumber);
+                      return (
+                        <li key={v.id} className={v.status === "Done" ? "done" : ""}>
+                          <span className="stop-number">{i + 1}</span>
+                          <div>
+                            <Link className="big-link" to={`/jobs/${ref}`}><span><strong>{ref}</strong> {v.appliance.type}</span></Link>
+                            <div className="muted small">{[v.address.suburb || v.address.line, v.customerName].filter(Boolean).join(", ")}</div>
+                            {v.isReturn && <Pill tone="main">Return visit</Pill>}
+                            {v.status === "Done" && <Pill tone="good">Done</Pill>}
+                          </div>
+                          {v.status === "Planned" && !v.fromBigin && moving !== v.id && (
+                            <div className="stop-buttons">
+                              {i > 0 && <button className="secondary" disabled={busy} aria-label={`Move ${ref} up`} onClick={() => act("Couldn't move it.", () => api("POST", `/visits/${v.id}/move`, { to: "earlier" }))}>↑</button>}
+                              {i < stops.length - 1 && <button className="secondary" disabled={busy} aria-label={`Move ${ref} down`} onClick={() => act("Couldn't move it.", () => api("POST", `/visits/${v.id}/move`, { to: "later" }))}>↓</button>}
+                              <button className="secondary" disabled={busy} aria-label={`Move ${ref} to another day or technician`} onClick={() => setMoving(v.id)}>Move</button>
+                              <button
+                                className="secondary" disabled={busy} aria-label={`Take ${ref} off this day`}
+                                onClick={() => act(`Couldn't take ${ref} off.`, async () => { await api("DELETE", `/visits/${v.id}`); setTold(null); say(`${ref} is back in To book`); })}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          )}
+                          {moving === v.id && (
+                            <div className="stop-form">
+                              <VisitForm
+                                initial={{ technicianId: v.technicianId, date: v.date }}
+                                submitLabel="Move it"
+                                onCancel={() => setMoving(null)}
+                                onSubmit={async (body) => {
+                                  await api("PATCH", `/visits/${v.id}`, body);
+                                  setMoving(null);
+                                  if (body.date !== v.date || body.technicianId !== v.technicianId) setTold({ job: ref, name: v.customerName, when: `${dayLabel(body.date)} with ${data.technicians.find((x) => x.id === body.technicianId)?.name ?? "another technician"}` });
+                                  await reload();
+                                }}
+                              />
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </section>
+              );
+            })}
+          </div>
         </div>
       )}
     </Page>

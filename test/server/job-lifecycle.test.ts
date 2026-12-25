@@ -29,7 +29,7 @@ async function setup() {
   };
   let visit = "";
   const book = async (id: string) => {
-    visit = (await call("POST", `/api/jobs/${id}/visits`, { technicianId: technician.id, date: DAY, startTime: "08:00" })).body.visit.id;
+    visit = (await call("POST", `/api/jobs/${id}/visits`, { technicianId: technician.id, date: DAY })).body.id;
   };
   /** The Technician finishes the booked Visit, with the parts it still needs. */
   const report = async (partsNeeded: unknown[] = []) => {
@@ -89,9 +89,10 @@ describe("a Job from start to finish", () => {
   });
 
   it("workshop: the label comes and goes", async () => {
-    const { newJob, step, see, book } = await setup();
+    const { newJob, step, see, book, report } = await setup();
     const job = await newJob({ feeBeforeVisit: false });
     await book(job.id);
+    await report();
 
     await step(job.id, "takenToWorkshop");
     expect(await see(job.id)).toEqual(["In progress", "In the workshop"]);

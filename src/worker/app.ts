@@ -9,7 +9,6 @@ import { contactRoutes } from "./contacts";
 import { jobRoutes, unlessFromBigin, type JobTransitionListener } from "./jobs";
 import { itemRoutes } from "./ledger";
 import { logProblem } from "./log";
-import { liveRoutes } from "./live";
 import { jobMessageRoutes, myMessageRoutes } from "./messages";
 import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
@@ -34,7 +33,6 @@ export type AppContext = { Bindings: Env; Variables: { deps: Deps; user: User; d
 
 /** The routes of each part that can be switched off. `/*` covers the path itself too. */
 const FEATURE_ROUTES: Record<keyof Features, string[]> = {
-  liveMap: ["/live", "/my/visits/:id/position"],
   warranty: ["/warranty/*", "/jobs/:id/warranty"],
   travelKm: ["/settings/base-address", "/visits/:id/km"],
   stats: ["/stats/*"],
@@ -102,7 +100,6 @@ export function createApp(deps: Deps) {
   app.route("/jobs", jobMessageRoutes());
   app.route("/jobs", jobRoutes());
   app.route("/", visitRoutes());
-  app.route("/", liveRoutes());
   app.route("/", partRoutes());
   app.route("/picklists", picklistRoutes());
 

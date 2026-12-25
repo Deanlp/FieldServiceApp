@@ -31,9 +31,8 @@ async function setup() {
     customerId: nandi.id, payerId: agent.id, serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" }, gateCode: "#4321", payerReference: "WO-88",
     appliance: { type: "Oven", brand: "SMEG" }, reportedFault: "Cold", feeBeforeVisit: false,
   });
-  const book = async (technicianId = tumi.id, date = TODAY) => (await call("POST", `/jobs/${job.id}/visits`, { technicianId, date, startTime: "08:00" })).visit.id as string;
+  const book = async (technicianId = tumi.id, date = TODAY) => (await call("POST", `/jobs/${job.id}/visits`, { technicianId, date })).id as string;
   const finish = async (visit: string, body: object) => {
-    for (const to of ["On my way", "On site"]) await call("POST", `/my/visits/${visit}/status`, { to }, tumi.cookie);
     await call("POST", `/my/visits/${visit}/close-out`, body, tumi.cookie);
   };
   const write = () => call("GET", `/jobs/${job.id}/messages/new`);
@@ -154,7 +153,8 @@ describe("noting a message on the Job", () => {
 describe("a technician", () => {
   it("has only On the way and Job finished, in their own name, on a visit of their own", async () => {
     const t = await setup();
-    await t.book((await t.tech("Themba Technician")).id);
+    const first = await t.tech("Themba Technician");
+    await t.call("POST", `/my/visits/${await t.book(first.id)}/close-out`, { workNotes: "x" }, first.cookie);
     const visit = await t.book(t.tumi.id, "2026-11-04");
     const mine = await t.call("GET", `/my/visits/${visit}/messages/new`, undefined, t.tumi.cookie);
     expect([mine.suggested, mine.kinds.map((k: any) => k.key), Object.keys(mine.people[0].texts)]).toEqual(["on-the-way", ["on-the-way", "finished"], ["on-the-way", "finished"]]);
@@ -177,7 +177,7 @@ describe("a technician", () => {
 
   it("can't on somebody else's visit, even on the same Job", async () => {
     const t = await setup();
-    await t.book();
+    await t.finish(await t.book(), { workNotes: "x" });
     const theirs = await t.book((await t.tech("Themba Technician")).id);
     expect((await t.raw("GET", `/my/visits/${theirs}/messages/new`, undefined, t.tumi.cookie)).status).toBe(404);
     expect((await t.raw("POST", `/my/visits/${theirs}/messages`, say("atAddress", { kind: "on-the-way" }), t.tumi.cookie)).status).toBe(404);

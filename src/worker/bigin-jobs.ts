@@ -310,7 +310,7 @@ export async function planVisits(db: BusinessDb, trial: boolean, records: BiginR
     count[link ? "changed" : "added"]++;
     save.push({
       visitId: link?.visit_id ?? crypto.randomUUID(), biginId: v.biginId, hash, jobId: job.job_id, technicianId: technicianId ?? copier(db), technicianName: technicianId ? null : v.owner.name,
-      date: v.date, status: v.done ? "Done" : "Scheduled", notes: v.notes,
+      date: v.date, status: v.done ? "Done" : "Planned", notes: v.notes,
     });
   }
   const readIds = read.map((v) => v.biginId);
@@ -327,9 +327,11 @@ function saveVisits(db: BusinessDb, visits: Record<string, unknown>[], now: numb
     ...[...inGroups(visits)].map((group) =>
       db
         .prepare(
-          `INSERT INTO visit (id, business_id, job_id, technician_id, date, start_time, duration_minutes, status, work_notes, created_at, created_by)
-           SELECT value->>'visitId', :business, value->>'jobId', value->>'technicianId', value->>'date', '', 0, value->>'status', value->>'notes', ?, ? FROM json_each(?) WHERE ${notHere("value->>'jobId'")}
-           ON CONFLICT (id) DO UPDATE SET job_id = excluded.job_id, technician_id = excluded.technician_id, date = excluded.date, status = excluded.status, work_notes = excluded.work_notes
+          `INSERT INTO visit (id, business_id, job_id, technician_id, date, start_time, duration_minutes, position, status, work_notes, created_at, created_by)
+           SELECT value->>'visitId', :business, value->>'jobId', value->>'technicianId', value->>'date', '', 0,
+             (SELECT COALESCE(MAX(position), 0) + 1 FROM visit WHERE technician_id = value->>'technicianId' AND date = value->>'date'), value->>'status', value->>'notes', ?, ? FROM json_each(?) WHERE ${notHere("value->>'jobId'")}
+           ON CONFLICT (id) DO UPDATE SET job_id = excluded.job_id, technician_id = excluded.technician_id, date = excluded.date, status = excluded.status, work_notes = excluded.work_notes,
+             position = iif(visit.technician_id = excluded.technician_id AND visit.date = excluded.date, visit.position, excluded.position)
            WHERE ${notHere("visit.job_id", "excluded.job_id")}`,
         )
         .bind(now, copier(db), group),

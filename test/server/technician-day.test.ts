@@ -29,23 +29,23 @@ async function setup() {
         faultCategory: "Ignition",
       })
     ).body;
-  const book = (jobId: string, technicianId: string, date: string, startTime: string) =>
-    call("POST", `/api/jobs/${jobId}/visits`, { technicianId, date, startTime }).then((r) => r.body.visit);
-  return { h, owner, call, addTech, newJob, book };
+  const book = (jobId: string, technicianId: string, date: string) =>
+    call("POST", `/api/jobs/${jobId}/visits`, { technicianId, date }).then((r) => r.body);
+  const report = (visit: { id: string }, cookie: string) => call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Looked at it" }, cookie);
+  return { h, owner, call, addTech, newJob, book, report };
 }
 
 describe("a Technician's day", () => {
-  it("lists only their own Visits for the day, in time order", async () => {
+  it("lists only their own Visits for the day, in the order the Office set", async () => {
     const { call, addTech, newJob, book } = await setup();
     const techOne = await addTech("TechOne");
     const techTwo = await addTech("TechTwo");
-    const j1 = await newJob();
-    const j2 = await newJob();
-    const j3 = await newJob();
-    const later = await book(j1.id, techOne.user.id, "2026-12-03", "13:00");
-    const earlier = await book(j2.id, techOne.user.id, "2026-12-03", "08:00");
-    await book(j3.id, techTwo.user.id, "2026-12-03", "09:00");
-    await book(j1.id, techOne.user.id, "2026-12-04", "08:00");
+    const [j1, j2, j3, j4] = [await newJob(), await newJob(), await newJob(), await newJob()];
+    const later = await book(j1.id, techOne.user.id, "2026-12-03");
+    const earlier = await book(j2.id, techOne.user.id, "2026-12-03");
+    await book(j3.id, techTwo.user.id, "2026-12-03");
+    await book(j4.id, techOne.user.id, "2026-12-04");
+    await call("POST", `/api/visits/${earlier.id}/move`, { to: "earlier" });
 
     const res = await call("GET", "/api/my/visits?date=2026-12-03", undefined, techOne.cookie);
 
@@ -54,9 +54,7 @@ describe("a Technician's day", () => {
     expect(res.body[0]).toEqual({
       id: earlier.id,
       date: "2026-12-03",
-      startTime: "08:00",
-      durationMinutes: 120,
-      status: "Scheduled",
+      status: "Planned",
       jobNumber: j2.number,
       customerName: "Nandi Example",
       suburb: "Milkwood",
@@ -70,7 +68,7 @@ describe("a Technician's day", () => {
     const techOne = await addTech("TechOne");
     const job = await newJob();
     // The test clock starts at 2026-11-02 08:00 UTC, which is 10:00 in Cape Town.
-    await book(job.id, techOne.user.id, "2026-11-02", "08:00");
+    await book(job.id, techOne.user.id, "2026-11-02");
     h.deps.clock.advanceMinutes(15 * 60); // 01:00 on 3 Nov in Cape Town, but still 2 Nov in UTC
 
     expect((await call("GET", "/api/my/visits", undefined, techOne.cookie)).body).toEqual([]);
@@ -79,17 +77,18 @@ describe("a Technician's day", () => {
 
 describe("a Technician's jobs", () => {
   it("lists each job they have a visit on once, at their own last visit, and nobody else's", async () => {
-    const { call, addTech, newJob, book } = await setup();
+    const { call, addTech, newJob, book, report } = await setup();
     const techOne = await addTech("TechOne");
     const techTwo = await addTech("TechTwo");
     const older = await newJob();
     const newer = await newJob();
     const notTheirs = await newJob();
-    await book(older.id, techOne.user.id, "2026-12-01", "08:00");
-    const last = await book(older.id, techOne.user.id, "2026-12-03", "08:00");
-    await book(older.id, techTwo.user.id, "2026-12-09", "08:00");
-    const only = await book(newer.id, techOne.user.id, "2026-12-04", "08:00");
-    await book(notTheirs.id, techTwo.user.id, "2026-12-04", "08:00");
+    await report(await book(older.id, techOne.user.id, "2026-12-01"), techOne.cookie);
+    const last = await book(older.id, techOne.user.id, "2026-12-03");
+    await report(last, techOne.cookie);
+    await book(older.id, techTwo.user.id, "2026-12-09");
+    const only = await book(newer.id, techOne.user.id, "2026-12-04");
+    await book(notTheirs.id, techTwo.user.id, "2026-12-04");
 
     const { status, body } = await call("GET", "/api/my/jobs", undefined, techOne.cookie);
 
@@ -105,12 +104,13 @@ describe("a Technician's jobs", () => {
 
 describe("a Visit's detail", () => {
   it("shows everything needed on site: customer, address, appliance, fault and past Visits", async () => {
-    const { call, addTech, newJob, book } = await setup();
+    const { call, addTech, newJob, book, report } = await setup();
     const techOne = await addTech("TechOne");
     const techTwo = await addTech("TechTwo");
     const job = await newJob();
-    const first = await book(job.id, techTwo.user.id, "2026-12-01", "08:00");
-    const second = await book(job.id, techOne.user.id, "2026-12-08", "10:00");
+    const first = await book(job.id, techTwo.user.id, "2026-12-01");
+    await report(first, techTwo.cookie);
+    const second = await book(job.id, techOne.user.id, "2026-12-08");
 
     const res = await call("GET", `/api/my/visits/${second.id}`, undefined, techOne.cookie);
 
@@ -119,11 +119,7 @@ describe("a Visit's detail", () => {
       id: second.id,
       fromBigin: false,
       date: "2026-12-08",
-      startTime: "10:00",
-      durationMinutes: 120,
-      status: "Scheduled",
-      nextStatus: "On my way",
-      canUndo: false,
+      status: "Planned",
       jobNumber: job.number,
       customer: { name: "Nandi Example", phones: ["+27821234567", "+27215550199"] },
       address: { line: "14 Kettle Lane", suburb: "Milkwood" },
@@ -132,7 +128,7 @@ describe("a Visit's detail", () => {
       faultCategory: "Ignition",
       travel: { roundTripKm: null, source: null },
       pastVisits: [
-        { id: first.id, date: "2026-12-01", startTime: "08:00", status: "Scheduled", technicianName: "TechTwo", workNotes: null, partsUsed: [], partsNeeded: [], photos: [] },
+        { id: first.id, date: "2026-12-01", status: "Done", technicianName: "TechTwo", workNotes: "Looked at it", partsUsed: [], partsNeeded: [], photos: [] },
       ],
     });
   });
@@ -141,7 +137,7 @@ describe("a Visit's detail", () => {
     const { call, addTech, newJob, book } = await setup();
     const techOne = await addTech("TechOne");
     const job = await newJob();
-    const visit = await book(job.id, techOne.user.id, "2026-12-03", "08:00");
+    const visit = await book(job.id, techOne.user.id, "2026-12-03");
 
     const detail = JSON.stringify((await call("GET", `/api/my/visits/${visit.id}`, undefined, techOne.cookie)).body);
     const day = JSON.stringify((await call("GET", "/api/my/visits?date=2026-12-03", undefined, techOne.cookie)).body);
@@ -161,7 +157,7 @@ describe("a Visit's detail", () => {
     const techOne = await addTech("TechOne");
     const techTwo = await addTech("TechTwo");
     const job = await newJob();
-    const theirs = await book(job.id, techTwo.user.id, "2026-12-03", "08:00");
+    const theirs = await book(job.id, techTwo.user.id, "2026-12-03");
 
     expect((await call("GET", `/api/my/visits/${theirs.id}`, undefined, techOne.cookie)).status).toBe(404);
     expect((await call("GET", "/api/my/visits/missing", undefined, techOne.cookie)).status).toBe(404);
@@ -182,7 +178,7 @@ describe("access", () => {
   it("holds only a person's own Visits for the Office too", async () => {
     const { call, addTech, newJob, book, owner } = await setup();
     const techOne = await addTech("TechOne");
-    const visit = await book((await newJob()).id, techOne.user.id, "2026-12-03", "08:00");
+    const visit = await book((await newJob()).id, techOne.user.id, "2026-12-03");
 
     expect((await call("GET", "/api/my/visits?date=2026-12-03", undefined, owner)).body).toEqual([]);
     expect((await call("GET", `/api/my/visits/${visit.id}`, undefined, owner)).status).toBe(404);

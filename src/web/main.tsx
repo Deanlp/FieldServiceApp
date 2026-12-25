@@ -20,8 +20,6 @@ import { Users } from "./Users";
 import { WarrantyOverview } from "./Warranty";
 import "./styles.css";
 
-const LiveView = lazy(() => import("./Live"));
-
 const openJob = (job: string) => navigate(`/jobs/${job}`);
 
 /** An address with `:name` for the parts that differ, and the screen for it. */
@@ -38,7 +36,6 @@ const OFFICE: Screens = {
   "/people/new": () => <ContactForm />,
   "/people/:contact": ({ contact }) => <ContactView key={contact} id={contact!} />,
   "/people/:contact/new-job": ({ contact }) => <NewJob key={contact} contactId={contact!} />,
-  ...(FEATURES.liveMap && { "/live": () => <Page title="Live"><Suspense fallback={<Loading />}><LiveView onOpenJob={openJob} /></Suspense></Page> }),
   ...(FEATURES.warranty && { "/warranty": () => <Page title="SMEG warranty"><WarrantyOverview onOpenJob={openJob} /></Page> }),
   ...(FEATURES.stats && { "/stats": () => <Page title="Stats"><StatsView /></Page> }),
 };
@@ -76,7 +73,6 @@ const TECHNICIAN_TABS: Tab[] = [
 ];
 /** Parts of the app that are switched off for now (src/domain/features.ts) sit in the menu once they are on. */
 const EXTRAS = [
-  FEATURES.liveMap && { to: "/live", label: "Live" },
   FEATURES.warranty && { to: "/warranty", label: "SMEG warranty" },
   FEATURES.stats && { to: "/stats", label: "Stats" },
 ].filter((x) => x !== false);

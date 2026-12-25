@@ -32,7 +32,7 @@ const FROM_BIGIN = `
   INSERT INTO job_bigin (job_id, business_id, bigin_id, stage, part_status, service_report, note, hash, copied_at)
     SELECT id, 'happy-appliances', id, 'Parts Ordered', 'Ordered', 'The element is burnt through. Ordered a new one.', 'Make in Bigin: Demotech', '', 0 FROM job;
   INSERT INTO visit (id, business_id, job_id, technician_id, date, start_time, duration_minutes, status, work_notes, created_at, created_by)
-    SELECT job.id || value, 'happy-appliances', job.id, 'copy', date('now', '+2 hours', value), '', 0, iif(value = '+0 days', 'Scheduled', 'Done'), iif(value = '+0 days', NULL, 'Tested the element.' || char(10) || 'Result in Bigin: Assessed - Parts needed'), 0, 'copy' FROM job, json_each('["-6 days", "+0 days"]');
+    SELECT job.id || value, 'happy-appliances', job.id, 'copy', date('now', '+2 hours', value), '', 0, iif(value = '+0 days', 'Planned', 'Done'), iif(value = '+0 days', NULL, 'Tested the element.' || char(10) || 'Result in Bigin: Assessed - Parts needed'), 0, 'copy' FROM job, json_each('["-6 days", "+0 days"]');
   INSERT INTO visit_bigin (visit_id, business_id, bigin_id, technician_name, hash, copied_at) SELECT id, 'happy-appliances', id, 'Old Hand', '', 0 FROM visit;`;
 
 /** Runs the built app with a database of its own, and a browser. Emails are printed instead of sent. */

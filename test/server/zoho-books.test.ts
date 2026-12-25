@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 const MINUTE = 60_000;
 
 async function setup() {
@@ -241,16 +240,13 @@ describe("the item list", () => {
         reportedFault: "Not heating",
       })
     ).body;
-    const visit = (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: tech.id, date: "2026-11-02", startTime: "08:00" })).body.visit;
-    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On my way", location: here }, techCookie);
-    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On site", location: here }, techCookie);
+    const visit = (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: tech.id, date: "2026-11-02" })).body;
 
     const done = await call(
       "POST",
       `/api/my/visits/${visit.id}/close-out`,
       {
         workNotes: "Replaced thermocouple",
-        location: here,
         partsUsed: [
           { itemId: "i1", partNumber: "818650277", description: "Thermocouple 450mm", quantity: 1 },
           { partNumber: "X-1", description: "Typed-in part", quantity: 2 },

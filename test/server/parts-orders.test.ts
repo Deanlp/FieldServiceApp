@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { harness } from "../support/auth";
 
-const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 
 async function setup() {
   const h = harness();
@@ -32,10 +31,8 @@ async function setup() {
     });
   /** A Visit that finished with parts still needed. */
   const finishedWithNeeds = async (jobId: string, needed: { partNumber: string; description: string; quantity: number }[]) => {
-    const visit = (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: techOneUser.id, date: "2026-11-02", startTime: "08:00" })).body.visit;
-    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On my way", location: here }, techOne.cookie);
-    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On site", location: here }, techOne.cookie);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Assessed", partsUsed: [], partsNeeded: needed, location: here }, techOne.cookie);
+    const visit = (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: techOneUser.id, date: "2026-11-02" })).body;
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Assessed", partsUsed: [], partsNeeded: needed }, techOne.cookie);
     return visit;
   };
   return { h, owner, call, techOne, newJob, order, finishedWithNeeds };
@@ -109,7 +106,7 @@ describe("ordering parts for a Job", () => {
   it("doesn't call off a Visit that is still planned", async () => {
     const { call, newJob, order, techOne } = await setup();
     const job = await newJob();
-    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-09", startTime: "08:00" });
+    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-09" });
 
     const res = await order(job.id);
 
@@ -228,7 +225,7 @@ describe("the list of Jobs waiting for parts", () => {
     await order(soon.id, { expectedDate: "2026-11-10" });
     await order(noDate.id, { expectedDate: undefined });
     await order(notWaiting.id); // ordered, but its Visit is already booked
-    await call("POST", `/api/jobs/${notWaiting.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-09", startTime: "08:00" });
+    await call("POST", `/api/jobs/${notWaiting.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-09" });
     h.deps.clock.advanceMinutes(24 * 60); // 3 Nov: the 2 Nov arrival is now overdue
 
     const res = await call("GET", "/api/parts/awaiting");

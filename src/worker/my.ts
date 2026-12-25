@@ -6,7 +6,7 @@ import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
 import { itemsById } from "./ledger";
 import { canonicalPicklistValue } from "./picklists";
 import { InvalidKm, parseKm } from "./travel";
-import { describeSlot, stampsFor, type Stamp } from "./visits";
+import { describeDay } from "./visits";
 import { TECHNICIAN_NAME } from "./sql";
 
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
@@ -20,45 +20,14 @@ function sniffImage(b: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | 
   return null;
 }
 
-const NEXT: Record<string, "On my way" | "On site" | "Done" | null> = { Scheduled: "On my way", "On my way": "On site", "On site": "Done", Done: null };
-const PREVIOUS: Record<string, string> = { "On my way": "Scheduled", "On site": "On my way", Done: "On site" };
-const UNDO_WINDOW_MS = 2 * 60_000;
-
-class Invalid extends Error {}
-
-function parseLocation(raw: unknown): { lat: number; lng: number; accuracy: number | null } | null {
-  if (raw === undefined || raw === null) return null;
-  const l = raw as { lat?: unknown; lng?: unknown; accuracyMeters?: unknown };
-  if (typeof l.lat !== "number" || typeof l.lng !== "number" || !Number.isFinite(l.lat) || !Number.isFinite(l.lng) || Math.abs(l.lat) > 90 || Math.abs(l.lng) > 180) {
-    throw new Invalid("invalid_location");
-  }
-  const acc = typeof l.accuracyMeters === "number" && Number.isFinite(l.accuracyMeters) && l.accuracyMeters >= 0 ? l.accuracyMeters : null;
-  return { lat: l.lat, lng: l.lng, accuracy: acc };
-}
-
 async function ownVisit(db: BusinessDb, visitId: string, userId: string) {
   return db
     .prepare(
-      `SELECT v.id, v.job_id, v.date, v.start_time, v.status, u.name AS technician_name
+      `SELECT v.id, v.job_id, v.date, v.status, u.name AS technician_name
        FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.id = ? AND v.technician_id = ? AND v.business_id = :business`,
     )
     .bind(visitId, userId)
-    .first<{ id: string; job_id: string; date: string; start_time: string; status: string; technician_name: string }>();
-}
-
-function savePosition(db: BusinessDb, visitId: string, loc: { lat: number; lng: number; accuracy: number | null }, at: number) {
-  return db
-    .prepare(
-      `INSERT INTO visit_position (visit_id, lat, lng, accuracy_meters, at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (visit_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, accuracy_meters = excluded.accuracy_meters, at = excluded.at`,
-    )
-    .bind(visitId, loc.lat, loc.lng, loc.accuracy, at);
-}
-
-async function statusState(db: BusinessDb, visitId: string, status: string, now: number) {
-  const stamps: Stamp[] = (await stampsFor(db, [visitId])).get(visitId) ?? [];
-  const last = stamps[stamps.length - 1];
-  return { id: visitId, status, nextStatus: NEXT[status] ?? null, canUndo: !!last && now - last.at <= UNDO_WINDOW_MS, stamps };
+    .first<{ id: string; job_id: string; date: string; status: string; technician_name: string }>();
 }
 
 /**
@@ -76,8 +45,8 @@ export function myRoutes() {
         `SELECT j.number, j.status, j.appliance_type, j.brand, j.service_suburb, cu.name AS customer_name, v.id AS visit_id, v.date
          FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
          WHERE v.technician_id = ?1 AND v.business_id = :business
-           AND v.id = (SELECT o.id FROM visit o WHERE o.job_id = v.job_id AND o.technician_id = ?1 ORDER BY o.date DESC, o.start_time DESC, o.id LIMIT 1)
-         ORDER BY v.date DESC, v.start_time DESC LIMIT 200`,
+           AND v.id = (SELECT o.id FROM visit o WHERE o.job_id = v.job_id AND o.technician_id = ?1 ORDER BY o.date DESC, o.position DESC, o.id LIMIT 1)
+         ORDER BY v.date DESC, v.position DESC LIMIT 200`,
       )
       .bind(c.var.user.id)
       .all<{ number: number; status: string; appliance_type: string; brand: string | null; service_suburb: string; customer_name: string; visit_id: string; date: string }>();
@@ -94,23 +63,22 @@ export function myRoutes() {
     );
   });
 
+  /** One day of theirs, in the order the Office set. */
   r.get("/visits", async (c) => {
     const date = c.req.query("date") ?? capeTownDate(c.var.deps.clock.now());
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return c.json({ error: "invalid_date" }, 400);
     const { results } = await c.var.db.prepare(
-      `SELECT v.id, v.date, v.start_time, v.duration_minutes, v.status,
+      `SELECT v.id, v.date, v.status,
               j.number, j.service_suburb, j.appliance_type, j.reported_fault, cu.name AS customer_name
        FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
-       WHERE v.technician_id = ? AND v.date = ? AND v.business_id = :business ORDER BY v.start_time, v.created_at`,
+       WHERE v.technician_id = ? AND v.date = ? AND v.business_id = :business ORDER BY v.position, v.created_at, v.id`,
     )
       .bind(c.var.user.id, date)
-      .all<{ id: string; date: string; start_time: string; duration_minutes: number; status: string; number: number; service_suburb: string; appliance_type: string; reported_fault: string; customer_name: string }>();
+      .all<{ id: string; date: string; status: string; number: number; service_suburb: string; appliance_type: string; reported_fault: string; customer_name: string }>();
     return c.json(
       results.map((v) => ({
         id: v.id,
         date: v.date,
-        startTime: v.start_time || null,
-        durationMinutes: v.duration_minutes,
         status: v.status,
         jobNumber: v.number,
         customerName: v.customer_name,
@@ -119,38 +87,6 @@ export function myRoutes() {
         reportedFault: v.reported_fault,
       })),
     );
-  });
-
-  r.post("/visits/:id/status", async (c) => {
-    const db = c.var.db;
-    const { features } = c.var.deps;
-    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
-    if (!visit) return c.json({ error: "not_found" }, 404);
-    const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; location?: unknown };
-    let loc;
-    try {
-      loc = features.liveMap ? parseLocation(b.location) : null; // never kept while the live map is off
-    } catch (e) {
-      if (e instanceof Invalid) return c.json({ error: e.message }, 400);
-      throw e;
-    }
-    const to = typeof b.to === "string" ? b.to : "";
-    if (to === "Done" && visit.status === "On site") return c.json({ error: "close_out_required" }, 400);
-    if (NEXT[visit.status] !== to) return c.json({ error: "transition_not_allowed" }, 400);
-
-    const now = c.var.deps.clock.now();
-    await db.batch([
-      db.prepare("UPDATE visit SET status = ? WHERE id = ? AND business_id = :business").bind(to, visit.id),
-      db
-        .prepare("INSERT INTO visit_stamp (id, visit_id, status, at, lat, lng, accuracy_meters) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), visit.id, to, now, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null),
-      // On the way: the tap's location is the first live position. Arrived: it is deleted.
-      to === "On my way" && loc ? savePosition(db, visit.id, loc, now) : db.prepare("DELETE FROM visit_position WHERE visit_id = ?").bind(visit.id),
-    ]);
-    const slot = `${describeSlot(visit.date, visit.start_time)} Visit`;
-    const who = visit.technician_name;
-    await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", to === "On my way" ? `${who} is on the way (${slot})` : to === "On site" ? `${who} arrived on site (${slot})` : `${who} finished the Visit (${slot})`);
-    return c.json(await statusState(db, visit.id, to, now));
   });
 
   r.get("/fault-categories", async (c) => {
@@ -163,19 +99,17 @@ export function myRoutes() {
     const { features } = c.var.deps;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
-    if (visit.status !== "On site") return c.json({ error: "transition_not_allowed" }, 400);
+    if (visit.status !== "Planned") return c.json({ error: "visit_not_editable" }, 400);
 
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-    let loc;
     let used, needed;
     let km: number | null | undefined;
     try {
-      loc = features.liveMap ? parseLocation(b.location) : null; // never kept while the live map is off
       used = parseParts(b.partsUsed);
       needed = parseParts(b.partsNeeded);
       km = features.travelKm ? parseKm(b.roundTripKm) : undefined;
     } catch (e) {
-      if (e instanceof Invalid || e instanceof InvalidPart || e instanceof InvalidKm) return c.json({ error: e.message }, 400);
+      if (e instanceof InvalidPart || e instanceof InvalidKm) return c.json({ error: e.message }, 400);
       throw e;
     }
     const workNotes = typeof b.workNotes === "string" ? b.workNotes.trim() : "";
@@ -198,7 +132,7 @@ export function myRoutes() {
         .bind(crypto.randomUUID(), visit.id, kind, i, p.partNumber, p.description, p.quantity, item ? p.itemId : null, item ? item.rate : null);
     };
     await db.batch([
-      db.prepare("UPDATE visit SET status = 'Done', work_notes = ? WHERE id = ? AND status = 'On site' AND business_id = :business").bind(workNotes, visit.id),
+      db.prepare("UPDATE visit SET status = 'Done', work_notes = ? WHERE id = ? AND status = 'Planned' AND business_id = :business").bind(workNotes, visit.id),
       ...used.map((p, i) => partRow("used", p, i)),
       ...needed.map((p, i) => partRow("needed", p, i)),
       ...(faultCategory ? [db.prepare("UPDATE job SET fault_category = ? WHERE id = ? AND business_id = :business").bind(faultCategory, visit.job_id)] : []),
@@ -213,23 +147,20 @@ export function myRoutes() {
               .bind(km, c.var.user.id, now, visit.id),
           ]
         : []),
-      db
-        .prepare("INSERT INTO visit_stamp (id, visit_id, status, at, lat, lng, accuracy_meters) VALUES (?, ?, 'Done', ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), visit.id, now, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null),
     ]);
-    const slot = `${describeSlot(visit.date, visit.start_time)} Visit`;
+    const slot = `${describeDay(visit.date)} Visit`;
     await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} finished the Visit (${slot})`);
     if (typeof km === "number") await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} entered travel km: ${km.toFixed(1)} km (${slot})`);
     // The form can't say "nobody home" or "taken to the workshop" yet (#47).
     await applyJobEvent(c as unknown as Ctx, visit.job_id, { type: "visitSaved", result: needed.length > 0 ? "Parts needed" : "Finished" });
-    return c.json(await statusState(db, visit.id, "Done", now));
+    return c.json({ id: visit.id, status: "Done" });
   });
 
   r.post("/visits/:id/photos", async (c) => {
     const db = c.var.db;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
-    if (visit.status !== "On site") return c.json({ error: "transition_not_allowed" }, 400);
+    if (visit.status !== "Planned") return c.json({ error: "visit_not_editable" }, 400);
 
     const declared = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
     if (!["image/jpeg", "image/png", "image/webp"].includes(declared)) return c.json({ error: "unsupported_image" }, 415);
@@ -263,47 +194,11 @@ export function myRoutes() {
     return c.json({ ok: true });
   });
 
-  r.post("/visits/:id/position", async (c) => {
-    const db = c.var.db;
-    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
-    if (!visit) return c.json({ error: "not_found" }, 404);
-    if (visit.status !== "On my way") return c.json({ error: "not_on_the_way" }, 400);
-    let loc;
-    try {
-      loc = parseLocation(await c.req.json().catch(() => null));
-    } catch (e) {
-      if (e instanceof Invalid) return c.json({ error: e.message }, 400);
-      throw e;
-    }
-    if (!loc) return c.json({ error: "invalid_location" }, 400);
-    await savePosition(db, visit.id, loc, c.var.deps.clock.now()).run();
-    return c.json({ ok: true });
-  });
-
-  r.post("/visits/:id/undo", async (c) => {
-    const db = c.var.db;
-    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
-    if (!visit) return c.json({ error: "not_found" }, 404);
-    const now = c.var.deps.clock.now();
-    const last = ((await stampsFor(db, [visit.id])).get(visit.id) ?? []).at(-1);
-    if (!last || visit.status === "Done") return c.json({ error: "nothing_to_undo" }, 400);
-    if (now - last.at > UNDO_WINDOW_MS) return c.json({ error: "undo_window_passed" }, 400);
-
-    const back = PREVIOUS[visit.status] ?? "Scheduled";
-    await db.batch([
-      db.prepare("DELETE FROM visit_stamp WHERE visit_id = ? AND at = ? AND status = ?").bind(visit.id, last.at, last.status),
-      db.prepare("UPDATE visit SET status = ? WHERE id = ? AND business_id = :business").bind(back, visit.id),
-      db.prepare("DELETE FROM visit_position WHERE visit_id = ?").bind(visit.id),
-    ]);
-    await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} undid a tap: back to ${back} (${describeSlot(visit.date, visit.start_time)} Visit)`);
-    return c.json(await statusState(db, visit.id, back, now));
-  });
-
   r.get("/visits/:id", async (c) => {
     const db = c.var.db;
     const v = await db
       .prepare(
-        `SELECT v.id, v.job_id, v.date, v.start_time, v.duration_minutes, v.status,
+        `SELECT v.id, v.job_id, v.date, v.status,
                 v.round_trip_km, v.km_source, EXISTS (SELECT 1 FROM job_bigin WHERE job_id = v.job_id AND here_at IS NULL) AS from_bigin,
                 j.number, j.customer_id, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.model,
                 j.serial_number, j.purchase_date, j.reported_fault, j.fault_category, cu.name AS customer_name
@@ -318,25 +213,20 @@ export function myRoutes() {
       db.prepare("SELECT COALESCE(e164, as_typed) AS phone FROM contact_phone WHERE contact_id = ? ORDER BY position").bind(v.customer_id),
       db
         .prepare(
-          `SELECT v.id, v.date, v.start_time, v.status, ${TECHNICIAN_NAME} AS technician_name
+          `SELECT v.id, v.date, v.status, ${TECHNICIAN_NAME} AS technician_name
            FROM visit v JOIN app_user u ON u.id = v.technician_id
-           WHERE v.job_id = ? AND v.id != ? AND v.business_id = :business ORDER BY v.date, v.start_time`,
+           WHERE v.job_id = ? AND v.id != ? AND v.business_id = :business ORDER BY v.date, v.position`,
         )
         .bind(v.job_id, v.id),
     ]);
 
-    const state = await statusState(db, v.id, v.status, c.var.deps.clock.now());
     const history = await closeOutsFor(db, (past!.results as { id: string }[]).map((p) => p.id));
     return c.json({
       id: v.id,
       date: v.date,
-      startTime: v.start_time || null,
-      durationMinutes: v.duration_minutes,
       status: v.status,
       // Until the switch, what happens on a copied Visit is written in Bigin (ADR 0016).
       fromBigin: v.from_bigin === 1,
-      nextStatus: v.from_bigin === 1 ? null : state.nextStatus,
-      canUndo: state.canUndo,
       jobNumber: v.number,
       customer: { name: v.customer_name, phones: (phones!.results as { phone: string }[]).map((p) => p.phone) },
       address: { line: v.service_line, suburb: v.service_suburb },
@@ -345,10 +235,9 @@ export function myRoutes() {
       faultCategory: v.fault_category,
       // Just the figure and where it came from, so the Technician can correct it at close-out.
       travel: { roundTripKm: v.round_trip_km, source: v.km_source },
-      pastVisits: (past!.results as { id: string; date: string; start_time: string; status: string; technician_name: string }[]).map((p) => ({
+      pastVisits: (past!.results as { id: string; date: string; status: string; technician_name: string }[]).map((p) => ({
         id: p.id,
         date: p.date,
-        startTime: p.start_time || null,
         status: p.status,
         technicianName: p.technician_name,
         ...(history.get(p.id) ?? { workNotes: null, partsUsed: [], partsNeeded: [], photos: [] }),

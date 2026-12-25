@@ -52,12 +52,12 @@ async function loadFacts(db: BusinessDb, jobId: string): Promise<Facts> {
       )
       .bind(jobId),
     db
-      .prepare(`SELECT v.date, ${TECHNICIAN_NAME} AS technician FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.job_id = ? AND v.status != 'Done' AND v.business_id = :business ORDER BY v.date, v.start_time`)
+      .prepare(`SELECT v.date, ${TECHNICIAN_NAME} AS technician FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.job_id = ? AND v.status != 'Done' AND v.business_id = :business ORDER BY v.date, v.position`)
       .bind(jobId),
     db
       .prepare(
         `SELECT v.work_notes, EXISTS (SELECT 1 FROM visit_bigin WHERE visit_id = v.id) AS copied FROM visit v
-         WHERE v.job_id = ? AND v.status = 'Done' AND v.business_id = :business ORDER BY v.date DESC, v.start_time DESC LIMIT 1`,
+         WHERE v.job_id = ? AND v.status = 'Done' AND v.business_id = :business ORDER BY v.date DESC, v.position DESC LIMIT 1`,
       )
       .bind(jobId),
     db.prepare("SELECT arrived_at IS NOT NULL AS arrived, expected_date AS expected FROM part_order WHERE job_id = ? AND business_id = :business").bind(jobId),
@@ -189,7 +189,7 @@ export function myMessageRoutes() {
     const facts = await loadFacts(c.var.db, visit.job_id);
     // The one who is on the way is the one who writes, whatever day the Visit was planned for.
     facts.job.planned = [{ date: today(c), technician: c.var.user.name }];
-    const suggested = ["Scheduled", "On my way"].includes(visit.status) ? "on-the-way" : visit.status === "Done" && suggestedMessage(facts.job, today(c)) === "finished" ? "finished" : null;
+    const suggested = visit.status === "Planned" ? "on-the-way" : visit.status === "Done" && suggestedMessage(facts.job, today(c)) === "finished" ? "finished" : null;
     return c.json(await choices(c, facts, TECHNICIANS_KINDS, suggested));
   });
 
