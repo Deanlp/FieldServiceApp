@@ -30,7 +30,12 @@ describe("creating a Job", () => {
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
       number: 1001,
-      status: "New",
+      status: "To book",
+      labels: ["Waiting for fee"],
+      feeBeforeVisit: true,
+      feePaidAt: null,
+      closingReason: null,
+      closedOn: null,
       customer: { id: customer.id, name: "Nandi Example" },
       payer: { id: customer.id, name: "Nandi Example" },
       partner: null,
@@ -169,7 +174,7 @@ describe("a Contact's Jobs", () => {
     const res = await get(`/api/contacts/${agent.id}/jobs`);
 
     expect(res.body).toEqual([
-      { id: job.body.id, number: 1001, status: "New", createdAt: job.body.createdAt, applianceType: "Oven", reportedFault: "Lower oven burner cutting out", roles: ["Payer"] },
+      { id: job.body.id, number: 1001, status: "To book", createdAt: job.body.createdAt, applianceType: "Oven", reportedFault: "Lower oven burner cutting out", roles: ["Payer"] },
     ]);
     expect((await get(`/api/contacts/${tenant.id}/jobs`)).body[0].roles).toEqual(["Customer"]);
   });

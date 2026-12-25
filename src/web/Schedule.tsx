@@ -64,8 +64,9 @@ const ERRORS: Record<string, string> = {
   technician_required: "Choose a Technician.",
   invalid_date: "Choose a date.",
   invalid_time: "Choose a start time.",
+  fee_not_paid: "The client hasn't paid the fee yet. Refresh the page to book it anyway.",
   invalid_duration: "Duration must be between 15 minutes and 12 hours.",
-  job_not_open: "This Job is closed or cancelled.",
+  job_not_open: "This Job is closed.",
 };
 
 function OverlapNote({ overlaps }: { overlaps: Overlap[] }) {
@@ -151,7 +152,7 @@ export function VisitForm({
 }
 
 /** Visits on a Job, with booking and moving. */
-export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boolean; onChanged: () => void }) {
+export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; open: boolean; feeDue: boolean; onChanged: () => void }) {
   const [visits, setVisits] = useState<Visit[]>([]);
   const [booking, setBooking] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -225,12 +226,13 @@ export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boo
       </ul>
       {open &&
         (booking ? (
-          <div className="card">
+          <div className="card stack">
+            {feeDue && <p className="warning">The client hasn't paid the fee yet.</p>}
             <VisitForm
-              submitLabel="Book Visit"
+              submitLabel={feeDue ? "Book it anyway" : "Book Visit"}
               onCancel={() => setBooking(false)}
               onSubmit={async (body) => {
-                const res = await api<{ warnings: Overlap[] }>("POST", `/jobs/${jobId}/visits`, body);
+                const res = await api<{ warnings: Overlap[] }>("POST", `/jobs/${jobId}/visits`, { ...body, withoutFee: feeDue });
                 await load();
                 onChanged();
                 if (!res.warnings.length) setBooking(false);

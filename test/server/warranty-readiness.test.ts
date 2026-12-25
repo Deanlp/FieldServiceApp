@@ -35,7 +35,7 @@ async function setup() {
   };
   const warranty = (jobId: string) => call("GET", `/api/jobs/${jobId}/warranty`);
   const update = (jobId: string, body: Record<string, unknown>) => call("PATCH", `/api/jobs/${jobId}/warranty`, body);
-  const move = (jobId: string, to: string) => call("POST", `/api/jobs/${jobId}/transition`, { to });
+  const move = (jobId: string, to: string) => call("POST", `/api/jobs/${jobId}/transition`, { to, reason: "Repaired" });
   const overview = async () => (await call("GET", "/api/warranty")).body;
   return { h, call, techCookie, newJob, finishVisit, warranty, update, move, overview };
 }
@@ -113,25 +113,25 @@ describe("warranty details on a Job", () => {
   });
 });
 
-describe("moving to Ready to claim", () => {
+describe("moving to To submit to SMEG", () => {
   it("needs the serial number and purchase date", async () => {
     const { newJob, move, update } = await setup();
     const job = await newJob({ appliance: { type: "Oven", serialNumber: "ABC123" } });
 
-    const blocked = await move(job.id, "Ready to claim");
+    const blocked = await move(job.id, "To submit to SMEG");
     expect(blocked.status).toBe(400);
     expect(blocked.body).toEqual({ error: "serial_and_purchase_date_required" });
 
     await update(job.id, { purchaseDate: "2025-06-01" });
-    const ok = await move(job.id, "Ready to claim");
+    const ok = await move(job.id, "To submit to SMEG");
     expect(ok.status).toBe(200);
-    expect(ok.body.status).toBe("Ready to claim");
+    expect(ok.body.status).toBe("To submit to SMEG");
   });
 
   it("then won't let them be removed", async () => {
     const { newJob, move, update } = await setup();
     const job = await newJob();
-    await move(job.id, "Ready to claim");
+    await move(job.id, "To submit to SMEG");
     expect((await update(job.id, { serialNumber: "" })).body).toEqual({ error: "serial_and_purchase_date_required" });
   });
 });
@@ -181,8 +181,8 @@ describe("countdowns", () => {
     const { newJob, finishVisit, warranty, move } = await setup();
     const job = await newJob();
     await finishVisit(job.id, "2026-10-20");
-    await move(job.id, "Ready to claim");
-    await move(job.id, "Claimed");
+    await move(job.id, "To submit to SMEG");
+    await move(job.id, "Closed");
     expect((await warranty(job.id)).body.countdowns.claimDeadline).toBeNull();
   });
 });
@@ -194,11 +194,11 @@ describe("the Office overview", () => {
     const a = await s.newJob({ partnerReference: "000011" });
     await s.finishVisit(a.id, "2026-10-28");
     await s.update(a.id, { sscClosedConfirmed: true, sparesReturned: true });
-    await s.move(a.id, "Ready to claim");
-    // Ready to claim but SSC not confirmed and no ticket number.
+    await s.move(a.id, "To submit to SMEG");
+    // Ready to claim, but SSC not confirmed and no ticket number.
     const b = await s.newJob({ partnerReference: null });
     await s.finishVisit(b.id, "2026-09-08"); // claim deadline 2026-11-07: 5 days left
-    await s.move(b.id, "Ready to claim");
+    await s.move(b.id, "To submit to SMEG");
     // Not ready to claim yet: not on the list, but its exchange unit is overdue.
     const c = await s.newJob({ partnerReference: "000013" });
     await s.finishVisit(c.id, "2026-10-15"); // exchange due 2026-10-29
@@ -208,7 +208,7 @@ describe("the Office overview", () => {
     return { ...s, a, b, c };
   }
 
-  it("lists every Ready to claim Warranty Job that can't be claimed, with the reasons", async () => {
+  it("lists every Warranty Job waiting for the claim that can't be claimed, with the reasons", async () => {
     const { overview, a, b } = await scenario();
     const o = await overview();
     expect(o.checkBeforeAdding.map((j: { jobId: string; notClaimableBecause: string[] }) => [j.jobId, j.notClaimableBecause])).toEqual([

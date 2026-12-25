@@ -29,7 +29,7 @@ async function setup() {
       })
     ).body;
     if (created.error) throw new Error(created.error);
-    if (o.cancel) await call("POST", `/api/jobs/${created.id}/transition`, { to: "Cancelled" });
+    if (o.cancel) await call("POST", `/api/jobs/${created.id}/transition`, { to: "Closed", reason: "Cancelled" });
     return created;
   };
   const stats = (query = "from=2026-11-01&to=2026-11-30") => call("GET", `/api/stats?${query}`);

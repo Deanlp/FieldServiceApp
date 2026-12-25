@@ -1,10 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { FEATURES } from "../domain/features";
+import { CLOSING_REASONS, isOpen, JOB_STATUSES } from "../domain/job-lifecycle";
 import { api, ApiError } from "./api";
 import type { Contact } from "./Contacts";
 import { JobPartsSection } from "./Parts";
 import { WarrantySection } from "./Warranty";
-import { JobVisits } from "./Schedule";
+import { dayLabel, JobVisits } from "./Schedule";
 import { km } from "./Travel";
 
 export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
@@ -27,8 +28,11 @@ export interface Job {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
-  outcome: string | null;
-  nextStatuses: string[];
+  labels: string[];
+  feeBeforeVisit: boolean;
+  feePaidAt: number | null;
+  closingReason: string | null;
+  closedOn: string | null;
   partsNeeded: boolean;
   partsIn: boolean;
   travel: { totalKm: number; visitsMissingKm: number };
@@ -41,7 +45,7 @@ interface TimelineEntry {
   by: string;
   from: string | null;
   to: string | null;
-  outcome: string | null;
+  closingReason: string | null;
   note: string | null;
 }
 
@@ -49,6 +53,7 @@ interface JobSummary {
   id: string;
   number: number;
   status: string;
+  labels: string[];
   warranty: boolean;
   applianceType: string;
   reportedFault: string;
@@ -58,7 +63,6 @@ interface JobSummary {
   createdAt: number;
 }
 
-const CLOSING_OUTCOMES = ["Repaired", "Beyond economic repair", "Quote declined"];
 const when = (ms: number) =>
   new Date(ms).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Johannesburg" });
 
@@ -123,6 +127,7 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
   const [partnerId, setPartnerId] = useState("");
   const [partnerReference, setPartnerReference] = useState("");
   const [warranty, setWarranty] = useState(false);
+  const [feeFirst, setFeeFirst] = useState<boolean | null>(null); // null: nobody has chosen, so follow who pays
   const [more, setMore] = useState(false);
   const [brand, setBrand] = useState("");
   const [model, setModel] = useState("");
@@ -134,6 +139,7 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const clientPaysFirst = feeFirst ?? (!warranty && leadChannel !== "Partner");
   const loadLists = () => api<Picklists>("GET", "/picklists").then(setLists);
   useEffect(() => {
     loadLists();
@@ -154,6 +160,7 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
         partnerReference,
         payerReference,
         warranty,
+        feeBeforeVisit: clientPaysFirst,
         appliance: { type, brand, model, serialNumber: serial, purchaseDate },
         reportedFault: fault,
         faultCategory,
@@ -215,6 +222,10 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
         <button type="button" className={warranty ? "secondary" : ""} onClick={() => setWarranty(false)}>Private Job</button>
         <button type="button" className={warranty ? "" : "secondary"} onClick={() => setWarranty(true)}>Warranty Job</button>
       </div>
+      <label className="checkbox">
+        <input type="checkbox" checked={clientPaysFirst} onChange={(e) => setFeeFirst(e.target.checked)} />
+        The client pays the fee before the visit
+      </label>
 
       <button type="button" className="link" onClick={() => setMore(!more)}>
         {more ? "− Fewer details" : "+ Brand, model, serial, Payer…"}
@@ -292,7 +303,6 @@ function PayerPicker({ payer, customer, onChange }: { payer: Contact; customer: 
 export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () => void; onOpenContact: (id: string) => void }) {
   const [job, setJob] = useState<Job | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
-  const [closing, setClosing] = useState<"Closed" | "Cancelled" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = () => {
@@ -301,25 +311,23 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
   };
   useEffect(load, [id]);
 
-  async function move(to: string, extra: { outcome?: string; note?: string } = {}) {
+  async function save(path: "step" | "transition", body: { step?: string; to?: string; reason?: string; note?: string }) {
     setError(null);
     try {
-      setJob(await api<Job>("POST", `/jobs/${id}/transition`, { to, ...extra }));
-      setClosing(null);
-      api<TimelineEntry[]>("GET", `/jobs/${id}/timeline`).then(setTimeline);
+      setJob(await api<Job>("POST", `/jobs/${id}/${path}`, body));
     } catch (err) {
       setError(
-        err instanceof ApiError && err.code === "outcome_required"
-          ? "Choose an outcome."
+        err instanceof ApiError && err.code === "reason_required"
+          ? "Choose a reason."
           : err instanceof ApiError && err.code === "serial_and_purchase_date_required"
             ? "Add the serial number and purchase date under SMEG warranty first. SMEG rejects claims without them."
-            : "That move isn't allowed from here. Refresh and try again.",
+            : "That didn't work. Someone else may have changed this Job. Refresh and try again.",
       );
     }
+    api<TimelineEntry[]>("GET", `/jobs/${id}/timeline`).then(setTimeline);
   }
 
   if (!job) return <p className="muted">Loading…</p>;
-  const moves = job.nextStatuses.filter((s) => s !== "Closed" && s !== "Cancelled");
   const a = job.appliance;
   return (
     <section className="stack">
@@ -327,8 +335,8 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
       <div className="card stack">
         <h2>
           Job {job.number} <span className="tag">{job.status}</span> <span className="tag">{job.warranty ? "Warranty" : "Private"}</span>
+          {job.labels.map((l) => <span key={l} className="tag warn">{l}</span>)}
           {job.partsNeeded && <span className="tag warn">Parts needed</span>}
-          {job.partsIn && job.status === "Awaiting parts" && <span className="tag good">Parts in</span>}
         </h2>
         <p>
           <strong>{a.type}</strong>
@@ -338,22 +346,9 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         </p>
         <p>{job.reportedFault}</p>
         {job.faultCategory && <p className="muted small">Fault category: {job.faultCategory}</p>}
-        {job.outcome && <p><strong>Outcome:</strong> {job.outcome}</p>}
+        {!isOpen(job.status) && <p><strong>{job.closingReason}</strong>{job.closedOn ? `, closed ${dayLabel(job.closedOn)}` : ""}</p>}
       </div>
-      {job.nextStatuses.length > 0 && (
-        <div className="card stack">
-          <h3>Move to</h3>
-          <div className="chips">
-            {moves.map((s) => (
-              <button key={s} className="secondary" onClick={() => move(s)}>{s}</button>
-            ))}
-            {job.nextStatuses.includes("Closed") && <button className="secondary" onClick={() => setClosing("Closed")}>Close…</button>}
-            <button className="secondary danger" onClick={() => setClosing("Cancelled")}>Cancel Job…</button>
-          </div>
-          {closing && <CloseForm kind={closing} fromStatus={job.status} onCancel={() => setClosing(null)} onConfirm={(outcome, note) => move(closing, { outcome, note })} />}
-          {error && <p className="error" role="alert">{error}</p>}
-        </div>
-      )}
+      <NextStep key={`${job.status}-${job.labels.join()}`} job={job} error={error} onSave={save} />
       <div className="card stack">
         <p>
           <strong>Customer:</strong> <button className="link inline" onClick={() => onOpenContact(job.customer.id)}>{job.customer.name}</button>
@@ -374,11 +369,17 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
           {job.partner && <> · <button className="link inline" onClick={() => onOpenContact(job.partner!.id)}>{job.partner.name}</button></>}
           {job.partnerReference ? ` · Ref ${job.partnerReference}` : ""}
         </p>
+        {job.feeBeforeVisit && (
+          <p>
+            <strong>Fee before the visit:</strong> {job.feePaidAt ? "paid" : "not paid yet"}
+            {job.feePaidAt && isOpen(job.status) && <button className="link inline small" onClick={() => save("step", { step: "feeNotPaid" })}> Not paid after all</button>}
+          </p>
+        )}
         {a.purchaseDate && <p className="muted small">Purchased {a.purchaseDate}</p>}
       </div>
       {FEATURES.warranty && job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
-      <JobVisits jobId={job.id} open={job.nextStatuses.length > 0} onChanged={load} />
-      <JobPartsSection jobId={job.id} status={job.status} canMoveToAwaitingParts={job.nextStatuses.includes("Awaiting parts")} onChanged={load} />
+      <JobVisits jobId={job.id} open={isOpen(job.status)} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
+      <JobPartsSection jobId={job.id} status={job.status} onChanged={load} />
       <h3>Timeline</h3>
       <ol className="timeline">
         {timeline.map((e, i) => (
@@ -388,7 +389,7 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
               <>
                 <div>
                   {e.from ? `${e.from} → ${e.to}` : `Created as ${e.to}`}
-                  {e.outcome && e.outcome !== "Cancelled" ? ` (${e.outcome})` : ""}
+                  {e.closingReason ? ` (${e.closingReason})` : ""}
                 </div>
                 {e.note && <div className="muted small">{e.note}</div>}
               </>
@@ -408,7 +409,7 @@ function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => voi
   const [line, setLine] = useState(job.serviceAddress.line);
   const [suburb, setSuburb] = useState(job.serviceAddress.suburb);
   const [error, setError] = useState<string | null>(null);
-  const open = job.status !== "Closed" && job.status !== "Cancelled";
+  const open = isOpen(job.status);
   const text = [job.serviceAddress.line, job.serviceAddress.suburb].filter(Boolean).join(", ");
 
   async function save(e: FormEvent) {
@@ -441,7 +442,7 @@ function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => voi
         <label>Suburb<input value={suburb} onChange={(e) => setSuburb(e.target.value)} maxLength={100} /></label>
       </div>
       {FEATURES.travelKm && (
-        <p className="muted small">Travel km for this Job's Visits will be worked out again, except km someone typed in{job.status === "Claimed" ? " (this Job is claimed, so its km stay as they are)" : ""}.</p>
+        <p className="muted small">Travel km for this Job's Visits will be worked out again, except km someone typed in.</p>
       )}
       <div className="row">
         <button>Save address</button>
@@ -452,41 +453,94 @@ function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => voi
   );
 }
 
-function CloseForm({
-  kind, fromStatus, onCancel, onConfirm,
-}: { kind: "Closed" | "Cancelled"; fromStatus: string; onCancel: () => void; onConfirm: (outcome: string | undefined, note: string) => void }) {
-  const repairedAllowed = fromStatus === "Invoiced" || fromStatus === "Claimed";
-  const options = CLOSING_OUTCOMES.filter((o) => o !== "Repaired" || repairedAllowed);
-  const [outcome, setOutcome] = useState(options[0] ?? "");
-  const [note, setNote] = useState("");
+/** Which form is open: closing after the check, closing early, the client said no, or any move by hand. */
+type MoveKind = "checked" | "early" | "declined" | "hand";
+type Save = (path: "step" | "transition", body: { step?: string; to?: string; reason?: string; note?: string }) => Promise<void>;
+
+/** What happens to the Job now, and moving it by hand. */
+function NextStep({ job, error, onSave }: { job: Job; error: string | null; onSave: Save }) {
+  const [form, setForm] = useState<MoveKind | null>(null);
+  const step = (name: string, label: string, main = false) => <button className={main ? "" : "secondary"} onClick={() => onSave("step", { step: name })}>{label}</button>;
+  const inWorkshop = job.labels.includes("In the workshop");
+  const close = <button className="secondary" onClick={() => setForm("early")}>Close the Job…</button>;
+  const box: Record<string, [string, ReactNode]> = {
+    "To book": job.labels.includes("Waiting for fee")
+      ? ["The client pays first. Check Zoho Books, then mark the fee as paid.", <>{step("feePaid", "Fee is paid", true)}{close}</>]
+      : ["Book a Visit below.", close],
+    "In progress": inWorkshop
+      ? ["The appliance is in the workshop.", <>{step("workshopDone", "Repaired, book the return", true)}{step("quoteSent", "Quote is sent")}{close}</>]
+      : ["It moves on when the Technician saves the visit report.", <>{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
+    "To check": job.partsNeeded
+      ? ["The Technician needs parts. Send a quote, or order them below if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}{close}</>]
+      : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{job.warranty ? "Checked, to submit to SMEG" : "Checked, close the Job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
+    "Waiting for approval": ["The quote is with the client or the partner.", <>{step("approved", "They said yes", true)}<button className="secondary" onClick={() => setForm("declined")}>They said no…</button></>],
+    "Waiting for parts": ["It moves on when the last part arrives.", <>{inWorkshop && step("workshopDone", "Appliance is back with the client")}{close}</>],
+    "To submit to SMEG": ["Checked, and waiting for the monthly claim.", step("claimed", "In the claim, close it", true)],
+    Closed: ["This Job is closed.", null],
+  };
+  const [words, buttons] = box[job.status] ?? ["", null];
   return (
-    <div className="stack">
-      {kind === "Closed" && (
+    <div className="card stack">
+      <h3>Next step</h3>
+      <p>{words}</p>
+      {form === null ? (
+        <>
+          {buttons && <div className="chips">{buttons}</div>}
+          <button className="link" onClick={() => setForm("hand")}>{isOpen(job.status) ? "Move by hand" : "Open it again"}</button>
+        </>
+      ) : (
+        <MoveForm
+          job={job}
+          kind={form}
+          onCancel={() => setForm(null)}
+          onConfirm={(to, reason, note) => (form === "checked" ? onSave("step", { step: "checked", reason, note }) : onSave("transition", { to, reason, note }))}
+        />
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function MoveForm({ job, kind, onCancel, onConfirm }: { job: Job; kind: MoveKind; onCancel: () => void; onConfirm: (to: string, reason: string | undefined, note: string) => void }) {
+  const others = JOB_STATUSES.filter((s) => s !== job.status);
+  const [to, setTo] = useState<string>(kind === "hand" ? others[0]! : "Closed");
+  const [reason, setReason] = useState<string>(kind === "declined" ? "Client declined" : (job.closingReason ?? "Repaired"));
+  const [note, setNote] = useState("");
+  const closing = to === "Closed";
+  return (
+    <form className="stack" onSubmit={(e) => { e.preventDefault(); onConfirm(to, closing ? reason : undefined, note); }}>
+      {kind === "hand" && (
         <label>
-          Outcome
-          <select value={outcome} onChange={(e) => setOutcome(e.target.value)}>
-            {options.map((o) => <option key={o}>{o}</option>)}
+          Move to
+          <select value={to} onChange={(e) => setTo(e.target.value)}>
+            {others.map((s) => <option key={s}>{s}</option>)}
           </select>
         </label>
       )}
+      {closing && (
+        <label>
+          Reason
+          <select value={reason} onChange={(e) => setReason(e.target.value)}>
+            {CLOSING_REASONS.map((r) => <option key={r}>{r}</option>)}
+          </select>
+        </label>
+      )}
+      {closing && job.labels.includes("In the workshop") && <p className="warning">The appliance is still marked as in the workshop. Close this only once it's back with the client.</p>}
       <label>
-        Note {kind === "Cancelled" ? "(why is it cancelled?)" : "(optional)"}
+        Note (optional)
         <input value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="row">
-        <button className="secondary" onClick={onCancel}>Back</button>
-        <button onClick={() => onConfirm(kind === "Closed" ? outcome : undefined, note)}>{kind === "Closed" ? "Close Job" : "Cancel Job"}</button>
+        <button type="button" className="secondary" onClick={onCancel}>Back</button>
+        <button>{kind === "hand" && !closing ? "Move the Job" : job.warranty && kind === "checked" ? "To submit to SMEG" : "Close the Job"}</button>
       </div>
-    </div>
+    </form>
   );
 }
 
 const FILTERS: { label: string; query: string }[] = [
   { label: "Open", query: "open=true" },
-  { label: "New", query: "status=New" },
-  { label: "Scheduled", query: "status=Scheduled" },
-  { label: "Waiting", query: "status=Awaiting%20quote%20approval&status=Awaiting%20parts" },
-  { label: "To bill", query: "status=Ready%20to%20invoice&status=Ready%20to%20claim" },
+  ...JOB_STATUSES.map((s) => ({ label: s, query: `status=${encodeURIComponent(s)}` })),
   { label: "All", query: "" },
 ];
 
@@ -514,6 +568,7 @@ export function JobList({ onOpen }: { onOpen: (id: string) => void }) {
             <li key={j.id} className="clickable" onClick={() => onOpen(j.id)}>
               <div>
                 <strong>Job {j.number}</strong> <span className="tag">{j.status}</span>
+                {j.labels.map((l) => <span key={l} className="tag warn">{l}</span>)}
                 {j.warranty && <span className="tag">Warranty</span>}
                 {j.partsNeeded && <span className="tag warn">Parts needed</span>}
                 <div className="muted small">

@@ -24,6 +24,7 @@ async function setup(features: Partial<Features> = {}) {
       serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
       leadChannel: "Repeat",
       warranty: false,
+      feeBeforeVisit: false,
       appliance: { type: "Oven" },
       reportedFault: "Not heating",
     })

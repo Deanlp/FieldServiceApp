@@ -1,10 +1,11 @@
 import { Hono } from "hono";
+import { isOpen } from "../domain/job-lifecycle";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { InvalidPart, parseParts } from "./close-out";
-import { recordJobNote, transitionJob } from "./jobs";
+import { applyJobEvent, recordJobNote, type Ctx } from "./jobs";
 import { capeTownDate } from "./my";
 import { describeDay } from "./visits";
 
@@ -65,6 +66,12 @@ const ordersFor = async (db: BusinessDb, jobId: string) => (await partsForJobs(d
 
 const allIn = (orders: PartOrder[]) => orders.length > 0 && orders.every((o) => o.arrivedAt !== null);
 
+/** Once every part is here and nothing still has to be ordered, the Job can be booked again. */
+async function moveWhenPartsAreIn(c: Ctx, jobId: string) {
+  const { orders, needed } = (await partsForJobs(c.var.db, [jobId])).get(jobId)!;
+  if (allIn(orders) && needed.length === 0) await applyJobEvent(c, jobId, { type: "partsArrived" });
+}
+
 /** Routes under /jobs/:jobId/parts-orders. */
 export function jobPartRoutes() {
   const r = new Hono<AppContext>();
@@ -84,7 +91,7 @@ export function jobPartRoutes() {
     const jobId = c.req.param("jobId");
     const job = await db.prepare("SELECT status FROM job WHERE id = ? AND business_id = :business").bind(jobId).first<{ status: string }>();
     if (!job) return c.json({ error: "not_found" }, 404);
-    if (job.status === "Closed" || job.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
+    if (!isOpen(job.status)) return c.json({ error: "job_not_open" }, 400);
 
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
     const supplier = text(b.supplier, 100) ?? (() => { throw new Invalid("supplier_required"); })();
@@ -116,19 +123,16 @@ export function jobPartRoutes() {
 
     const when = expectedDate ? `expected ${describeDay(expectedDate)}` : "no arrival date yet";
     await recordJobNote(c, jobId, "parts", `Parts ordered from ${supplier}: ${parts.map(partText).join("; ")} (${when})`);
-    let statusChanged = false;
-    if (b.moveToAwaitingParts === true && job.status !== "Awaiting parts") {
-      statusChanged = (await transitionJob(c, jobId, "Awaiting parts", { note: `Parts ordered from ${supplier}` })).ok;
-    }
+    await applyJobEvent(c, jobId, { type: "partsOrdered" });
 
     const [orders] = await selectByIds<[OrderRow[]]>(db, ids, `SELECT ${ORDER_COLUMNS} FROM part_order WHERE id IN (:ids) AND business_id = :business ORDER BY rowid`);
-    return c.json({ orders: orders.map(toOrder), statusChanged }, 201);
+    return c.json({ orders: orders.map(toOrder) }, 201);
   });
 
   return r;
 }
 
-/** Routes for single order lines and the Awaiting parts list. */
+/** Routes for single order lines and the list of Jobs waiting for parts. */
 export function partRoutes() {
   const r = new Hono<AppContext>();
   r.use(requireRole("office"));
@@ -157,9 +161,11 @@ export function partRoutes() {
     const line = toOrder({ ...row, expected_date: expected, supplier_ref: supplierRef, arrived_at: arrivedAt });
     const partsIn = allIn(orders);
     if (row.arrived_at === null && arrivedAt !== null) {
-      await recordJobNote(c, row.job_id, "parts", `Parts arrived: ${partText(line)}.${partsIn ? " All parts are in." : ""}`);
+      await recordJobNote(c, row.job_id, "parts", `Parts arrived: ${partText(line)}.`);
+      await moveWhenPartsAreIn(c, row.job_id);
     } else if (row.arrived_at !== null && arrivedAt === null) {
       await recordJobNote(c, row.job_id, "parts", `Parts arrival taken back: ${partText(line)}.`);
+      await applyJobEvent(c, row.job_id, { type: "partsMissing" });
     }
     if (expected !== row.expected_date) {
       await recordJobNote(c, row.job_id, "parts", `Expected arrival changed: ${partText(line)} from ${row.expected_date ? describeDay(row.expected_date) : "no date"} to ${expected ? describeDay(expected) : "no date"}`);
@@ -176,6 +182,7 @@ export function partRoutes() {
       db.prepare("DELETE FROM part_order WHERE id = ? AND business_id = :business").bind(row.id),
     ]);
     await recordJobNote(c, row.job_id, "parts", `Parts order line removed: ${partText(toOrder(row))} from ${row.supplier}`);
+    await moveWhenPartsAreIn(c, row.job_id);
     return c.json({ ok: true });
   });
 
@@ -185,7 +192,7 @@ export function partRoutes() {
     const { results: jobs } = await db
       .prepare(
         `SELECT j.id, j.number, j.service_suburb, j.appliance_type, cu.name AS customer_name
-         FROM job j JOIN contact cu ON cu.id = j.customer_id WHERE j.status = 'Awaiting parts' AND j.business_id = :business ORDER BY j.number`,
+         FROM job j JOIN contact cu ON cu.id = j.customer_id WHERE j.status = 'Waiting for parts' AND j.business_id = :business ORDER BY j.number`,
       )
       .all<{ id: string; number: number; service_suburb: string; appliance_type: string; customer_name: string }>();
 

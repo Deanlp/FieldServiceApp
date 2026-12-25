@@ -17,6 +17,7 @@ async function setup(features: Partial<Features> = {}) {
       serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
       leadChannel: "Repeat",
       warranty: false,
+      feeBeforeVisit: false,
       appliance: { type: "Oven" },
       reportedFault: "Not heating",
     })
@@ -166,7 +167,7 @@ describe("access and the Job", () => {
     const { call, tap, here, job } = await setup();
     await tap("On my way", here);
 
-    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("Scheduled");
+    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("In progress");
   });
 
   it("Done Visits and moved Visits: a Done Visit can't be moved by the Office", async () => {

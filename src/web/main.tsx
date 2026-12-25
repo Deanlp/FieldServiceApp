@@ -4,7 +4,7 @@ import { FEATURES } from "../domain/features";
 import { api, ApiError, type User } from "./api";
 import { Contacts } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
-import { AwaitingParts } from "./Parts";
+import { WaitingForParts } from "./Parts";
 import { Board } from "./Schedule";
 import { StatsView } from "./Stats";
 const LiveView = lazy(() => import("./Live"));
@@ -75,7 +75,7 @@ function App() {
               <LiveView onOpenJob={(id) => setOpenJob(id)} />
             </Suspense>
           ) : tab === "parts" && !openJob ? (
-            <AwaitingParts onOpenJob={setOpenJob} />
+            <WaitingForParts onOpenJob={setOpenJob} />
           ) : FEATURES.warranty && tab === "warranty" && !openJob ? (
             <WarrantyOverview onOpenJob={setOpenJob} />
           ) : openJob ? (

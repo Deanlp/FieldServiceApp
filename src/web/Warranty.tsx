@@ -190,7 +190,7 @@ export function WarrantyOverview({ onOpenJob }: { onOpenJob: (jobId: string) => 
     <section className="stack">
       <h2>SMEG warranty</h2>
       <div className="tiles">
-        <div className="tile"><strong>{o.counts.readyToClaim}</strong><span>Ready to claim</span></div>
+        <div className="tile"><strong>{o.counts.readyToClaim}</strong><span>To submit to SMEG</span></div>
         <div className={`tile${o.counts.blocked ? " warn" : ""}`}><strong>{o.counts.blocked}</strong><span>Blocked</span></div>
         <div className={`tile${o.counts.deadlinesThisWeek ? " warn" : ""}`}><strong>{o.counts.deadlinesThisWeek}</strong><span>Deadlines this week</span></div>
         <div className={`tile${o.counts.overdue ? " bad" : ""}`}><strong>{o.counts.overdue}</strong><span>Overdue</span></div>
