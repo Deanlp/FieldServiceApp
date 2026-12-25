@@ -24,13 +24,14 @@ interface Draft {
 }
 
 /** A client message at /jobs/AR9010/message, or a technician's at /visits/:id/message. `from` is the job or the visit on the server. */
-export function MessageView({ from, back }: { from: string; back: { to: string; label: string } }) {
+export function MessageView({ from }: { from: string }) {
   const { data, waiting } = useLoad<Choices>(`${from}/messages/new`, "Couldn't open the messages.");
-  if (!data) return <Page title="Message" back={back}>{waiting}</Page>;
-  return <Write from={from} back={back} {...data} />;
+  if (!data) return <Page title="Message">{waiting}</Page>;
+  return <Write from={from} {...data} />;
 }
 
-function Write({ from, back, number, appliance, suggested, kinds, people }: Choices & Parameters<typeof MessageView>[0]) {
+function Write({ from, number, appliance, suggested, kinds, people }: Choices & Parameters<typeof MessageView>[0]) {
+  const back = { to: `/jobs/${jobRef(number)}`, label: jobRef(number) };
   const asked = useAddress().query.get("kind") ?? suggested;
   const kind = kinds.find((k) => k.key === asked);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});

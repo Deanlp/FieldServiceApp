@@ -14,7 +14,7 @@ import { Settings } from "./Settings";
 import { Setup } from "./Setup";
 import { SignIn } from "./SignIn";
 import { StatsView } from "./Stats";
-import { MyDay, MyJobs, VisitView } from "./TechDay";
+import { MyDay, MyJobs, TechJob, VisitReport } from "./TechDay";
 import { explain, Loading, Page, Problem, Toast } from "./ui";
 import { Users } from "./Users";
 import { WarrantyOverview } from "./Warranty";
@@ -29,7 +29,7 @@ const OFFICE: Screens = {
   "/jobs": () => <JobList />,
   "/jobs/new": () => <ContactSearch forJob />,
   "/jobs/:job": ({ job }) => <JobView key={job} job={job!} />,
-  "/jobs/:job/message": ({ job }) => <MessageView key={job} from={`/jobs/${job}`} back={{ to: `/jobs/${job}`, label: /^AR\d+$/i.test(job!) ? job!.toUpperCase() : "The job" }} />,
+  "/jobs/:job/message": ({ job }) => <MessageView key={job} from={`/jobs/${job}`} />,
   "/planner": () => <Planner />,
   "/parts": () => <WaitingForParts />,
   "/people": () => <ContactSearch />,
@@ -48,9 +48,10 @@ const OWNER: Screens = {
 const TECHNICIAN: Screens = {
   "/my-day": () => <MyDay />,
   "/my-jobs": () => <MyJobs />,
-  "/visits/:visit": ({ visit }) => <VisitView key={visit} id={visit!} />,
-  "/visits/:visit/finish": ({ visit }) => <VisitView key={visit} id={visit!} finishing />,
-  "/visits/:visit/message": ({ visit }) => <MessageView key={visit} from={`/my/visits/${visit}`} back={{ to: `/visits/${visit}`, label: "The visit" }} />,
+  // The same address as in the office, so a link to a job works for both. A job that isn't theirs doesn't open.
+  "/jobs/:job": ({ job }) => <TechJob key={job} job={job!} />,
+  "/visits/:visit/finish": ({ visit }) => <VisitReport key={visit} id={visit!} />,
+  "/visits/:visit/message": ({ visit }) => <MessageView key={visit} from={`/my/visits/${visit}`} />,
 };
 
 const ICONS = {
@@ -161,7 +162,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       </div>
       <nav aria-label="Main">
         {tabs.map((t) => (
-          <Link key={t.to} to={t.to} aria-current={path === t.to || path.startsWith(`${t.to}/`) || (t.to === "/my-day" && path.startsWith("/visits/")) ? "page" : undefined}>
+          <Link key={t.to} to={t.to} aria-current={path === t.to || path.startsWith(`${t.to}/`) || (t.to === "/my-day" && /^\/(visits|jobs)\//.test(path)) ? "page" : undefined}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[t.icon]}</svg>
             {t.label}
           </Link>

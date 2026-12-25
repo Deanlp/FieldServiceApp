@@ -9,38 +9,56 @@ import { Link, navigate, setQuery, useAddress } from "./router";
 import { dayLabel, todayInCapeTown } from "./Schedule";
 import { applianceName, ErrorText, explain, Page, Pill, PrivateNumberNote, say, StatusPill, useLoad } from "./ui";
 
-interface DayVisit {
-  id: string;
-  status: string;
-  jobNumber: number;
-  customerName: string;
-  suburb: string;
-  applianceType: string;
-  reportedFault: string;
+interface Person {
+  name: string;
+  phones: string[];
 }
-interface VisitDetail {
+interface Address {
+  line: string;
+  suburb: string;
+}
+interface Stop {
+  id: string;
+  status: "Planned" | "Done";
+  /** The visit is still written up in Bigin. */
+  fromBigin: boolean;
+  isReturn: boolean;
+  jobNumber: number;
+  customer: Person;
+  partner: string | null;
+  address: Address;
+  gateCode: string | null;
+  appliance: { type: string; brand: string | null };
+  reportedFault: string;
+  takeAlong: Part[];
+}
+/** What the report of a visit starts with. */
+interface VisitToReport {
   id: string;
   date: string;
   status: string;
-  /** The visit is still written up in Bigin. */
   fromBigin: boolean;
   jobNumber: number;
-  customer: { name: string; phones: string[] };
-  address: { line: string; suburb: string };
+  customerName: string;
+  appliance: { type: string; brand: string | null };
+  faultCategory: string | null;
+  travel: { roundTripKm: number | null; source: "calculated" | "office" | "technician" | null };
+}
+interface JobHistory {
+  number: number;
+  status: string;
+  fromBigin: boolean;
+  customer: Person;
+  /** Null when the person at the address gets the bill too. */
+  billing: Person | null;
+  partner: string | null;
+  address: Address;
+  gateCode: string | null;
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
-  travel: { roundTripKm: number | null; source: "calculated" | "office" | "technician" | null };
-  pastVisits: {
-    id: string;
-    date: string;
-    status: string;
-    technicianName: string;
-    workNotes: string | null;
-    partsUsed: Part[];
-    partsNeeded: Part[];
-    photos: { id: string }[];
-  }[];
+  parts: (Part & { state: "To order" | "Ordered" | "Here" | "Fitted"; expectedDate: string | null })[];
+  visits: { id: string; date: string; status: "Planned" | "Done"; technicianName: string; mine: boolean; workNotes: string | null; partsUsed: Part[]; partsNeeded: Part[]; photos: { id: string }[] }[];
 }
 interface Part {
   partNumber: string;
@@ -56,15 +74,33 @@ const addDays = (iso: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-/** A technician's own visits on one day, at /my-day?day=2026-12-28. */
+/** Opens the phone's own map app, with the way there. */
+function MapLink({ address }: { address: Address }) {
+  const text = [address.line, address.suburb].filter(Boolean).join(", ");
+  return <a className="big-link" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer">{text}</a>;
+}
+const Phones = ({ of }: { of: Person }) => <>{of.phones.length ? of.phones.map((p) => <PhoneLine key={p} phone={p} />) : <p>No number</p>}</>;
+const InBigin = () => <p className="note">Write this visit up in Bigin for now. It shows here within 30 minutes.</p>;
+
+/** What they can do with a visit of their own. */
+function VisitButtons({ id, done, fromBigin }: { id: string; done: boolean; fromBigin: boolean }) {
+  if (done) return <Link className="button secondary" to={`/visits/${id}/message`}>Message the client</Link>;
+  return (
+    <>
+      {!fromBigin && <Link className="button" to={`/visits/${id}/finish`}>Start the visit</Link>}
+      <Link className="button secondary" to={`/visits/${id}/message?kind=on-the-way`}>On my way</Link>
+    </>
+  );
+}
+
+/** A technician's own visits on one day, in the order the office set, at /my-day?day=2026-12-28. */
 export function MyDay() {
   const today = todayInCapeTown();
   const asked = useAddress().query.get("day") ?? "";
   const date = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked)) ? asked : today;
-  const { data: visits, waiting } = useLoad<DayVisit[]>(`/my/visits?date=${date}`, "Couldn't load your visits.");
+  const { data: stops, waiting } = useLoad<Stop[]>(`/my/visits?date=${date}`, "Couldn't load your visits.");
   const go = (day: string) => setQuery({ day: day === today ? null : day });
 
-  const next = visits?.find((v) => v.status !== "Done");
   return (
     <Page title="My day" sub={dayLabel(date)}>
       <div className="chips">
@@ -72,26 +108,35 @@ export function MyDay() {
         <button aria-pressed={date === today} onClick={() => go(today)}>Today</button>
         <button aria-label="The day after" onClick={() => go(addDays(date, 1))}>›</button>
       </div>
-      {!visits ? (
+      {!stops ? (
         waiting
-      ) : visits.length === 0 ? (
+      ) : stops.length === 0 ? (
         <p className="muted">No visits {date === today ? "today" : "on this day"}.</p>
       ) : (
-        <ul className="list">
-          {visits.map((v, i) => (
-            <li key={v.id} className={v.status === "Done" ? "done" : ""}>
-              <Link className="item" to={`/visits/${v.id}`}>
-                <strong>{i + 1}. {v.customerName}</strong>
-                <span className="pills">
-                  {v === next && <Pill tone="main">Next</Pill>}
-                  {v.status === "Done" && <Pill tone="good">Done</Pill>}
-                </span>
-                <span>{[v.applianceType, v.suburb].filter(Boolean).join(", ")}</span>
-                <span className="muted small">{v.reportedFault}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        stops.map((v, i) => (
+          <section key={v.id} className="stack day-stop">
+            <div className="day-stop-top">
+              <h2>Stop {i + 1}</h2>
+              <span className="pills">
+                {v.status === "Done" ? <Pill tone="good">Done</Pill> : <Pill>{v.isReturn ? "Return visit" : "First visit"}</Pill>}
+                {v.partner && <Pill tone="main">{v.partner}</Pill>}
+              </span>
+            </div>
+            <div>
+              <MapLink address={v.address} />
+              <p>{applianceName(v.appliance)}. {v.reportedFault}</p>
+              <p className="muted">{v.customer.name}</p>
+              <Phones of={v.customer} />
+              {v.gateCode && <p>Gate code <strong>{v.gateCode}</strong></p>}
+            </div>
+            {v.takeAlong.length > 0 && <p className="note good">Take along: {v.takeAlong.map(partText).join("; ")}</p>}
+            {v.fromBigin && v.status === "Planned" && <InBigin />}
+            <div className="row fit">
+              <VisitButtons id={v.id} done={v.status === "Done"} fromBigin={v.fromBigin} />
+              <Link className="button secondary" to={`/jobs/${jobRef(v.jobNumber)}`}>Job history</Link>
+            </div>
+          </section>
+        ))
       )}
     </Page>
   );
@@ -100,14 +145,14 @@ export function MyDay() {
 interface MyJob {
   number: number;
   status: string;
-  applianceType: string;
-  brand: string | null;
+  appliance: { type: string; brand: string | null };
   suburb: string;
   customerName: string;
-  lastVisit: { id: string; date: string };
+  partner: string | null;
+  lastVisit: string;
 }
 
-/** The jobs a technician has a visit on, at /my-jobs. Each opens at the last of those visits. */
+/** The jobs a technician has a visit on, at /my-jobs. */
 export function MyJobs() {
   const { data: jobs, waiting } = useLoad<MyJob[]>("/my/jobs", "Couldn't load your jobs.");
   return (
@@ -120,11 +165,11 @@ export function MyJobs() {
         <ul className="list">
           {jobs.map((j) => (
             <li key={j.number}>
-              <Link className="item" to={`/visits/${j.lastVisit.id}`}>
+              <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
                 <strong>{jobRef(j.number)} {j.customerName}</strong>
                 <span className="pills"><StatusPill status={j.status} /></span>
-                <span>{[applianceName({ brand: j.brand, type: j.applianceType }), j.suburb].filter(Boolean).join(", ")}</span>
-                <span className="muted small">Your last visit: {dayLabel(j.lastVisit.date)}</span>
+                <span>{[applianceName(j.appliance), j.suburb].filter(Boolean).join(", ")}</span>
+                <span className="muted small">{j.partner && `${j.partner}. `}Your last visit: {dayLabel(j.lastVisit)}</span>
               </Link>
             </li>
           ))}
@@ -134,46 +179,80 @@ export function MyJobs() {
   );
 }
 
-/** One of the technician's own visits, at /visits/:id, and its report at /visits/:id/finish. */
-export function VisitView({ id, finishing = false }: { id: string; finishing?: boolean }) {
-  const { data: v, waiting } = useLoad<VisitDetail>(`/my/visits/${id}`, "Couldn't open this visit.");
+const PART_TONE = { "To order": "warn", Ordered: "warn", Here: "good", Fitted: undefined } as const;
 
+/** A job that the technician has a visit on, with everything that happened on it, at /jobs/AR9010. */
+export function TechJob({ job }: { job: string }) {
+  const { data: j, waiting } = useLoad<JobHistory>(`/my/jobs/${job}`, "Couldn't open this job.");
   const back = { to: "/my-day", label: "My day" };
-  if (!v) return <Page title="Visit" back={back}>{waiting}</Page>;
-  const canReport = v.status === "Planned" && !v.fromBigin;
-  if (finishing && canReport) return <CloseOutForm visit={v} />;
+  if (!j) return <Page title="Job" back={back}>{waiting}</Page>;
 
-  const a = v.appliance;
-  const address = [v.address.line, v.address.suburb].filter(Boolean).join(", ");
+  const a = j.appliance;
+  const planned = j.visits.filter((v) => v.mine && v.status === "Planned").at(-1);
+  const visit = planned ?? j.visits.find((v) => v.mine);
   return (
-    <Page
-      title={jobRef(v.jobNumber)}
-      sub={`${applianceName(a)}, ${v.customer.name}`}
-      back={back}
-      pills={<Pill tone={v.status === "Done" ? "good" : "main"}>{v.status}</Pill>}
-    >
-      <section className="next stack">
-        <h2>{dayLabel(v.date)}</h2>
-        {v.fromBigin ? <p className="note">Write this visit up in Bigin for now. It shows here within 30 minutes.</p> : canReport ? <Link className="button big-button" to={`/visits/${v.id}/finish`}>Start the visit</Link> : <p className="note good">The visit is finished.</p>}
-        <Link className="button secondary" to={`/visits/${v.id}/message`}>{v.status === "Planned" ? "Tell the client you're on the way" : "Message the client"}</Link>
-      </section>
+    <Page title={jobRef(j.number)} sub={`${applianceName(a)}, ${j.customer.name}`} back={back} pills={<StatusPill status={j.status} />}>
+      {visit && (
+        <section className="next stack">
+          <h2>{planned ? `Your visit, ${dayLabel(planned.date)}` : `Your last visit was ${dayLabel(visit.date)}`}</h2>
+          {planned && j.fromBigin && <InBigin />}
+          <div className="row fit"><VisitButtons id={visit.id} done={!planned} fromBigin={j.fromBigin} /></div>
+        </section>
+      )}
       <div className="columns">
         <div>
           <section>
-            <h2>Where and who</h2>
-            <dl>
-              <dt>Address</dt>
-              <dd>
-                <a className="big-link" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">{address}</a>
-              </dd>
-              <dt>Phone</dt>
-              <dd>{v.customer.phones.length ? v.customer.phones.map((p) => <PhoneLine key={p} phone={p} />) : "No number"}</dd>
-            </dl>
+            <h2>The problem</h2>
+            <p className="notes">{j.reportedFault}</p>
+            {j.faultCategory && <p className="muted small">Fault category: {j.faultCategory}</p>}
           </section>
           <section>
-            <h2>The problem</h2>
-            <p className="notes">{v.reportedFault}</p>
-            {v.faultCategory && <p className="muted small">Fault category: {v.faultCategory}</p>}
+            <h2>Visits</h2>
+            <ul className="list">
+              {j.visits.map((v) => (
+                <li key={v.id}>
+                  <div>
+                    <strong>{dayLabel(v.date)}</strong>
+                    <div className="muted small">{v.technicianName}, {v.status.toLowerCase()}</div>
+                    {v.workNotes && <p className="notes">{v.workNotes}</p>}
+                    {v.partsUsed.length > 0 && <div className="small">Fitted: {v.partsUsed.map(partText).join("; ")}</div>}
+                    {v.partsNeeded.length > 0 && <div className="small">Parts needed: {v.partsNeeded.map(partText).join("; ")}</div>}
+                    {v.photos.length > 0 && <Thumbs ids={v.photos.map((x) => x.id)} />}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <section>
+            <h2>Parts</h2>
+            {j.parts.length === 0 ? (
+              <p className="muted">No parts on this job.</p>
+            ) : (
+              <ul className="list">
+                {j.parts.map((p, i) => (
+                  <li key={i}>
+                    <div>
+                      {partText(p)} <Pill tone={PART_TONE[p.state]}>{p.state}</Pill>
+                      {p.expectedDate && <div className="muted small">Expected {dayLabel(p.expectedDate)}</div>}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+        <div>
+          <section>
+            <h2>People</h2>
+            <dl>
+              <dt>At the address</dt>
+              <dd>{j.customer.name}<Phones of={j.customer} /></dd>
+              <dt>Address</dt>
+              <dd><MapLink address={j.address} /></dd>
+              {j.gateCode && <><dt>Gate code</dt><dd>{j.gateCode}<br /><span className="muted small">Wiped when the job closes</span></dd></>}
+              {j.billing && <><dt>Billing contact</dt><dd>{j.billing.name}<Phones of={j.billing} /></dd></>}
+              {j.partner && <><dt>Partner</dt><dd>{j.partner}</dd></>}
+            </dl>
           </section>
           <section>
             <h2>Appliance</h2>
@@ -186,28 +265,19 @@ export function VisitView({ id, finishing = false }: { id: string; finishing?: b
             </dl>
           </section>
         </div>
-        <section>
-          <h2>Other visits on this job</h2>
-          {v.pastVisits.length === 0 ? (
-            <p className="muted">None yet.</p>
-          ) : (
-            <ul className="list">
-              {v.pastVisits.map((p) => (
-                <li key={p.id}>
-                  <div>
-                    <strong>{dayLabel(p.date)}</strong>
-                    <div className="muted small">{p.technicianName}, {p.status.toLowerCase()}</div>
-                    {p.workNotes && <p className="notes">{p.workNotes}</p>}
-                    {p.partsUsed.length > 0 && <div className="small">Fitted: {p.partsUsed.map(partText).join("; ")}</div>}
-                    {p.partsNeeded.length > 0 && <div className="small">Still needed: {p.partsNeeded.map(partText).join("; ")}</div>}
-                    {p.photos.length > 0 && <Thumbs ids={p.photos.map((x) => x.id)} />}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
       </div>
+    </Page>
+  );
+}
+
+/** The report of one of the technician's own visits, at /visits/:id/finish. */
+export function VisitReport({ id }: { id: string }) {
+  const { data: v, waiting } = useLoad<VisitToReport>(`/my/visits/${id}`, "Couldn't open this visit.");
+  if (!v) return <Page title="Visit report" back={{ to: "/my-day", label: "My day" }}>{waiting}</Page>;
+  if (v.status === "Planned" && !v.fromBigin) return <CloseOutForm visit={v} />;
+  return (
+    <Page title="Visit report" back={{ to: `/jobs/${jobRef(v.jobNumber)}`, label: jobRef(v.jobNumber) }}>
+      {v.fromBigin ? <InBigin /> : <p className="note good">This report is in, and the office can see it.</p>}
     </Page>
   );
 }
@@ -280,7 +350,7 @@ const CLOSE_ERRORS: Record<string, string> = {
   invalid_km: "Travel km must be a number from 0 to 2 000.",
 };
 
-function CloseOutForm({ visit }: { visit: VisitDetail }) {
+function CloseOutForm({ visit }: { visit: VisitToReport }) {
   const [notes, setNotes] = useState("");
   const [category, setCategory] = useState(visit.faultCategory ?? "");
   const [categories, setCategories] = useState<string[]>([]);
@@ -334,8 +404,8 @@ function CloseOutForm({ visit }: { visit: VisitDetail }) {
         partsNeeded: needed.filter((p) => p.partNumber || p.description),
         roundTripKm,
       });
-      say("The visit is saved");
-      navigate(`/visits/${visit.id}`, { replace: true });
+      say("Saved, the office can see it");
+      navigate(visit.date === todayInCapeTown() ? "/my-day" : `/my-day?day=${visit.date}`, { replace: true });
     } catch (err) {
       setError(explain(err, "Couldn't save the visit. What you typed is still here.", CLOSE_ERRORS));
     } finally {
@@ -344,7 +414,7 @@ function CloseOutForm({ visit }: { visit: VisitDetail }) {
   }
 
   return (
-    <Page title="Visit report" sub={`${jobRef(visit.jobNumber)}, ${visit.appliance.type}, ${visit.customer.name}`} back={{ to: `/visits/${visit.id}`, label: jobRef(visit.jobNumber) }}>
+    <Page title="Visit report" sub={`${jobRef(visit.jobNumber)}, ${visit.appliance.type}, ${visit.customerName}`} back={{ to: `/jobs/${jobRef(visit.jobNumber)}`, label: jobRef(visit.jobNumber) }}>
       <div className="stack form">
       <label>
         What was wrong and what did you do?

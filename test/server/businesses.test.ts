@@ -116,6 +116,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "POST /users/:id/sign-out": (id) => ["office", `/users/${id.tech}/sign-out`],
   "PATCH /settings/partners/:id": (id) => ["office", `/settings/partners/${id.partner}`, { name: "Changed" }],
   "GET /photos/:id": (id) => ["office", `/photos/${id.photo}`],
+  "GET /my/jobs/:id": (id) => ["technician", `/my/jobs/${id.job}`],
   "GET /my/visits/:id": (id) => ["technician", `/my/visits/${id.planned}`],
   "GET /my/visits/:id/messages/new": (id) => ["technician", `/my/visits/${id.planned}/messages/new`],
   "POST /my/visits/:id/messages": (id) => ["technician", `/my/visits/${id.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: "Hi" }],
