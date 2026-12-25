@@ -8,8 +8,8 @@ const TODAY = '2027-01-12', ME = 'Technician A', TECHS = ['Technician A','Techni
 const PARTNERS = ['None, came direct','SMEG','Azoza','Hirschs','Partner A'];
 const TYPES = ['Fridge','Freezer','Washing machine','Dishwasher','Gas oven','Electric oven','Hob','Tumble dryer','Extractor fan','Microwave','Other'];
 const STATUS = {
-  fee:['Waiting for fee','warn'], ready:['Ready to book','hot'], booked:['Booked','main'], parts:['Waiting for parts','warn'],
-  workshop:['In the workshop','warn'], check:['Office to check','hot'], smeg:['To submit to SMEG','warn'], closed:['Closed','ok']};
+  book:['To book','hot'], progress:['In progress','main'], check:['To check','hot'], approval:['Waiting for approval','warn'],
+  parts:['Waiting for parts','warn'], smeg:['To submit to SMEG','warn'], closed:['Closed','ok']};
 const PARTS = ['Needed','Quoted','Approved','Ordered','Arrived'];
 
 const start = () => ({
@@ -27,19 +27,20 @@ const start = () => ({
     {id:6,name:'Grace Placeholder',phone:'076 555 0166',email:'grace@home.example',address:'9 Orchard Walk, Fynbos Park',company:null},
     {id:7,name:'Marco Mockup',phone:'079 555 0188',email:'marco@home.example',address:'22 Quarry Road, Milkwood',company:null}],
   jobs:[
-    J(9012,'fee',3,3,'Washing machine','LG','WM-DEMO8','','None, came direct','','client','Won\'t drain, water stays in the drum.','7 Harbour Steps, Seaview',{books:'Assessment quote sent'}),
-    J(9011,'ready',1,2,'Gas oven','SMEG','OV-DEMO60','','SMEG','000111','client','Oven will not light. Gas smell checked, none.','14 Kettle Lane, Milkwood',{fee:true,books:'Assessment fee paid'}),
-    J(9010,'booked',4,4,'Dishwasher','SMEG','DW-DEMO45','SN-DEMO-0451','SMEG','000104','partner','Leaves dishes wet, error light on.','31 Protea Close, Fynbos Park',{warranty:true}),
-    J(9009,'booked',6,6,'Fridge','Defy','FR-DEMO12','','Azoza','AZ-20077','partner','Freezer warm since the weekend.','9 Orchard Walk, Fynbos Park',{gate:'DEMO 12'}),
-    J(9008,'booked',5,5,'Tumble dryer','Bosch','TD-DEMO07','SN-DEMO-0777','None, came direct','','client','No heat.','Flat 3, 40 Tide Street, Seaview',{fee:true,books:'Assessment fee paid'}),
+    J(9012,'book',3,3,'Washing machine','LG','WM-DEMO8','','None, came direct','','client','Won\'t drain, water stays in the drum.','7 Harbour Steps, Seaview',{books:'Assessment quote sent'}),
+    J(9011,'book',1,2,'Gas oven','SMEG','OV-DEMO60','','SMEG','000111','client','Oven will not light. Gas smell checked, none.','14 Kettle Lane, Milkwood',{fee:true,books:'Assessment fee paid'}),
+    J(9010,'progress',4,4,'Dishwasher','SMEG','DW-DEMO45','SN-DEMO-0451','SMEG','000104','partner','Leaves dishes wet, error light on.','31 Protea Close, Fynbos Park',{warranty:true}),
+    J(9009,'progress',6,6,'Fridge','Defy','FR-DEMO12','','Azoza','AZ-20077','partner','Freezer warm since the weekend.','9 Orchard Walk, Fynbos Park',{gate:'DEMO 12'}),
+    J(9008,'progress',5,5,'Tumble dryer','Bosch','TD-DEMO07','SN-DEMO-0777','None, came direct','','client','No heat.','Flat 3, 40 Tide Street, Seaview',{fee:true,books:'Assessment fee paid'}),
     J(9007,'parts',7,7,'Washing machine','SMEG','WM-DEMO90','SN-DEMO-0903','SMEG','000098','client','Loud noise on spin.','22 Quarry Road, Milkwood',{fee:true,books:'Assessment fee paid'}),
-    J(9006,'parts',1,2,'Extractor fan','SMEG','EX-DEMO30','SN-DEMO-0302','SMEG','000090','partner','Fan stops after a minute.','14 Kettle Lane, Milkwood',{warranty:true}),
-    J(9005,'workshop',3,3,'Microwave','Bosch','MW-DEMO20','SN-DEMO-0200','Partner A','PA-4410','partner','Turntable dead, no light.','7 Harbour Steps, Seaview',{}),
+    J(9006,'check',1,2,'Extractor fan','SMEG','EX-DEMO30','SN-DEMO-0302','SMEG','000090','partner','Fan stops after a minute.','14 Kettle Lane, Milkwood',{warranty:true}),
+    J(9005,'progress',3,3,'Microwave','Bosch','MW-DEMO20','SN-DEMO-0200','Partner A','PA-4410','partner','Turntable dead, no light.','7 Harbour Steps, Seaview',{shop:true}),
     J(9004,'check',4,4,'Gas oven','SMEG','OV-DEMO60','SN-DEMO-0604','SMEG','000081','partner','Door will not close.','31 Protea Close, Fynbos Park',{warranty:true}),
     J(9003,'smeg',6,6,'Dishwasher','SMEG','DW-DEMO45','SN-DEMO-0459','SMEG','000072','partner','Pump noisy.','9 Orchard Walk, Fynbos Park',{warranty:true,closedAs:'Repaired'}),
     J(9002,'smeg',7,7,'Fridge','SMEG','FR-DEMO33','','SMEG','000066','partner','Door seal torn.','22 Quarry Road, Milkwood',{warranty:true,closedAs:'Repaired'}),
     J(9001,'closed',1,1,'Washing machine','SMEG','WM-DEMO90','SN-DEMO-0911','SMEG','000051','partner','Will not start.','14 Kettle Lane, Milkwood',{warranty:true,closedAs:'Repaired',closedOn:'2027-01-08'}),
-    J(9000,'closed',7,7,'Electric oven','SMEG','OV-DEMO75','SN-DEMO-0750','SMEG','000049','client','Oven trips the power.','22 Quarry Road, Milkwood',{fee:true,books:'Assessment fee paid',closedAs:'Repaired',closedOn:'2027-01-07'})],
+    J(9000,'closed',7,7,'Electric oven','SMEG','OV-DEMO75','SN-DEMO-0750','SMEG','000049','client','Oven trips the power.','22 Quarry Road, Milkwood',{fee:true,books:'Assessment fee paid',closedAs:'Repaired',closedOn:'2027-01-07'}),
+    J(8999,'approval',5,5,'Hob','Bosch','HB-DEMO04','SN-DEMO-0404','None, came direct','','client','One plate stays cold.','Flat 3, 40 Tide Street, Seaview',{fee:true,books:'Repair quote sent'})],
   visits:[
     V(1,9010,TODAY,'Technician A',1), V(2,9009,TODAY,'Technician A',2), V(3,9008,TODAY,'Technician B',1),
     V(4,9007,'2027-01-07','Technician A',1,'Not finished','Drum bearing worn. Needs a bearing kit and seal.'),
@@ -49,10 +50,11 @@ const start = () => ({
     V(8,9003,'2027-01-06','Technician A',1,'Finished','Fitted a new drain pump. Ran a full cycle, no noise.'),
     V(9,9002,'2026-12-18','Technician B',1,'Finished','Fitted a new door seal. Holding temperature.'),
     V(10,9001,'2027-01-05','Technician B',1,'Finished','Replaced the door lock. Ran a full wash.'),
-    V(11,9000,'2027-01-06','Technician B',1,'Finished','Replaced the bottom element. Tested for an hour, no trips.')],
+    V(11,9000,'2027-01-06','Technician B',1,'Finished','Replaced the bottom element. Tested for an hour, no trips.'),
+    V(12,8999,'2027-01-07','Technician A',2,'Not finished','The front plate is burnt out. Needs a new one.')],
   parts:[
     P(1,9007,'Bearing kit','DEMO-1101',3), P(2,9007,'Drum seal','DEMO-1102',4), P(3,9006,'Fan motor','DEMO-2204',0),
-    P(4,9004,'Door hinge, pair','DEMO-3310',5)],
+    P(4,9004,'Door hinge, pair','DEMO-3310',5), P(5,8999,'Hob plate','DEMO-4402',1)],
   photos:[
     F(9010,'plate'), F(9008,'plate'), F(9007,'plate'), F(9007,'fault'), F(9007,'other'), F(9006,'plate'), F(9006,'fault'), F(9005,'plate'),
     F(9004,'plate'), F(9004,'fault'), F(9004,'other'), F(9003,'plate'), F(9001,'plate'), F(9000,'plate')],
@@ -65,7 +67,7 @@ const start = () => ({
     {id:3,who:'Technician B',text:'Buy silicone and cable ties',job:null,done:false}]
 });
 function J(no,status,site,bill,type,make,model,serial,partner,ref,payer,fault,address,x){
-  return {no,status,site,bill,type,make,model,serial,partner,ref,payer,fault,address,warranty:false,fee:false,books:'',closedAs:'',closedOn:'',gate:'',...x};}
+  return {no,status,site,bill,type,make,model,serial,partner,ref,payer,fault,address,warranty:false,fee:false,shop:false,books:'',closedAs:'',closedOn:'',gate:'',...x};}
 function V(id,job,date,tech,order,result='',report=''){return {id,job,date,tech,order,result,report};}
 function P(id,job,name,code,stage){return {id,job,name,code,stage};}   // stage 5 = fitted
 function F(job,kind){return {job,kind};}
@@ -82,7 +84,9 @@ const firstName = n => /^(mr|mrs|ms|dr|prof)\b/i.test(n) ? n : n.split(' ')[0];
 const suburb = a => a.split(',').pop().trim();
 const dayName = d => LONG[d] || new Date(d+'T12:00').toLocaleDateString('en-ZA',{day:'numeric',month:'long',year:'numeric'});
 const pill = (t,c='') => `<span class="pill ${c}">${esc(t)}</span>`;
-const spill = j => pill(...STATUS[j.status]);
+// Two labels sit beside the status: the fee that still has to be paid, and the appliance that is with us
+const noFee = j => j.status === 'book' && j.payer === 'client' && !j.fee;
+const spill = j => `<span class="st">${pill(...STATUS[j.status])}${noFee(j) ? ' ' + pill('Waiting for fee','warn') : ''}${j.shop && j.status !== 'closed' ? ' ' + pill('In the workshop','warn') : ''}</span>`;
 const isPartner = j => j.partner !== PARTNERS[0];
 // A finished SMEG warranty job waits in its own status until it is in the monthly claim
 const isSmeg = j => j.partner === 'SMEG';
@@ -130,8 +134,10 @@ const back = (to,label) => `<a class="back" href="#${to}">‹ ${label}</a>`;
 const opt = (list,v) => list.map(o => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('');
 const field = (id,label,v='',x='') => `<label>${label}<input id="${id}" value="${esc(v)}" ${x}></label>`;
 
-const nextLine = j => ({fee:'Waiting for the assessment fee', ready: visits(j.no).length ? 'Book the return visit' : 'Book the first visit',
-  booked:(v => v ? `${dayName(v.date)} with ${v.tech}` : '')(planned(j.no)), parts: partsLine(j.no), workshop:'Repair in the workshop', check:'Check the report, then close', smeg:'Put it in the monthly SMEG claim', closed: j.closedAs + (j.closedOn ? ', closed ' + dayName(j.closedOn) : '')})[j.status];
+const toOrder = no => partsOf(no).filter(p => p.stage === 0);
+const nextLine = j => ({book: noFee(j) ? 'Waiting for the assessment fee' : visits(j.no).length ? 'Book the return visit' : 'Book the first visit',
+  progress:(v => v ? `${dayName(v.date)} with ${v.tech}` : 'Repair in the workshop')(planned(j.no)), check: toOrder(j.no).length ? 'Check the report, then quote' : 'Check the report, then close',
+  approval:`The quote is with ${j.payer === 'client' ? 'the client' : j.partner}`, parts: partsLine(j.no), smeg:'Put it in the monthly SMEG claim', closed: j.closedAs + (j.closedOn ? ', closed ' + dayName(j.closedOn) : '')})[j.status];
 const partsLine = no => { const p = partsOf(no).filter(x => x.stage < 5); if (!p.length) return 'List the parts'; const here = p.filter(x => x.stage === 4).length; return here === p.length ? 'All parts are here' : here ? `${here} of ${p.length} parts here` : `Parts ${PARTS[Math.min(...p.map(x => x.stage))].toLowerCase()}`; };
 
 const VIEW = {
@@ -149,17 +155,17 @@ jobs(){
 job(no){
   const j = job(no); if (!j || !mayOpen(j)) return back('jobs','Jobs') + '<h1>That job isn\'t on your list</h1>';
   const s = person(j.site), b = person(j.bill), office = S.role === 'office', vs = visits(no), ps = partsOf(no), other = S.photos.filter(p => p.job === j.no && !['plate','release'].includes(p.kind));
-  const act = {fee:['The client pays, so the visit waits for the fee in Zoho Books.',[['paid','Fee is paid',1],['msg-received','Message the client']]],
-    ready:[vs.length ? 'Everything is ready for the return visit.' : 'This job can be put on a day.',[['plan','Plan the visit',1], ...(vs.length ? [['msg-arrived','Message the client']] : [])]],
-    booked:[nextLine(j),[['msg-booked','Tell the client the day',1],['plan','Change the day']]],
-    parts:[partsLine(no),[['parts','See the parts',1],['msg-quote','Quote ready'],['msg-parts','Parts update']]],
-    workshop:['The appliance is with us.',[['wdone','Repaired, book the return',1]]],
-    check:['The technician is finished. Read the report and look at the photos, then close the job.',[]],
+  const act = {book: noFee(j) ? ['The client pays, so the visit waits for the fee in Zoho Books.',[['paid','Fee is paid',1],['msg-received','Message the client']]]
+      : [vs.length ? 'Everything is ready for the return visit.' : 'This job can be put on a day.',[['plan','Plan the visit',1], ...(vs.length ? [['msg-arrived','Message the client']] : [])]],
+    progress: planned(no) ? [nextLine(j),[['msg-booked','Tell the client the day',1],['plan','Change the day']]] : ['The appliance is with us.',[['wdone','Repaired, book the return',1]]],
+    check:[toOrder(no).length ? 'Read the report. The technician needs parts, so make the quote in Zoho Books, or order them if nobody has to agree first.' : 'Read the report and look at the photos, then close the job.',[]],
+    approval:[nextLine(j) + '. Mark the answer here.',[['yes','They said yes',1],['no','They said no'],['msg-quote','Quote ready message']]],
+    parts:[partsLine(no),[['parts','See the parts',1],['msg-parts','Parts update']]],
     smeg:['Checked and waiting for the monthly SMEG claim.',[['claimed','In the claim, close it',1],['msg-done','Job finished message']]],
     closed:[j.closedAs + (j.closedOn ? ', closed ' + dayName(j.closedOn) : '') + '.',[['msg-done','Send the finished message',1]]]}[j.status];
   return back(office ? 'jobs' : 'day', office ? 'Jobs' : 'My day') + head(`AR${j.no}`, `${esc(j.make)} ${esc(low(j.type))}, ${esc(s.name)}`, spill(j))
   + `<div class="slots">${slot(j,'plate')}${j.partner === 'Azoza' ? slot(j,'release') : ''}</div>`
-  + (office ? `<div class="next"><h2>Next step</h2><p>${esc(act[0])}</p>${j.status === 'check' ? `<div class="row fit"><button class="go" data-act="close" data-no="${j.no}">${toSmeg(j) ? 'Checked, to submit to SMEG' : 'Close the job'}</button><button data-act="go" data-v="message-${j.no}-done">Job finished message</button></div>` : `<div class="row fit">${act[1].map(([a,t,g]) => `<button class="${g ? 'go' : ''}" data-act="step" data-v="${a}" data-no="${j.no}">${t}</button>`).join('')}</div>`}</div>` : planned(no) ? `<div class="next"><h2>${esc(nextLine(j))}</h2><div class="row fit"><button class="go" data-act="go" data-v="visit-${planned(no).id}">Fill in the visit</button><button data-act="go" data-v="message-${j.no}-way">On my way</button></div></div>` : '')
+  + (office ? `<div class="next"><h2>Next step</h2><p>${esc(act[0])}</p>${j.status === 'check' && toOrder(no).length ? `<div class="row fit"><button class="go" data-act="step" data-v="quoted" data-no="${j.no}">Quote is sent</button><button data-act="step" data-v="ordered" data-no="${j.no}">Ordered, no quote needed</button><button data-act="close" data-no="${j.no}">${toSmeg(j) ? 'Checked, to submit to SMEG' : 'Close the job'}</button></div>` : j.status === 'check' ? `<div class="row fit"><button class="go" data-act="close" data-no="${j.no}">${toSmeg(j) ? 'Checked, to submit to SMEG' : 'Close the job'}</button><button data-act="go" data-v="message-${j.no}-done">Job finished message</button></div>` : `<div class="row fit">${act[1].map(([a,t,g]) => `<button class="${g ? 'go' : ''}" data-act="step" data-v="${a}" data-no="${j.no}">${t}</button>`).join('')}</div>`}</div>` : planned(no) ? `<div class="next"><h2>${esc(nextLine(j))}</h2><div class="row fit"><button class="go" data-act="go" data-v="visit-${planned(no).id}">Fill in the visit</button><button data-act="go" data-v="message-${j.no}-way">On my way</button></div></div>` : '')
   + `<div class="jobgrid"><div>
   <section><h2>The problem</h2><p>${esc(j.fault)}</p></section>
   <section><h2>Visits</h2>${vs.map(v => `<div class="log"><div class="row"><b>${esc(dayName(v.date))}</b><span>${esc(v.tech)}</span>${v.result ? pill(v.result, v.result === 'Finished' ? 'ok' : 'warn') : pill('Planned','main')}</div>${v.report ? `<p>${esc(v.report)}</p>` : ''}</div>`).join('') || '<p class="soft">No visits yet.</p>'}</section>
@@ -185,10 +191,10 @@ new(){
   <button class="go wide" data-act="save">Save as AR${S.seq}</button></div>` : '<p class="soft">The job form shows here once you tap Fill in the job. You can also tap it with nothing pasted and type.</p>') + '</div>';
 },
 planner(){
-  const ready = S.jobs.filter(j => j.status === 'ready');
+  const ready = S.jobs.filter(j => j.status === 'book').sort((a,b) => noFee(a) - noFee(b));
   return head('Planner','Pick a day, then add jobs in the order you\'ll drive')
   + `<div class="chips">${DAYS.map(([d,t]) => `<button data-act="day" data-v="${d}" aria-pressed="${S.day === d}">${t} (${S.visits.filter(v => v.date === d).length})</button>`).join('')}</div>`
-  + `<div class="plan"><div><h2>Ready to book (${ready.length})</h2>${ready.map(j => `<div class="log"><a href="#job-${j.no}"><b>AR${j.no}</b></a> ${esc(j.make)} ${esc(low(j.type))}<p class="soft small">${esc(j.address)}. ${visits(j.no).length ? 'Return visit' : 'First visit'}</p><div class="row fit" style="margin-top:8px">${TECHS.map(t => `<button data-act="add" data-v="${t}" data-no="${j.no}">Add to ${t}</button>`).join('')}</div></div>`).join('') || '<p class="soft">Nothing is waiting to be booked.</p>'}</div>
+  + `<div class="plan"><div><h2>To book (${ready.length})</h2>${ready.map(j => `<div class="log"><a href="#job-${j.no}"><b>AR${j.no}</b></a> ${esc(j.make)} ${esc(low(j.type))}<p class="soft small">${esc(j.address)}. ${visits(j.no).length ? 'Return visit' : 'First visit'}</p>${noFee(j) ? pill('Waiting for fee','warn') : ''}<div class="row fit" style="margin-top:8px">${TECHS.map(t => `<button data-act="add" data-v="${t}" data-no="${j.no}">${noFee(j) ? 'Add anyway to' : 'Add to'} ${t}</button>`).join('')}</div></div>`).join('') || '<p class="soft">Nothing is waiting to be booked.</p>'}</div>
   <div class="two">${TECHS.map(t => { const vs = S.visits.filter(v => v.date === S.day && v.tech === t).sort((a,b) => a.order - b.order); return `<div class="day"><h2>${t}, ${esc(DAYS.find(d => d[0] === S.day)[1])}</h2>${vs.map((v,i) => { const j = job(v.job); return `<div class="stop"><i>${i+1}</i><div><a href="#job-${j.no}"><b>AR${j.no}</b></a> ${esc(low(j.type))}<p class="soft small">${esc(suburb(j.address))}, ${esc(person(j.site).name)}</p></div><div class="row">${v.result ? pill(v.result,'ok') : `${i ? `<button data-act="up" data-no="${v.id}" aria-label="Move AR${j.no} earlier">↑</button>` : ''}<button data-act="off" data-no="${v.id}" aria-label="Take AR${j.no} off this day">×</button>`}</div></div>`; }).join('') || '<p class="soft">Nothing planned.</p>'}</div>`; }).join('')}</div></div>`;
 },
 day(){
@@ -250,7 +256,7 @@ company(id){
   <section><h2>Jobs</h2>${js.map(j => `<div class="log row"><a href="#job-${j.no}"><b>AR${j.no}</b></a><span style="flex:1">${esc(low(j.type))}, ${esc(suburb(j.address))}</span>${spill(j)}</div>`).join('') || '<p class="soft">No jobs yet.</p>'}</section></div></div>`;
 }};
 
-function suggest(j){ return {fee:'received',ready: visits(j.no).length ? 'arrived' : 'received',booked:'booked',parts:'parts',workshop:'parts',check:'done',smeg:'done',closed:'done'}[j.status]; }
+function suggest(j){ return {book: visits(j.no).length ? 'arrived' : 'received',progress: planned(j.no) ? 'booked' : 'parts',check: toOrder(j.no).length ? 'quote' : 'done',approval:'quote',parts:'parts',smeg:'done',closed:'done'}[j.status]; }
 const SAMPLES = {
   'Partner email':{text:'New service request 000123\nCustomer: Thabo Fictional\nTel: 082 555 0199\nAddress: 5 Willow Bend, Fynbos Park\nProduct: Dishwasher DW-DEMO60, in warranty\nFault: Does not fill with water',
     f:{name:'Thabo Fictional',phone:'082 555 0199',address:'5 Willow Bend, Fynbos Park',partner:'SMEG',ref:'000123',payer:'warranty',type:'Dishwasher',make:'SMEG',model:'DW-DEMO60',fault:'Does not fill with water',same:true,bill:1}},
@@ -274,6 +280,8 @@ const nextId = l => Math.max(0,...l.map(x => x.id)) + 1;
 function keepNew(){ if (!S.nj || !$('n_name')) return; Object.assign(S.nj,{name:val('n_name'),phone:val('n_phone'),address:val('n_address'),gate:val('n_gate'),partner:val('n_partner'),ref:val('n_ref'),payer:val('n_payer'),type:val('n_type'),make:val('n_make'),model:val('n_model'),fault:val('n_fault')}); if ($('n_bill')) S.nj.bill = +val('n_bill'); }
 function keepVisit(){ const r = route(); if (r[0] !== 'visit') return; const d = S.draft[r[1]]; if (!d || !$('v_report')) return; Object.assign(d,{model:val('v_model'),serial:val('v_serial'),report:val('v_report')}); if ($('v_pname')) { d.pname = val('v_pname'); d.pcode = val('v_pcode'); } }
 function keepMsg(){ const r = route(); if (r[0] === 'message' && $('m_text')) S.draft[`m${r[1]}-${r[2]}`].text = val('m_text'); }
+// With the last part here, the job can be booked, or goes on in the workshop when the appliance is with us
+const again = j => j.shop ? 'progress' : 'book';
 const wrongPart = p => { p.stage = 0; p.wrong = (p.wrong || 0) + 1; p.note ||= ''; };
 
 const ACT = {
@@ -284,23 +292,27 @@ const ACT = {
   shut(){ $('dlg').close(); },
   snap(e){ S.photos.push(F(+e.no,e.v)); draw(); toast(PHOTO[e.v] + ' photo added'); },
   step(e){ const j = job(e.no), a = e.v;
-    if (a === 'paid') { j.fee = true; j.status = 'ready'; j.books = 'Assessment fee paid'; draw(); toast('Ready to book'); }
+    if (a === 'paid') { j.fee = true; j.books = 'Assessment fee paid'; draw(); toast('The fee is paid, so this job can be booked'); }
     else if (a === 'plan') { const v = planned(j.no); if (v) S.day = v.date; go('planner'); }
     else if (a === 'parts') go('parts'); else if (a === 'claimed') ACT.claimed(e);
-    else if (a === 'wdone') { j.status = 'ready'; draw(); toast('Ready to book the return'); }
+    else if (a === 'wdone') { j.shop = false; j.status = 'book'; draw(); toast('Moved to To book, for the return visit'); }
+    else if (a === 'quoted') { toOrder(j.no).forEach(p => { p.stage = 1; }); j.status = 'approval'; draw(true); toast('Moved to Waiting for approval'); }
+    else if (a === 'ordered') { toOrder(j.no).forEach(p => { p.stage = 3; }); j.status = 'parts'; draw(true); toast('Moved to Waiting for parts'); }
+    else if (a === 'yes') { const l = partsOf(j.no).filter(p => p.stage < 4); l.forEach(p => { p.stage = Math.max(p.stage,2); }); j.status = l.length ? 'parts' : again(j); draw(true); toast(`Moved to ${STATUS[j.status][0]}`); }
+    else if (a === 'no') { j.closedAs = 'Client declined'; j.status = 'closed'; j.closedOn = TODAY; j.gate = ''; j.shop = false; draw(true); toast('Closed, client declined'); }
     else if (a.startsWith('msg-')) go(`message-${j.no}-${a.slice(4)}`); },
-  close(e){ const j = job(e.no); j.closedAs ||= 'Repaired'; if (toSmeg(j)) j.status = 'smeg'; else { j.status = 'closed'; j.closedOn = TODAY; j.gate = ''; } draw(true); toast(toSmeg(j) ? 'Moved to To submit to SMEG' : 'Job closed'); },
+  close(e){ const j = job(e.no); j.closedAs ||= 'Repaired'; j.shop = false; if (toSmeg(j)) j.status = 'smeg'; else { j.status = 'closed'; j.closedOn = TODAY; j.gate = ''; } draw(true); toast(toSmeg(j) ? 'Moved to To submit to SMEG' : 'Job closed'); },
   sample(e){ keepNew(); S.paste = SAMPLES[e.v].text; S.nj = null; draw(); },
   read(){ S.paste = val('paste'); S.nj = readText(S.paste); draw(); $('n_name')?.focus(); },
   same(){ keepNew(); S.nj.same = $('n_same').checked; draw(); },
   save(){ keepNew(); const n = S.nj; if (!n.name.trim() || !n.address.trim()) { toast('Fill in the contact and the address first'); return; }
     const c = {id:nextId(S.contacts),name:n.name.trim(),phone:n.phone,email:'',address:n.address,company:null}; S.contacts.push(c);
     const partner = n.payer !== 'client', no = S.seq++;
-    S.jobs.unshift(J(no, partner ? 'ready' : 'fee', c.id, n.same ? c.id : n.bill, n.type, n.make, n.model, '', n.partner, n.ref, partner ? 'partner' : 'client', n.fault, n.address, {warranty:n.payer === 'warranty',gate:(n.gate || '').trim()}));
-    S.nj = null; S.paste = ''; go('job-' + no); toast(partner ? 'Saved, ready to book' : 'Saved, waiting for the fee'); },
-  add(e){ const j = job(e.no), day = S.visits.filter(v => v.date === S.day && v.tech === e.v); S.visits.push(V(nextId(S.visits),j.no,S.day,e.v,Math.max(0,...day.map(v => v.order)) + 1)); j.status = 'booked'; draw(); toast(`AR${j.no} is on ${dayName(S.day)} with ${e.v}`); },
+    S.jobs.unshift(J(no, 'book', c.id, n.same ? c.id : n.bill, n.type, n.make, n.model, '', n.partner, n.ref, partner ? 'partner' : 'client', n.fault, n.address, {warranty:n.payer === 'warranty',gate:(n.gate || '').trim()}));
+    S.nj = null; S.paste = ''; go('job-' + no); toast(partner ? 'Saved, you can book it' : 'Saved, waiting for the fee'); },
+  add(e){ const j = job(e.no), day = S.visits.filter(v => v.date === S.day && v.tech === e.v); S.visits.push(V(nextId(S.visits),j.no,S.day,e.v,Math.max(0,...day.map(v => v.order)) + 1)); j.status = 'progress'; draw(); toast(`AR${j.no} is on ${dayName(S.day)} with ${e.v}`); },
   up(e){ const v = S.visits.find(x => x.id === +e.no), l = S.visits.filter(x => x.date === v.date && x.tech === v.tech).sort((a,b) => a.order - b.order), p = l[l.indexOf(v)-1]; if (p) [v.order,p.order] = [p.order,v.order]; draw(); },
-  off(e){ const v = S.visits.find(x => x.id === +e.no); S.visits.splice(S.visits.indexOf(v),1); job(v.job).status = 'ready'; draw(); toast(`AR${v.job} is back in Ready to book`); },
+  off(e){ const v = S.visits.find(x => x.id === +e.no); S.visits.splice(S.visits.indexOf(v),1); job(v.job).status = 'book'; draw(); toast(`AR${v.job} is back in To book`); },
   todo(e){ const t = S.todos.find(x => x.id === +e.no); t.done = !t.done; draw(); },
   result(e){ keepVisit(); S.draft[route()[1]].result = e.v; draw(); }, why(){ keepVisit(); S.draft[route()[1]].why = val('v_why'); draw(); },
   addpart(e){ keepVisit(); const d = S.draft[e.v]; if (!d.pname.trim()) { toast('Type the part first'); return; } d.parts.push({name:d.pname.trim(),code:d.pcode.trim()}); d.pname = d.pcode = ''; draw(); },
@@ -311,14 +323,16 @@ const ACT = {
     if (!d.result) { toast('Choose Finished or Not finished'); return; } if (!d.report.trim()) { toast('Write what you found first'); return; } const bad = partsOf(j.no).filter(p => d.bad?.[p.id] && p.stage === 4);
     if (need && !d.parts.length && !bad.length) { toast('Add at least one part'); return; }
     v.result = d.result; v.report = d.report.trim(); j.model = d.model; j.serial = d.serial;
-    if (d.result === 'Finished') { j.status = 'check'; j.closedAs = 'Repaired'; partsOf(j.no).forEach(p => { if (p.stage === 4) p.stage = 5; }); }
-    else if (need) { j.status = 'parts'; bad.forEach(wrongPart); d.parts.forEach(p => S.parts.push(P(nextId(S.parts),j.no,p.name,p.code,0))); }
-    else if (d.why === 'Taken to the workshop') j.status = 'workshop'; else if (d.why === 'Nobody home') j.status = 'ready'; else { j.status = 'check'; j.closedAs = 'Can\'t be repaired'; }
+    if (d.result === 'Finished') { j.status = 'check'; j.closedAs = 'Repaired'; j.shop = false; partsOf(j.no).forEach(p => { if (p.stage === 4) p.stage = 5; }); }
+    else if (need) { j.status = 'check'; bad.forEach(wrongPart); d.parts.forEach(p => S.parts.push(P(nextId(S.parts),j.no,p.name,p.code,0))); }
+    else if (d.why === 'Taken to the workshop') { j.status = 'progress'; j.shop = true; } else if (d.why === 'Nobody home') j.status = 'book'; else { j.status = 'check'; j.closedAs = 'Can\'t be repaired'; }
     delete S.draft[e.v]; go('day'); toast('Saved, the office can see it'); },
-  wrong(e){ const p = S.parts.find(x => x.id === +e.no), j = job(p.job); wrongPart(p); if (j.status === 'ready') j.status = 'parts'; draw(); toast(`${p.name} is back in Needed. Add a note on what was wrong.`); },
+  wrong(e){ const p = S.parts.find(x => x.id === +e.no), j = job(p.job); wrongPart(p); if (j.status === 'book') j.status = 'parts'; draw(); toast(`${p.name} is back in Needed. Add a note on what was wrong.`); },
   bad(e){ keepVisit(); const d = S.draft[route()[1]]; d.bad ||= {}; d.bad[e.no] = !d.bad[e.no]; draw(); },
   move(e){ const p = S.parts.find(x => x.id === +e.no), j = job(p.job); p.stage++; const open = partsOf(p.job).filter(x => x.stage < 5);
-    if (open.every(x => x.stage === 4) && j.status === 'parts') { j.status = 'ready'; toast(`All parts for AR${j.no} are here. It's ready to book.`); } else toast(`${p.name}: ${PARTS[p.stage].toLowerCase()}`); draw(); },
+    if (open.every(x => x.stage === 4) && ['approval','parts'].includes(j.status)) { j.status = again(j); toast(`All parts for AR${j.no} are here. It's in ${STATUS[j.status][0]}.`); }
+    else if (open.every(x => x.stage >= 2) && ['check','approval'].includes(j.status)) { j.status = 'parts'; toast(`AR${j.no} moved to Waiting for parts`); }
+    else if (open.every(x => x.stage >= 1) && j.status === 'check') { j.status = 'approval'; toast(`AR${j.no} moved to Waiting for approval`); } else toast(`${p.name}: ${PARTS[p.stage].toLowerCase()}`); draw(); },
   to(e){ const d = S.draft['m'+e.v], j = job(e.v.split('-')[0]), kind = e.v.split('-')[1]; const old = greet(j,kind,d.to); keepMsg(); const clean = d.text === old; d.to = +e.no; if (clean) d.text = greet(j,kind,d.to); else d.text = d.text.replace(/^Hi [^,]+,/, `Hi ${firstName(person(d.to).name)},`); draw(); },
   send(e){ keepMsg(); const [no,kind] = e.v.split('-'), d = S.draft['m'+e.v]; S.messages.unshift({job:+no,kind,to:person(d.to).name,by:S.role === 'office' ? 'Office' : ME,at:'today',text:d.text}); delete S.draft['m'+e.v]; go('job-'+no); toast('WhatsApp would open here. Noted on the job.'); },
   claimed(e){ const j = job(e.no); j.status = 'closed'; j.closedOn = TODAY; j.gate = ''; draw(); toast(`AR${j.no} is in the claim and closed`); },
@@ -352,13 +366,14 @@ document.addEventListener('input', ev => {
 });
 addEventListener('hashchange', () => draw(true));
 const hot = window.claude?.hot;
-const save = () => { try { hot?.snapshot?.(() => ({v:3,S})); } catch {} };
+const save = () => { try { hot?.snapshot?.(() => ({v:4,S})); } catch {} };
 // A page left open from an earlier version keeps what was tried in it
 const older = o => { o.jobs.forEach(j => {
   const claimed = j.claim === 'done' || (j.claim === undefined && j.claimMonth);
   if (j.status === 'closed' && j.partner === 'SMEG' && j.warranty && !claimed) j.status = 'smeg';
   if (j.status === 'closed') j.closedOn = TODAY;
   for (const k of ['claim','claimMonth','closedMonth','portal']) delete j[k]; }); return o; };
-const boot = d => { if (d && d.S && [1,2,3].includes(d.v)) S = d.v < 3 ? older(d.S) : d.S; draw(); };
+const eight = o => { o.jobs.forEach(j => { if (j.status === 'workshop') j.shop = true; j.status = {fee:'book',ready:'book',booked:'progress',workshop:'progress'}[j.status] || j.status; }); if (o.filter !== 'all' && !STATUS[o.filter]) o.filter = 'open'; return o; };
+const boot = d => { if (d && d.S && [1,2,3,4].includes(d.v)) { S = d.v < 3 ? older(d.S) : d.S; if (d.v < 4) S = eight(S); } draw(); };
 if (hot?.ready) hot.ready(boot); else boot(hot?.data);
 }
