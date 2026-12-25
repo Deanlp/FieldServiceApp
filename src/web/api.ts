@@ -25,10 +25,12 @@ export const NO_CONNECTION = "no_connection";
 /** Fired when the server says that the session has ended, so that the app can clear the screen. */
 export const SESSION_ENDED = "session-ended";
 
-export async function api<T>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<T> {
+/** With `keepalive`, the request still arrives when the person goes to another app at the same moment. */
+export async function api<T>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}, keepalive = false): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
     credentials: "same-origin",
+    keepalive,
     headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => {

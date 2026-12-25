@@ -91,6 +91,8 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
     ["a contact from Bigin", () => "/people/copied", () => "Peter Sample", "Change this in Bigin"],
     ["a job from Bigin", () => "/jobs/AR501", () => "AR501", "Service report from Bigin"],
+    ["a message", () => `/jobs/AR${paid.number}/message`, () => "Message", "Marguerite van der Voorbeeld-Placeholder"],
+    ["a message that needs something filled in", () => "/jobs/AR501/message?kind=parts-ordered", () => "Message", "Fill in [date] first."],
     ["a company", () => "/people/company", () => "Milkwood Rentals", "Peter Sample"],
     ["a new contact", () => "/people/new", () => "New contact"],
     ["the job form", () => `/people/${contact.id}/new-job`, () => "New job", "For Nandi Example"],
@@ -102,6 +104,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["My day", () => "/my-day", () => "My day", "Nandi Example"],
     ["My jobs", () => "/my-jobs", () => "My jobs", "Nandi Example"],
     ["a visit", () => `/visits/${visit.id}`, () => `AR${paid.number}`, "On my way"],
+    ["a message", () => `/visits/${visit.id}/message`, () => "Message", "Open in WhatsApp"],
     ["a screen of the office", () => "/users", () => "Nothing here"],
   ])("a technician's: %s", (_, address, title, ready) => check(technician, address(), title(), ready));
 
@@ -175,6 +178,86 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.getByText("Gate code added").waitFor();
     expect(await flaws(office)).toEqual([]);
     if (SHOTS) await office.screenshot({ path: `${SHOTS}/after-an-edit.png`, fullPage: true });
+  });
+
+  /** What the app would open, without going there. */
+  const whatsApp = async (page: Page) => {
+    const opened: URL[] = [];
+    await page.context().route("https://wa.me/**", (r) => (opened.push(new URL(r.request().url())), r.fulfill({ body: "WhatsApp" })));
+    return opened;
+  };
+
+  it("opens a message in WhatsApp as it was changed, and notes it on the job", async () => {
+    const opened = await whatsApp(office);
+    await office.goto(`/jobs/AR${paid.number}`);
+    await office.getByRole("link", { name: "Tell the client the day" }).click();
+    const text = office.getByRole("textbox", { name: "Message" });
+    await expect.poll(() => text.inputValue()).toMatch(/^Hi Nandi, your visit for the oven is booked for .+\. Tumi Technician will be coming\./);
+    await text.fill((await text.inputValue()).replace("Will someone be home?", "Môre! Nandi's gate:\nring twice & wait."));
+    await office.getByLabel(/^Marguerite/).check();
+    await expect.poll(() => text.inputValue()).toMatch(/^Hi Marguerite, .+Nandi's gate:\nring twice & wait\.\n\nHappy Appliances$/s);
+    const final = await text.inputValue();
+    // Another message and back again keeps what was changed.
+    await office.getByRole("button", { name: "Quote ready" }).click();
+    await expect.poll(() => text.inputValue()).toContain("your quote is in your email");
+    await office.getByRole("button", { name: "Visit booked" }).click();
+    expect(await text.inputValue()).toBe(final);
+    const [tab] = await Promise.all([office.waitForEvent("popup"), office.getByRole("link", { name: "Open in WhatsApp" }).click()]);
+    await office.getByText("Opened in WhatsApp for Marguerite van der Voorbeeld-Placeholder, and noted on the job.").waitFor();
+    await expect.poll(() => opened.length).toBe(1);
+    expect([opened[0]!.pathname, opened[0]!.searchParams.get("text")]).toEqual(["/27835550122", final]);
+    await tab.close();
+    expect(await flaws(office)).toEqual([]);
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/message-noted.png`, fullPage: true });
+    await office.getByRole("link", { name: `Back to AR${paid.number}` }).click();
+    await office.getByText(/^Opened in WhatsApp for Marguerite.+083 555 0122, by Olive Owner/).waitFor();
+    await office.getByText("Read it").click();
+    await office.getByText("ring twice & wait.").waitFor();
+    expect(await flaws(office)).toEqual([]);
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/job-with-message.png`, fullPage: true });
+  });
+
+  it("says so when the note couldn't be saved, and saves it again", async () => {
+    await office.goto(`/jobs/AR${paid.number}/message?kind=finished`);
+    await office.route("**/messages", (r) => r.abort(), { times: 1 });
+    const [tab] = await Promise.all([office.waitForEvent("popup"), office.getByRole("link", { name: "Open in WhatsApp" }).click()]);
+    await tab.close();
+    await office.getByText("WhatsApp was opened, but that isn't noted on the job yet.").waitFor();
+    expect(await flaws(office)).toEqual([]);
+    await office.getByRole("button", { name: "Note it again" }).click();
+    await office.getByText("This message also goes to Marguerite").waitFor();
+    await office.getByRole("button", { name: "Write it to them" }).click();
+    await expect.poll(() => office.getByLabel(/^Marguerite/).isChecked()).toBe(true);
+  });
+
+  it("offers to copy the text when the number isn't valid", async () => {
+    await office.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: ORIGIN });
+    const odd = (await send(office, "POST", "/contacts", { kind: "person", name: "Odile Number", phones: ["+44 20 7946 0958"], keepNumbers: true })).contact;
+    const job = await send(office, "POST", "/jobs", { customerId: odd.id, serviceAddress: { line: "", suburb: "Milkwood" }, appliance: { type: "Oven" }, reportedFault: "Cold" });
+    await office.goto(`/jobs/AR${job.number}/message`);
+    await office.getByText("Check this number").waitFor();
+    expect(await office.getByRole("link", { name: "Open in WhatsApp" }).count()).toBe(0);
+    await office.getByRole("button", { name: "Copy text" }).click();
+    await office.getByText("Copied", { exact: true }).waitFor();
+    expect(await office.evaluate(() => navigator.clipboard.readText())).toBe(await office.getByRole("textbox", { name: "Message" }).inputValue());
+    expect(await flaws(office)).toEqual([]);
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/message-odd-number.png`, fullPage: true });
+  });
+
+  it("gives a technician only their two messages, from the visit", async () => {
+    const opened = await whatsApp(technician);
+    await technician.goto(`/visits/${visit.id}`);
+    await technician.getByRole("link", { name: "Message the client" }).click();
+    await technician.getByText("Pick a message.").waitFor(); // on site, neither fits by itself
+    expect(await technician.getByRole("group", { name: "Which message" }).getByRole("button").allTextContents()).toEqual(["On the way", "Job finished"]);
+    await technician.getByRole("button", { name: "On the way" }).click();
+    const [tab] = await Promise.all([technician.waitForEvent("popup"), technician.getByRole("link", { name: "Open in WhatsApp" }).click()]);
+    await tab.close();
+    await technician.getByText("and noted on the job").waitFor();
+    expect(opened[0]!.searchParams.get("text")).toContain("it's Tumi Technician from Happy Appliances");
+    await technician.goto(`/visits/${visit.id}/message?kind=quote`);
+    await technician.getByText("Pick a message.").waitFor();
+    expect(await flaws(technician)).toEqual([]);
   });
 
   it("goes back to the list as it was", async () => {

@@ -123,5 +123,5 @@ _Avoid_: SMEG invoice, claim form, coversheet
 ### Communication
 
 **Client message**:
-A ready-written message about a **Job** that a person checks and sends from their own WhatsApp. There are seven, from "Job received" to "Job finished" (#41).
+A ready-written message about a **Job** that a person checks and sends from their own WhatsApp. There are seven, from "Job received" to "Job finished" (#41). The **Job** keeps a note that it was "opened in WhatsApp" (#42), which doesn't say that it was sent.
 _Avoid_: Notification, template

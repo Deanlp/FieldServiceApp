@@ -101,6 +101,9 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "POST /jobs/:id/transition": (id) => ["office", `/jobs/${id.job}/transition`, { to: "Closed", reason: "Cancelled" }],
   "POST /jobs/:id/step": (id) => ["office", `/jobs/${id.job}/step`, { step: "takenToWorkshop" }],
   "POST /jobs/:id/work-here": (id) => ["office", `/jobs/${id.job}/work-here`],
+  "GET /jobs/:id/messages": (id) => ["office", `/jobs/${id.job}/messages`],
+  "GET /jobs/:id/messages/new": (id) => ["office", `/jobs/${id.job}/messages/new`],
+  "POST /jobs/:id/messages": (id) => ["office", `/jobs/${id.job}/messages`, { kind: "booked", to: "atAddress", text: "Hi" }],
   "GET /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`],
   "POST /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`, { technicianId: id.tech, date: TODAY, startTime: "16:00" }],
   "GET /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`],
@@ -115,6 +118,8 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /photos/:id": (id) => ["office", `/photos/${id.photo}`],
   "GET /my/visits/:id": (id) => ["technician", `/my/visits/${id.planned}`],
   "POST /my/visits/:id/status": (id) => ["technician", `/my/visits/${id.planned}/status`, { to: "On my way" }],
+  "GET /my/visits/:id/messages/new": (id) => ["technician", `/my/visits/${id.planned}/messages/new`],
+  "POST /my/visits/:id/messages": (id) => ["technician", `/my/visits/${id.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: "Hi" }],
   "POST /my/visits/:id/undo": (id) => ["technician", `/my/visits/${id.onTheWay}/undo`],
   "POST /my/visits/:id/position": (id) => ["technician", `/my/visits/${id.onTheWay}/position`, here],
   "POST /my/visits/:id/close-out": (id) => ["technician", `/my/visits/${id.onSite}/close-out`, { workNotes: "Changed" }],
@@ -154,6 +159,17 @@ describe("two businesses in one app", () => {
   it("this test knows every route, so a new one has to be added here", () => {
     const routes = harness(ON).app.routes.filter((r) => r.method !== "ALL").map((r) => `${r.method} ${r.path.replace("/api", "")}`);
     expect([...new Set(routes)].sort()).toEqual([...Object.keys(BY_ID), ...Object.keys(LISTS), ...OTHERWISE].sort());
+  });
+
+  it("each has its own wording and its own notes in the messages", async () => {
+    const { h, first, second } = await setup();
+    for (const [me, them] of [[first, second], [second, first]] as const) {
+      await h.call("POST", `/api/my/visits/${me.ids.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: `${me.word} text` }, me.techCookie);
+      const read = async (path: string, cookie: string) => JSON.stringify((await h.call("GET", `/api${path}`, undefined, cookie)).body);
+      const all = (await read(`/jobs/${me.ids.job}/messages`, me.owner)) + (await read(`/jobs/${me.ids.job}/messages/new`, me.owner)) + (await read(`/my/visits/${me.ids.planned}/messages/new`, me.techCookie));
+      for (const own of ["text", "wording", "name", "Partner", "Person", "Tech"]) expect(all).toContain(`${me.word} ${own}`);
+      expect(all).not.toContain(them.word);
+    }
   });
 
   it("answer 404 for each other's records, whatever the route, and change nothing", async () => {
@@ -268,7 +284,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "contact", "contact_bigin", "contact_company", "job", "job_bigin", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_bigin", "visit_part", "visit_photo"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "job", "job_bigin", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_bigin", "visit_part", "visit_photo"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
@@ -289,6 +305,10 @@ describe("the database itself", () => {
     await link("INSERT INTO contact_bigin (business_id, contact_id, module, bigin_id, hash, copied_at) VALUES (?, ?, 'Contacts', 'b1', 'x', 0)", FIRST_BUSINESS, second.ids.contact);
     await link("INSERT INTO job_bigin (business_id, job_id, bigin_id, stage, hash, copied_at) VALUES (?, ?, 'b1', 'Doing', 'x', 0)", FIRST_BUSINESS, second.ids.job);
     await link("INSERT INTO visit_bigin (business_id, visit_id, bigin_id, hash, copied_at) VALUES (?, ?, 'b1', 'x', 0)", FIRST_BUSINESS, second.ids.planned);
+    const message = "INSERT INTO client_message (id, business_id, job_id, kind, contact_id, to_name, to_phone, text, opened_at, opened_by) VALUES ('m1', ?, ?, 'booked', ?, 'X', '+27821234567', 'Hi', 0, ?)";
+    await link(message, FIRST_BUSINESS, second.ids.job, first.ids.contact, first.ids.tech);
+    await link(message, FIRST_BUSINESS, first.ids.job, second.ids.contact, first.ids.tech);
+    await link(message, FIRST_BUSINESS, first.ids.job, first.ids.contact, second.ids.tech);
     await link("UPDATE visit_photo SET visit_id = ? WHERE id = ?", second.ids.done, first.ids.photo);
   });
 });

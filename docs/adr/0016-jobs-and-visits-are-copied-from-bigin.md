@@ -3,7 +3,7 @@
 Agreed on 25 December 2026 (#39). It goes on from ADR 0015: the same check, the same copy, the same screen, and Bigin is still only read. It stays switched off with `biginCopy`.
 
 - **One pass, in order:** companies, people, jobs, visits, and then what was deleted in Bigin. A job needs its contact and a visit needs its job.
-- **A copied job is read-only here** until the switch (#58), apart from messages (#42). One guard in front of the routes refuses every change, so a new route is covered by itself. Bigin's API calls jobs Pipelines and visits Events.
+- **A copied job is read-only here** until the switch (#58), apart from messages (ADR 0017). One guard in front of the routes refuses every change, so a new route is covered by itself. Bigin's API calls jobs Pipelines and visits Events.
 - **"Work on this job here"** ends the copy for one job, for good. From then on nothing from Bigin reaches the job, its visits or its address, and everything can be changed here. The office may press it.
 - **Made by "Bigin copy".** That is a row in `app_user` that nobody can sign in as and no list shows (`is_system`). The history of a job shows it as the one who moved the job.
 - **An exception to ADR 0011:** the copy writes `job.status` itself, in `src/worker/bigin-jobs.ts`. A copied job is wherever Bigin says it is, not where our lifecycle would take it. No listener hears about it, and nothing is sent or looked up because of it.

@@ -93,7 +93,7 @@ export function isoDate(v: unknown): string | null {
 }
 
 /** The Technician still needs a part, or Bigin says so of a copied Job. Needs `job_bigin bi` in the query. */
-const PARTS_NEEDED = `(EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) OR bi.part_status IS 'Needed')`;
+export const PARTS_NEEDED = `(EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) OR bi.part_status IS 'Needed')`;
 
 const PHONE_OF = (contact: string) => `(SELECT COALESCE(e164, as_typed) FROM contact_phone WHERE contact_id = ${contact} ORDER BY position LIMIT 1)`;
 const COMPANY_OF = (contact: string) => `(SELECT o.name FROM contact_company l JOIN contact o ON o.id = l.company_id WHERE l.contact_id = ${contact})`;
@@ -174,6 +174,13 @@ const toJob = (r: JobRow, today: string): Job => ({
 export async function loadJob(c: Ctx, id: string): Promise<Job | null> {
   const row = await c.var.db.prepare(`${JOB_SELECT} WHERE j.id = ? AND j.business_id = :business`).bind(id).first<JobRow>();
   return row ? toJob(row, capeTownDate(c.var.deps.clock.now())) : null;
+}
+
+/** The id of the Job that an address names, by its id or by its number ("AR9010"). Null when this business has no such Job. */
+export async function jobIdOf(db: BusinessDb, address: string): Promise<string | null> {
+  const number = parseJobRef(address);
+  const row = await db.prepare(`SELECT id FROM job WHERE ${number === null ? "id" : "number"} = ? AND business_id = :business`).bind(number ?? address).first<{ id: string }>();
+  return row?.id ?? null;
 }
 
 /** What the Office fills in about a Job: the columns to save, and how each reads in the history. */
@@ -379,8 +386,7 @@ export function jobRoutes() {
 
   /** One Job, by its id or by its number ("AR9010"), as in the address of its page. */
   r.get("/:id", async (c) => {
-    const number = parseJobRef(c.req.param("id"));
-    const id = number === null ? c.req.param("id") : (await c.var.db.prepare("SELECT id FROM job WHERE number = ? AND business_id = :business").bind(number).first<{ id: string }>())?.id;
+    const id = await jobIdOf(c.var.db, c.req.param("id"));
     const job = id ? await loadJob(c, id) : null;
     return job ? c.json(job) : c.json({ error: "not_found" }, 404);
   });
@@ -476,8 +482,8 @@ export const unlessFromBigin = (through: Through): import("hono").MiddlewareHand
     .first();
   return copied ? c.json({ error: "change_in_bigin" }, 409) : next();
 };
-/** Messages to the client will go here too (#42). */
-const ALLOWED_ON_COPIES = ["/work-here"];
+/** Taking the Job over, and noting a message to the client, which changes nothing about the Job. */
+const ALLOWED_ON_COPIES = ["/work-here", "/messages"];
 
 /** Jobs a Contact appears on, newest first, with the role(s) they play. */
 export async function jobsForContact(db: BusinessDb, contactId: string) {

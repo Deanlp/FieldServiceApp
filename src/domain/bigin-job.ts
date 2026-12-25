@@ -117,6 +117,16 @@ const FINDINGS: [field: string, label: string][] = [
   ["Primary_Cause_of_Failure", "Cause"], ["Secondary_Damage", "Other damage"], ["Required_Parts", "Parts needed"],
 ];
 
+const RESULT = "Result in Bigin";
+const OURS = new RegExp(`^(${[...FINDINGS.map(([, label]) => label), RESULT].join("|")}): `);
+
+/** Only what the technician wrote on a copied visit, without the lines that the copy adds under it. For a message to the client. */
+export function technicianWords(notes: string): string | null {
+  const lines = notes.split("\n");
+  const added = lines.findIndex((l) => OURS.test(l));
+  return (added < 0 ? lines : lines.slice(0, added)).join("\n").trim() || null;
+}
+
 export interface CopiedVisit {
   biginId: string;
   name: string;
@@ -135,7 +145,7 @@ export function copiedVisit(r: BiginRecord): CopiedVisit {
   const result = chosen("result", r.Repair_Status);
   const report = plain(r.ServiceREport);
   const findings = FINDINGS.flatMap(([field, label]) => (plain(r[field]) ? [`${label}: ${plain(r[field])}`] : []));
-  const notes = [report, ...findings, result && `Result in Bigin: ${result}`].filter(Boolean).join("\n");
+  const notes = [report, ...findings, result && `${RESULT}: ${result}`].filter(Boolean).join("\n");
   const owner = r.Owner as { name?: unknown; email?: unknown } | null | undefined;
   return {
     biginId: String(r.id),
