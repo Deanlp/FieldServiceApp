@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
-import type { AppContext } from "./app";
+import type { AppContext, Deps } from "./app";
+import { afterResponse } from "./background";
 import { constantTimeEqual, randomToken, sha256Hex, sixDigitCode } from "./crypto";
+import { countTry, isLimited, MAX_TRIES_PER_HOUR, networkOf } from "./sign-in-limit";
 
 export type Role = "office" | "technician";
 
@@ -40,6 +42,25 @@ export async function findUserByEmail(db: D1Database, email: string): Promise<Us
   return db.prepare("SELECT * FROM app_user WHERE email = ?").bind(email).first<UserRow>();
 }
 
+/** Emails a new sign-in code if the address belongs to an active user who hasn't had too many this hour. */
+async function sendCode(db: D1Database, deps: Deps, email: string, now: number) {
+  const user = email ? await findUserByEmail(db, email) : null;
+  if (!user || user.active !== 1) return;
+  const recent = await db.prepare("SELECT COUNT(*) AS n FROM sign_in_code WHERE user_id = ? AND created_at > ?")
+    .bind(user.id, now - 60 * MINUTE)
+    .first<{ n: number }>();
+  if ((recent?.n ?? 0) >= MAX_CODES_PER_HOUR) return;
+  const code = sixDigitCode();
+  await db.prepare("INSERT INTO sign_in_code (id, user_id, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), user.id, await sha256Hex(`${user.id}:${code}`), now, now + CODE_LIFETIME)
+    .run();
+  await deps.mailer.send({
+    to: [user.email],
+    subject: `Your Happy Home sign-in code: ${code}`,
+    text: `Your sign-in code is ${code}. It expires in 10 minutes. If you didn't ask for it, ignore this email.`,
+  });
+}
+
 /** Routes that work without a session: setup, request a code, verify it, sign out. */
 export function authRoutes() {
   const r = new Hono<AppContext>();
@@ -68,29 +89,12 @@ export function authRoutes() {
 
   r.post("/auth/request-code", async (c) => {
     const { email: raw } = await c.req.json<{ email?: string }>().catch(() => ({}) as { email?: string });
-    const email = normaliseEmail(raw);
-    const user = email ? await findUserByEmail(c.env.DB, email) : null;
     const now = c.var.deps.clock.now();
-
-    if (user && user.active === 1) {
-      const recent = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sign_in_code WHERE user_id = ? AND created_at > ?")
-        .bind(user.id, now - 60 * MINUTE)
-        .first<{ n: number }>();
-      if ((recent?.n ?? 0) < MAX_CODES_PER_HOUR) {
-        const code = sixDigitCode();
-        await c.env.DB.prepare(
-          "INSERT INTO sign_in_code (id, user_id, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-        )
-          .bind(crypto.randomUUID(), user.id, await sha256Hex(`${user.id}:${code}`), now, now + CODE_LIFETIME)
-          .run();
-        await c.var.deps.mailer.send({
-          to: [user.email],
-          subject: `Your Happy Home sign-in code: ${code}`,
-          text: `Your sign-in code is ${code}. It expires in 10 minutes. If you didn't ask for it, ignore this email.`,
-        });
-      }
+    if ((await countTry(c.env.DB, networkOf(c.req.header("cf-connecting-ip")), now)) > MAX_TRIES_PER_HOUR) {
+      return c.json({ error: "too_many_tries" }, 429);
     }
-    // Same answer whether or not the email belongs to anyone.
+    // Answer first, the same way for every address, and look it up afterwards.
+    await afterResponse(c, () => sendCode(c.env.DB, c.var.deps, normaliseEmail(raw), now));
     return c.json({ ok: true });
   });
 
@@ -98,28 +102,33 @@ export function authRoutes() {
     const body = await c.req.json<{ email?: string; code?: string }>().catch(() => ({}) as { email?: string; code?: string });
     const email = normaliseEmail(body.email);
     const code = typeof body.code === "string" ? body.code.trim() : "";
-    const user = email ? await findUserByEmail(c.env.DB, email) : null;
     const now = c.var.deps.clock.now();
-    const invalid = () => c.json({ error: "invalid_code" }, 401);
-    if (!user || user.active !== 1 || !/^\d{6}$/.test(code)) return invalid();
+    const network = networkOf(c.req.header("cf-connecting-ip"));
+    if (await isLimited(c.env.DB, network, now)) return c.json({ error: "too_many_tries" }, 429);
 
-    const latest = await c.env.DB.prepare(
-      "SELECT id, code_hash, expires_at, used_at, failed_attempts FROM sign_in_code WHERE user_id = ? ORDER BY created_at DESC LIMIT 1",
+    // Every address takes the same steps, so the time taken says nothing about who has a login.
+    const user = await c.env.DB.prepare(
+      `SELECT u.*, k.id AS code_id, k.code_hash, k.expires_at, k.used_at, k.failed_attempts
+       FROM app_user u LEFT JOIN sign_in_code k
+         ON k.id = (SELECT id FROM sign_in_code WHERE user_id = u.id ORDER BY created_at DESC LIMIT 1)
+       WHERE u.email = ? AND u.active = 1`,
     )
-      .bind(user.id)
-      .first<{ id: string; code_hash: string; expires_at: number; used_at: number | null; failed_attempts: number }>();
-    if (!latest || latest.used_at !== null || latest.expires_at < now || latest.failed_attempts >= MAX_FAILED_ATTEMPTS) {
-      return invalid();
-    }
-    if (!constantTimeEqual(await sha256Hex(`${user.id}:${code}`), latest.code_hash)) {
-      await c.env.DB.prepare("UPDATE sign_in_code SET failed_attempts = failed_attempts + 1 WHERE id = ?").bind(latest.id).run();
-      return invalid();
+      .bind(email)
+      .first<UserRow & { code_id: string | null; code_hash: string; expires_at: number; used_at: number | null; failed_attempts: number }>();
+    const live =
+      user !== null && user.code_id !== null && user.used_at === null && user.expires_at >= now &&
+      user.failed_attempts < MAX_FAILED_ATTEMPTS && /^\d{6}$/.test(code);
+    const matches = constantTimeEqual(await sha256Hex(`${user?.id ?? ""}:${code}`), live ? user.code_hash : "0".repeat(64));
+    if (!live || !matches) {
+      await c.env.DB.prepare("UPDATE sign_in_code SET failed_attempts = failed_attempts + 1 WHERE id = ?").bind(live ? user.code_id : "").run();
+      await countTry(c.env.DB, network, now);
+      return c.json({ error: "invalid_code" }, 401);
     }
 
     const token = randomToken();
     const lifetime = SESSION_LIFETIME[user.role];
     await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE sign_in_code SET used_at = ? WHERE id = ?").bind(now, latest.id),
+      c.env.DB.prepare("UPDATE sign_in_code SET used_at = ? WHERE id = ?").bind(now, user.code_id),
       c.env.DB.prepare("INSERT INTO user_session (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").bind(
         await sha256Hex(token),
         user.id,
