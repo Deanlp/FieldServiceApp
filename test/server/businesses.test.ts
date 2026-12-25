@@ -97,7 +97,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /jobs/:id/timeline": (id) => ["office", `/jobs/${id.job}/timeline`],
   "GET /jobs/:id/warranty": (id) => ["office", `/jobs/${id.job}/warranty`],
   "PATCH /jobs/:id/warranty": (id) => ["office", `/jobs/${id.job}/warranty`, { sparesReturned: true }],
-  "PATCH /jobs/:id/service-address": (id) => ["office", `/jobs/${id.job}/service-address`, { line: "Changed", suburb: "Changed" }],
+  "PATCH /jobs/:id": (id) => ["office", `/jobs/${id.job}`, { reportedFault: "Changed", serviceAddress: { line: "Changed", suburb: "Changed" } }],
   "POST /jobs/:id/transition": (id) => ["office", `/jobs/${id.job}/transition`, { to: "Closed", reason: "Cancelled" }],
   "POST /jobs/:id/step": (id) => ["office", `/jobs/${id.job}/step`, { step: "takenToWorkshop" }],
   "POST /jobs/:id/work-here": (id) => ["office", `/jobs/${id.job}/work-here`],
@@ -125,7 +125,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
 /** Routes that answer with a list, a search or a sum: they hold the business's own records and none of the other's. */
 const LISTS: Record<string, [who: Who, path: string][]> = {
   "GET /contacts": [["office", "/contacts?q=082"], ["office", "/contacts?q=same@home"], ["office", "/contacts?q=Person"]],
-  "GET /jobs": [["office", "/jobs"], ["office", "/jobs?open=true"], ["office", "/jobs?status=Waiting%20for%20parts"]],
+  "GET /jobs": [["office", "/jobs"], ["office", "/jobs?open=true"], ["office", "/jobs?status=Waiting%20for%20parts"], ["office", "/jobs?q=082%20123"], ["office", "/jobs?q=Person"], ["office", "/jobs?q=Partner"]],
   "GET /parts/awaiting": [["office", "/parts/awaiting"]],
   "GET /schedule": [["office", `/schedule?from=${TODAY}&to=${TODAY}`]],
   "GET /technicians": [["office", "/technicians"]],
@@ -147,7 +147,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
 const OTHERWISE = [
   "GET /health", "GET /me", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
   "POST /contacts", "POST /jobs", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
-  "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
+  "GET /jobs/counts", "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
 ];
 
 describe("two businesses in one app", () => {

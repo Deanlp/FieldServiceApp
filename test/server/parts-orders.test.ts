@@ -91,7 +91,7 @@ describe("ordering parts for a Job", () => {
 
     await order(job.id, { parts: [{ partNumber: "SL-9", description: "Door seal", quantity: 1, visitPartId: after.needed[0].id }] });
     expect((await call("GET", `/api/jobs/${job.id}`)).body.partsNeeded).toBe(false);
-    expect((await call("GET", "/api/jobs")).body[0].partsNeeded).toBe(false);
+    expect((await call("GET", "/api/jobs")).body.jobs[0].next).toBe("The parts are due Friday 6 November");
   });
 
   it("moves the Job to Waiting for parts", async () => {

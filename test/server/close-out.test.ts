@@ -82,7 +82,7 @@ describe("finishing a Visit", () => {
     await closeOut(visit, { partsNeeded: [{ partNumber: "NEW-123", description: "Oven door glass", quantity: 1 }] });
 
     expect((await call("GET", `/api/jobs/${job.id}`)).body.partsNeeded).toBe(true);
-    expect((await call("GET", "/api/jobs")).body[0].partsNeeded).toBe(true);
+    expect((await call("GET", "/api/jobs")).body.jobs[0].next).toBe("Check the report, then quote");
     expect((await call("GET", `/api/jobs/${job.id}/visits`)).body[0].closeOut.partsNeeded).toEqual([
       { partNumber: "NEW-123", description: "Oven door glass", quantity: 1 },
     ]);
@@ -176,7 +176,7 @@ describe("photos", () => {
     expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {})).status).toBe(401);
     expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, techTwo.cookie)).status).toBe(404);
     // Once TechTwo has a Visit on the same Job she may see the history.
-    await call("POST", `/api/jobs/${(await call("GET", "/api/jobs")).body[0].id}/visits`, { technicianId: techTwo.user.id, date: "2026-11-09", startTime: "08:00" });
+    await call("POST", `/api/jobs/${(await call("GET", "/api/jobs")).body.jobs[0].id}/visits`, { technicianId: techTwo.user.id, date: "2026-11-09", startTime: "08:00" });
     expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, techTwo.cookie)).status).toBe(200);
   });
 

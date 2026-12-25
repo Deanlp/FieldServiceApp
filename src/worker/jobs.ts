@@ -1,12 +1,15 @@
 import { Hono } from "hono";
 import type { PartStatus } from "../domain/bigin-job";
-import { applyEvent, isOpen, jobLabels, type ClosingReason, type JobEvent, type JobState, type JobStatus } from "../domain/job-lifecycle";
+import { applyEvent, isOpen, JOB_STATUSES, jobLabels, waitsForFee, type ClosingReason, type JobEvent, type JobState, type JobStatus } from "../domain/job-lifecycle";
 import { parseJobRef } from "../domain/job-number";
+import { nextLine } from "../domain/next-line";
+import { searchDigits } from "../domain/phone";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { capeTownDate } from "./my";
 import { canonicalPicklistValue } from "./picklists";
+import { TECHNICIAN_NAME } from "./sql";
 import { calculateAfterResponse, joinAddress, queueJobLookups } from "./travel";
 
 export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
@@ -15,6 +18,9 @@ export type LeadChannel = (typeof LEAD_CHANNELS)[number];
 interface ContactSummary {
   id: string;
   name: string;
+  /** The first of their numbers. */
+  phone: string | null;
+  company: string | null;
 }
 
 export interface Job {
@@ -26,6 +32,8 @@ export interface Job {
   /** Null when the Job came direct. */
   partner: { id: string; name: string; showsReleaseForm: boolean; joinsSmegClaim: boolean } | null;
   serviceAddress: { line: string; suburb: string };
+  /** What the Technician needs to get in. Gone for good when the Job closes. */
+  gateCode: string | null;
   /** No longer asked on screen. */
   leadChannel: LeadChannel | null;
   partnerReference: string | null;
@@ -36,6 +44,8 @@ export interface Job {
   faultCategory: string | null;
   /** What shows beside the status: "Waiting for fee", "In the workshop". */
   labels: string[];
+  /** What happens next, in one line. */
+  next: string;
   feeBeforeVisit: boolean;
   feePaidAt: number | null;
   /** Known before the Job closes when the visit report or the check already settled it. */
@@ -85,11 +95,20 @@ export function isoDate(v: unknown): string | null {
 /** The Technician still needs a part, or Bigin says so of a copied Job. Needs `job_bigin bi` in the query. */
 const PARTS_NEEDED = `(EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) OR bi.part_status IS 'Needed')`;
 
+const PHONE_OF = (contact: string) => `(SELECT COALESCE(e164, as_typed) FROM contact_phone WHERE contact_id = ${contact} ORDER BY position LIMIT 1)`;
+const COMPANY_OF = (contact: string) => `(SELECT o.name FROM contact_company l JOIN contact o ON o.id = l.company_id WHERE l.contact_id = ${contact})`;
+
 const JOB_SELECT = `
   SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name, pt.shows_release_form, pt.joins_smeg_claim,
+    ${PHONE_OF("j.customer_id")} AS customer_phone, ${COMPANY_OF("j.customer_id")} AS customer_company, ${PHONE_OF("j.payer_id")} AS payer_phone, ${COMPANY_OF("j.payer_id")} AS payer_company,
     bi.stage AS bigin_stage, bi.service_report, bi.note AS bigin_note, bi.part_status, (bi.job_id IS NOT NULL AND bi.here_at IS NULL) AS from_bigin,
     ${PARTS_NEEDED} AS parts_needed,
-    (EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id) AND NOT EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id AND o.arrived_at IS NULL)) AS parts_in,
+    (SELECT COUNT(*) FROM part_order WHERE job_id = j.id) AS parts_ordered,
+    (SELECT COUNT(arrived_at) FROM part_order WHERE job_id = j.id) AS parts_arrived,
+    (SELECT MIN(expected_date) FROM part_order WHERE job_id = j.id AND arrived_at IS NULL) AS parts_expected,
+    (SELECT json_object('date', v.date, 'technician', ${TECHNICIAN_NAME}) FROM visit v JOIN app_user u ON u.id = v.technician_id
+      WHERE v.job_id = j.id AND v.status != 'Done' ORDER BY v.date, v.start_time LIMIT 1) AS next_visit,
+    EXISTS (SELECT 1 FROM visit WHERE job_id = j.id AND status = 'Done') AS visited,
     (SELECT COALESCE(SUM(round_trip_km), 0) FROM visit WHERE job_id = j.id) AS travel_km,
     (SELECT COUNT(*) FROM visit WHERE job_id = j.id AND round_trip_km IS NULL) AS visits_missing_km
   FROM job j
@@ -110,18 +129,20 @@ type JobRow = Record<string, unknown> & StateRow & {
   partner_id: string | null; partner_name: string | null; shows_release_form: number | null; service_line: string; service_suburb: string; lead_channel: LeadChannel | null;
   partner_reference: string | null; payer_reference: string | null; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
-  closed_on: string | null; parts_needed: number; parts_in: number; travel_km: number; visits_missing_km: number; created_at: number;
+  customer_phone: string | null; customer_company: string | null; payer_phone: string | null; payer_company: string | null; gate_code: string | null;
+  closed_on: string | null; parts_needed: number; parts_ordered: number; parts_arrived: number; parts_expected: string | null; next_visit: string | null; visited: number; travel_km: number; visits_missing_km: number; created_at: number;
   from_bigin: number; bigin_stage: string | null; service_report: string | null; bigin_note: string | null; part_status: PartStatus | null;
 };
 
-const toJob = (r: JobRow): Job => ({
+const toJob = (r: JobRow, today: string): Job => ({
   id: r.id,
   number: r.number,
   status: r.status,
-  customer: { id: r.customer_id, name: r.customer_name },
-  payer: { id: r.payer_id, name: r.payer_name },
+  customer: { id: r.customer_id, name: r.customer_name, phone: r.customer_phone, company: r.customer_company },
+  payer: { id: r.payer_id, name: r.payer_name, phone: r.payer_phone, company: r.payer_company },
   partner: r.partner_id ? { id: r.partner_id, name: r.partner_name ?? "", showsReleaseForm: r.shows_release_form === 1, joinsSmegClaim: r.joins_smeg_claim === 1 } : null,
   serviceAddress: { line: r.service_line, suburb: r.service_suburb },
+  gateCode: r.gate_code,
   leadChannel: r.lead_channel,
   partnerReference: r.partner_reference,
   payerReference: r.payer_reference,
@@ -130,21 +151,156 @@ const toJob = (r: JobRow): Job => ({
   reportedFault: r.reported_fault,
   faultCategory: r.fault_category,
   labels: jobLabels(toState(r)),
+  next: nextLine(
+    {
+      status: r.status, waitsForFee: waitsForFee(toState(r)), inWorkshop: r.in_workshop === 1, visit: r.next_visit ? JSON.parse(r.next_visit) : null, visited: r.visited === 1,
+      partsNeeded: r.parts_needed === 1, partsQuoted: r.part_status === "Quoted", ordered: r.parts_ordered, arrived: r.parts_arrived, expected: r.parts_expected,
+      partner: r.fee_before_visit === 1 ? null : r.partner_name, reason: r.outcome, closedOn: r.closed_on,
+    },
+    today,
+  ),
   feeBeforeVisit: r.fee_before_visit === 1,
   feePaidAt: r.fee_paid_at,
   closingReason: r.outcome,
   closedOn: r.closed_on,
   partsNeeded: r.parts_needed === 1,
-  partsIn: r.parts_in === 1,
+  partsIn: r.parts_ordered > 0 && r.parts_arrived === r.parts_ordered,
   travel: { totalKm: Math.round(r.travel_km * 10) / 10, visitsMissingKm: r.visits_missing_km },
   createdAt: r.created_at,
   fromBigin: r.from_bigin === 1,
   bigin: r.bigin_stage === null ? null : { stage: r.bigin_stage, serviceReport: r.service_report, note: r.bigin_note, parts: r.part_status },
 });
 
-export async function loadJob(db: BusinessDb, id: string): Promise<Job | null> {
-  const row = await db.prepare(`${JOB_SELECT} WHERE j.id = ? AND j.business_id = :business`).bind(id).first<JobRow>();
-  return row ? toJob(row) : null;
+export async function loadJob(c: Ctx, id: string): Promise<Job | null> {
+  const row = await c.var.db.prepare(`${JOB_SELECT} WHERE j.id = ? AND j.business_id = :business`).bind(id).first<JobRow>();
+  return row ? toJob(row, capeTownDate(c.var.deps.clock.now())) : null;
+}
+
+/** What the Office fills in about a Job: the columns to save, and how each reads in the history. */
+interface Details {
+  columns: Record<string, string | number | null>;
+  words: Partial<Record<Word, string | null>>;
+}
+const WORDS = [
+  "Problem", "Fault category", "At the address", "Address", "Gate code", "Billing contact", "Billing contact's number", "Partner", "Partner number", "Warranty job", "Client pays before the visit",
+  "Appliance", "Make", "Model", "Serial number", "Bought",
+] as const;
+type Word = (typeof WORDS)[number];
+const yesNo = (v: boolean) => (v ? "yes" : "no");
+
+/** Checks what was filled in. Only what is asked for is read, so that a new Job and a change to one follow the same rules. */
+async function readDetails(db: BusinessDb, b: Record<string, any>, now: Job | null): Promise<Details> {
+  const columns: Details["columns"] = {};
+  const words: Details["words"] = {};
+  const set = (column: string, value: string | number | null, word?: Word, reads: string | null = value as string | null) => {
+    columns[column] = value;
+    if (word) words[word] = reads;
+  };
+  const short = (v: unknown, most = 100) => {
+    const s = text(v);
+    return s !== null && s.length > most ? fail("too_long") : s;
+  };
+  const listed = async (list: Parameters<typeof canonicalPicklistValue>[1], v: unknown, was: string | null | undefined, error: string) => {
+    const s = short(v);
+    return s === null || s === was ? s : ((await canonicalPicklistValue(db, list, s)) ?? fail(error));
+  };
+  const contact = async (id: unknown, error: string) =>
+    (typeof id === "string" ? await db.prepare("SELECT id, name FROM contact WHERE id = ? AND business_id = :business").bind(id).first<{ id: string; name: string }>() : null) ?? fail(error)!;
+
+  if ("customerId" in b) {
+    const c = await contact(b.customerId, "customer_not_found");
+    set("customer_id", c.id, "At the address", c.name);
+  }
+  if (b.payerId) {
+    const c = await contact(b.payerId, "payer_not_found");
+    set("payer_id", c.id, "Billing contact", c.name);
+  }
+  if ("payerReference" in b) set("payer_reference", short(b.payerReference), "Billing contact's number");
+  if ("partnerId" in b) {
+    const id = text(b.partnerId);
+    // A partner that was switched off since stays on the Jobs it has.
+    const partner = id === null ? null : id === now?.partner?.id ? now.partner : ((await db.prepare("SELECT id, name FROM partner WHERE id = ? AND active = 1 AND business_id = :business").bind(id).first<{ id: string; name: string }>()) ?? fail("partner_not_available")!);
+    set("partner_id", partner?.id ?? null, "Partner", partner?.name ?? null);
+  }
+  if ("partnerReference" in b) set("partner_reference", short(b.partnerReference), "Partner number");
+  if ("serviceAddress" in b) {
+    const line = text(b.serviceAddress?.line) ?? "";
+    const suburb = text(b.serviceAddress?.suburb) ?? "";
+    if (!line && !suburb) fail("service_address_required");
+    if (line.length > 200 || suburb.length > 100) fail("too_long");
+    set("service_line", line);
+    set("service_suburb", suburb, "Address", joinAddress(line, suburb));
+  }
+  if ("gateCode" in b) set("gate_code", short(b.gateCode), "Gate code");
+
+  const a = b.appliance ?? {};
+  if ("type" in a) set("appliance_type", (await listed("appliance_type", a.type, now?.appliance.type, "unknown_appliance_type")) ?? fail("appliance_type_required")!, "Appliance");
+  if ("brand" in a) set("brand", await listed("brand", a.brand, now?.appliance.brand, "unknown_brand"), "Make");
+  if ("model" in a) set("model", upper(short(a.model)), "Model");
+  if ("serialNumber" in a) set("serial_number", upper(short(a.serialNumber)), "Serial number");
+  if ("purchaseDate" in a) set("purchase_date", isoDate(a.purchaseDate), "Bought");
+  if ("reportedFault" in b) set("reported_fault", short(b.reportedFault, 5000) ?? fail("reported_fault_required")!, "Problem");
+  if ("faultCategory" in b) set("fault_category", await listed("fault_category", b.faultCategory, now?.faultCategory, "unknown_fault_category"), "Fault category");
+
+  if (typeof b.warranty === "boolean") set("warranty", b.warranty ? 1 : 0, "Warranty job", yesNo(b.warranty));
+  if (typeof b.feeBeforeVisit === "boolean") set("fee_before_visit", b.feeBeforeVisit ? 1 : 0, "Client pays before the visit", yesNo(b.feeBeforeVisit));
+  // The partner's rule decides whether it joins the monthly claim, so without one it would never be claimed.
+  if ((columns.warranty ?? (now?.warranty ? 1 : 0)) === 1 && (columns.partner_id === undefined ? !now?.partner : columns.partner_id === null)) fail("warranty_partner_required");
+  return { columns, words };
+}
+
+/** The Job as `readDetails` words it. */
+const inWords = (job: Job): Record<Word, string | null> => ({
+  Problem: job.reportedFault,
+  "Fault category": job.faultCategory,
+  "At the address": job.customer.name,
+  Address: joinAddress(job.serviceAddress.line, job.serviceAddress.suburb),
+  "Gate code": job.gateCode,
+  "Billing contact": job.payer.name,
+  "Billing contact's number": job.payerReference,
+  Partner: job.partner?.name ?? null,
+  "Partner number": job.partnerReference,
+  "Warranty job": yesNo(job.warranty),
+  "Client pays before the visit": yesNo(job.feeBeforeVisit),
+  Appliance: job.appliance.type,
+  Make: job.appliance.brand,
+  Model: job.appliance.model,
+  "Serial number": job.appliance.serialNumber,
+  Bought: job.appliance.purchaseDate,
+});
+
+/** What a change says in the history, a line for each. The gate code itself never goes in it. */
+function changesInWords(job: Job, after: Details["words"]): string[] {
+  const before = inWords(job);
+  return WORDS.filter((w) => w in after && after[w] !== before[w]).map((w) =>
+    w === "Gate code" ? `Gate code ${after[w] === null ? "removed" : before[w] === null ? "added" : "changed"}` : `${w}: ${before[w] ?? "not set"} → ${after[w] ?? "not set"}`,
+  );
+}
+
+const PAGE = 50;
+const WAITS_FOR_FEE = "(j.status = 'To book' AND j.fee_before_visit = 1 AND j.fee_paid_at IS NULL)";
+
+/** Lower case the way SQLite does it: only A to Z. */
+const lower = (s: string) => s.replace(/[A-Z]/g, (l) => l.toLowerCase());
+/** The words of a search. Something that looks like a phone number is one word, however it is spaced. */
+export const searchWords = (q: string) => (/^[+\d\s()\-.]+$/.test(q) ? [q.replace(/[\s()]/g, "")] : q.split(/\s+/)).filter(Boolean).slice(0, 6);
+
+/** Jobs in which every word of the search is somewhere: on the Job, or with one of its two Contacts. */
+function searching(q: string): { people: string[]; where: string[]; binds: { people: string[]; where: string[] } } {
+  const out = { people: [] as string[], where: [] as string[], binds: { people: [] as string[], where: [] as string[] } };
+  searchWords(lower(q.trim().slice(0, 200))).forEach((word, i) => {
+    const digits = searchDigits(word);
+    const phone = digits.length >= 3 && /^[+\d().-]+$/.test(word);
+    out.people.push(`people${i} AS MATERIALIZED (
+      SELECT c.id FROM contact c LEFT JOIN contact_company l ON l.contact_id = c.id LEFT JOIN contact o ON o.id = l.company_id
+      WHERE c.business_id = :business AND (instr(lower(c.name), ?) > 0 OR instr(lower(o.name), ?) > 0${phone ? " OR EXISTS (SELECT 1 FROM contact_phone p WHERE p.contact_id = c.id AND instr(p.national, ?) > 0)" : ""}))`);
+    out.binds.people.push(word, word, ...(phone ? [digits] : []));
+    out.where.push(`(instr(lower('ar' || j.number || char(10) || j.service_line || char(10) || j.service_suburb || char(10) || j.appliance_type || char(10) || ${["partner_reference", "payer_reference", "brand", "model", "serial_number"].map((x) => `COALESCE(j.${x}, '')`).join(" || char(10) || ")}), ?) > 0
+      OR j.partner_id IN (SELECT id FROM partner WHERE business_id = :business AND instr(lower(name), ?) > 0)
+      OR j.customer_id IN (SELECT id FROM people${i}) OR j.payer_id IN (SELECT id FROM people${i}))`);
+    out.binds.where.push(word, word);
+  });
+  return out;
 }
 
 export function jobRoutes() {
@@ -156,126 +312,117 @@ export function jobRoutes() {
     const db = c.var.db;
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
 
-    const contactExists = async (id: unknown) =>
-      typeof id === "string" ? await db.prepare("SELECT id FROM contact WHERE id = ? AND business_id = :business").bind(id).first<{ id: string }>() : null;
-
-    const customer = (await contactExists(b.customerId)) ?? fail("customer_not_found");
-    const payer = b.payerId ? ((await contactExists(b.payerId)) ?? fail("payer_not_found")) : customer;
-
-    const leadChannel = b.leadChannel == null ? null : LEAD_CHANNELS.includes(b.leadChannel) ? (b.leadChannel as LeadChannel) : fail("unknown_lead_channel");
-    const partner = b.partnerId
-      ? ((await db.prepare("SELECT id FROM partner WHERE id = ? AND active = 1 AND business_id = :business").bind(String(b.partnerId)).first<{ id: string }>()) ?? fail("partner_not_available"))
-      : null;
-    const partnerId = partner?.id ?? null;
-
-    const line = text(b.serviceAddress?.line) ?? "";
-    const suburb = text(b.serviceAddress?.suburb) ?? "";
-    if (!line && !suburb) fail("service_address_required");
-
-    const a = b.appliance ?? {};
-    const typeIn = text(a.type) ?? fail("appliance_type_required");
-    const type = (await canonicalPicklistValue(db, "appliance_type", typeIn!)) ?? fail("unknown_appliance_type");
-    const brandIn = text(a.brand);
-    const brand = brandIn ? ((await canonicalPicklistValue(db, "brand", brandIn)) ?? fail("unknown_brand")) : null;
-    const faultIn = text(b.faultCategory);
-    const faultCategory = faultIn ? ((await canonicalPicklistValue(db, "fault_category", faultIn)) ?? fail("unknown_fault_category")) : null;
-    const reportedFault = text(b.reportedFault) ?? fail("reported_fault_required");
-    const purchaseDate = isoDate(a.purchaseDate);
-
-    const warranty = b.warranty === true;
-    // The partner's rule decides whether it joins the monthly claim, so without one it would never be claimed.
-    if (warranty && !partnerId) fail("warranty_partner_required");
-    // Unless told otherwise, the client pays first: a partner job or a Warranty Job is booked straight away.
-    const feeBeforeVisit = typeof b.feeBeforeVisit === "boolean" ? b.feeBeforeVisit : !warranty && partnerId === null;
+    const { columns } = await readDetails(db, b, null);
+    if (!columns.customer_id) fail("customer_not_found");
+    if (!columns.service_line && !columns.service_suburb) fail("service_address_required");
+    if (!columns.appliance_type) fail("appliance_type_required");
+    if (!columns.reported_fault) fail("reported_fault_required");
+    const leadChannel = b.leadChannel == null ? null : LEAD_CHANNELS.includes(b.leadChannel) ? (b.leadChannel as LeadChannel) : fail("unknown_lead_channel")!;
 
     const id = crypto.randomUUID();
     const now = c.var.deps.clock.now();
+    const row: Details["columns"] = {
+      payer_id: columns.customer_id!, warranty: 0,
+      // Unless told otherwise, the client pays first: a partner job or a Warranty Job is booked straight away.
+      fee_before_visit: columns.warranty !== 1 && !columns.partner_id ? 1 : 0,
+      ...columns, id, status: "To book", lead_channel: leadChannel, created_at: now, created_by: c.var.user.id,
+    };
     await db.batch([
       db
-      .prepare(
-        `INSERT INTO job (id, business_id, number, status, customer_id, payer_id, partner_id, service_line, service_suburb, lead_channel,
-           partner_reference, payer_reference, warranty, appliance_type, brand, model, serial_number, purchase_date,
-           reported_fault, fault_category, fee_before_visit, created_at, created_by)
-         VALUES (?, :business, (SELECT COALESCE(MAX(number), 1000) + 1 FROM job WHERE business_id = :business), 'To book', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        id, customer.id, payer.id, partnerId, line, suburb, leadChannel, text(b.partnerReference), text(b.payerReference),
-        warranty ? 1 : 0, type, brand, upper(a.model), upper(a.serialNumber), purchaseDate, reportedFault, faultCategory,
-        feeBeforeVisit ? 1 : 0, now, c.var.user.id,
-      ),
+        .prepare(`INSERT INTO job (business_id, number, ${Object.keys(row).join(", ")}) VALUES (:business, (SELECT COALESCE(MAX(number), 1000) + 1 FROM job WHERE business_id = :business), ${Object.keys(row).map(() => "?").join(", ")})`)
+        .bind(...Object.values(row)),
       db.prepare("INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status) VALUES (?, ?, ?, ?, NULL, 'To book')").bind(
         crypto.randomUUID(), id, now, c.var.user.id,
       ),
     ]);
-    return c.json(await loadJob(db, id), 201);
+    return c.json(await loadJob(c, id), 201);
   });
 
+  /** A page of Jobs, newest first: `status` (one or more) or `open`, words to search for in `q`, and `page`. */
   r.get("/", async (c) => {
-    const statuses = c.req.queries("status") ?? [];
-    const open = c.req.query("open") === "true";
-    const where = ["j.business_id = :business"];
-    const binds: unknown[] = [];
-    if (statuses.length) {
-      where.push(`j.status IN (${statuses.map(() => "?").join(",")})`);
-      binds.push(...statuses);
-    }
-    if (open) where.push("j.status != 'Closed'");
-    const { results } = await c.var.db.prepare(
-      `SELECT j.id, j.number, j.status, j.warranty, NULL AS joins_smeg_claim, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name,
-              ${PARTS_NEEDED} AS parts_needed
-       FROM job j JOIN contact cu ON cu.id = j.customer_id LEFT JOIN job_bigin bi ON bi.job_id = j.id
-       WHERE ${where.join(" AND ")} ORDER BY j.number DESC LIMIT 200`,
-    )
-      .bind(...binds)
-      .all<StateRow & { id: string; number: number; appliance_type: string; reported_fault: string; service_suburb: string; created_at: number; customer_name: string; parts_needed: number }>();
-    return c.json(
-      results.map((j) => ({
-        id: j.id, number: j.number, status: j.status, labels: jobLabels(toState(j)), warranty: j.warranty === 1, applianceType: j.appliance_type,
-        reportedFault: j.reported_fault, serviceSuburb: j.service_suburb, customerName: j.customer_name, partsNeeded: j.parts_needed === 1, createdAt: j.created_at,
-      })),
-    );
+    const asked = c.req.queries("status") ?? [];
+    // By name, so that the index on the status finds the few that are open among all the closed ones.
+    const statuses = c.req.query("open") === "true" ? JOB_STATUSES.filter(isOpen) : asked;
+    const page = Math.min(Math.max(1, Math.trunc(Number(c.req.query("page"))) || 1), 100_000);
+    const search = searching(c.req.query("q") ?? "");
+    const where = ["j.business_id = :business", ...(statuses.length ? [`j.status IN (${statuses.map(() => "?").join(",")})`] : []), ...search.where].join(" AND ");
+    // In To book, the Jobs that can be booked now come first.
+    const order = `${asked.length === 1 && asked[0] === "To book" ? `${WAITS_FOR_FEE}, ` : ""}j.number DESC`;
+    const { results } = await c.var.db
+      .prepare(
+        `${search.people.length ? `WITH ${search.people.join(", ")}` : ""} ${JOB_SELECT}
+         WHERE j.id IN (SELECT j.id FROM job j WHERE ${where} ORDER BY ${order} LIMIT ${PAGE + 1} OFFSET ${(page - 1) * PAGE}) ORDER BY ${order}`,
+      )
+      .bind(...search.binds.people, ...statuses, ...search.binds.where)
+      .all<JobRow>();
+    const today = capeTownDate(c.var.deps.clock.now());
+    return c.json({
+      jobs: results.slice(0, PAGE).map((row) => {
+        const { id, number, status, labels, next, customer, appliance, serviceAddress, partner, partnerReference } = toJob(row, today);
+        return {
+          id, number, status, labels, next, customerName: customer.name, appliance: { type: appliance.type, brand: appliance.brand },
+          place: serviceAddress.suburb || serviceAddress.line, partner: partner?.name ?? null, partnerReference,
+        };
+      }),
+      page,
+      pageSize: PAGE,
+      more: results.length > PAGE,
+    });
+  });
+
+  /** How many Jobs are in each status. */
+  r.get("/counts", async (c) => {
+    const { results } = await c.var.db.prepare("SELECT status, COUNT(*) AS n FROM job WHERE business_id = :business GROUP BY status").all<{ status: string; n: number }>();
+    const counts = new Map(results.map((x) => [x.status, x.n]));
+    return c.json(Object.fromEntries(JOB_STATUSES.map((status) => [status, counts.get(status) ?? 0])));
   });
 
   /** One Job, by its id or by its number ("AR9010"), as in the address of its page. */
   r.get("/:id", async (c) => {
     const number = parseJobRef(c.req.param("id"));
     const id = number === null ? c.req.param("id") : (await c.var.db.prepare("SELECT id FROM job WHERE number = ? AND business_id = :business").bind(number).first<{ id: string }>())?.id;
-    const job = id ? await loadJob(c.var.db, id) : null;
+    const job = id ? await loadJob(c, id) : null;
     return job ? c.json(job) : c.json({ error: "not_found" }, 404);
   });
 
-  /** Corrects where the repair is. With travel km switched on, Visits' km are worked out again (unless typed in). */
-  r.patch("/:id/service-address", async (c) => {
+  /**
+   * Changes what is known about an open Job: the problem, its two Contacts, the address, the partner, who pays and the appliance.
+   * Send only what changes. The history says what each was and is now. A Contact's own address stays as it is.
+   */
+  r.patch("/:id", async (c) => {
     const db = c.var.db;
     const id = c.req.param("id");
-    const current = await db.prepare("SELECT status, service_line, service_suburb FROM job WHERE id = ? AND business_id = :business").bind(id).first<{ status: string; service_line: string; service_suburb: string }>();
-    if (!current) return c.json({ error: "not_found" }, 404);
-    if (!isOpen(current.status)) return c.json({ error: "job_not_open" }, 400);
-    const b = ((await c.req.json().catch(() => null)) ?? {}) as { line?: unknown; suburb?: unknown };
-    const line = text(b.line) ?? "";
-    const suburb = text(b.suburb) ?? "";
-    if (!line && !suburb) return c.json({ error: "service_address_required" }, 400);
-    if (line.length > 200 || suburb.length > 100) return c.json({ error: "service_address_too_long" }, 400);
-    if (line === current.service_line && suburb === current.service_suburb) return c.json(await loadJob(db, id));
+    const before = await loadJob(c, id);
+    if (!before) return c.json({ error: "not_found" }, 404);
+    if (!isOpen(before.status)) return c.json({ error: "job_not_open" }, 400);
+    const { columns, words } = await readDetails(db, ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>, before);
+    const lines = changesInWords(before, words);
+    const names = Object.keys(columns);
+    if (names.length === 0) return c.json(before);
 
-    await db.prepare("UPDATE job SET service_line = ?, service_suburb = ? WHERE id = ? AND business_id = :business").bind(line, suburb, id).run();
-    await recordJobNote(c, id, "address", `Service address changed: ${joinAddress(current.service_line, current.service_suburb)} → ${joinAddress(line, suburb)}`);
-    const queued = c.var.deps.features.travelKm ? await queueJobLookups(db, id, c.var.deps.clock.now()) : [];
-    const body = await loadJob(db, id);
+    const [update] = await db.batch([
+      db.prepare(`UPDATE job SET ${names.map((n) => `${n} = ?`).join(", ")} WHERE id = ? AND status != 'Closed' AND business_id = :business`).bind(...Object.values(columns), id),
+      ...(lines.length ? [jobNote(c, id, "edit", lines.join("\n"))] : []),
+    ]);
+    if ((update?.meta.changes ?? 0) === 0) return c.json({ error: "conflict" }, 409);
+    // With travel km switched on, the Visits' km are worked out again, unless somebody typed them in.
+    const moved = "Address" in words && words.Address !== inWords(before).Address;
+    const queued = moved && c.var.deps.features.travelKm ? await queueJobLookups(db, id, c.var.deps.clock.now()) : [];
+    const job = await loadJob(c, id);
     await calculateAfterResponse(c, queued);
-    return c.json(body);
+    return c.json(job);
   });
 
   const saved = async (c: Ctx, id: string, res: EventOutcome) =>
-    res.ok ? c.json(await loadJob(c.var.db, id)) : c.json({ error: res.error }, res.error === "not_found" ? 404 : res.error === "conflict" ? 409 : 400);
+    res.ok ? c.json(await loadJob(c, id)) : c.json({ error: res.error }, res.error === "not_found" ? 404 : res.error === "conflict" ? 409 : 400);
 
   /** Ends the copy from Bigin for this one Job, so that it can be worked on here. There is no way back (ADR 0016). */
   r.post("/:id/work-here", async (c) => {
     const id = c.req.param("id");
-    if (!(await loadJob(c.var.db, id))) return c.json({ error: "not_found" }, 404);
+    if (!(await loadJob(c, id))) return c.json({ error: "not_found" }, 404);
     const done = await c.var.db.prepare("UPDATE job_bigin SET here_at = ? WHERE job_id = ? AND here_at IS NULL AND business_id = :business").bind(c.var.deps.clock.now(), id).run();
     if (done.meta.changes > 0) await recordJobNote(c, id, "bigin", "Worked on here from now on. Changes in Bigin no longer reach this job");
-    return c.json(await loadJob(c.var.db, id));
+    return c.json(await loadJob(c, id));
   });
 
   /** The Office moves a Job by hand, to any status. */
@@ -301,7 +448,7 @@ export function jobRoutes() {
     )
       .bind(c.req.param("id"))
       .all<{ kind: string; at: number; by_name: string; from_status: string | null; to_status: string; outcome: string | null; note: string | null }>();
-    if (results.length === 0 && !(await loadJob(c.var.db, c.req.param("id")))) return c.json({ error: "not_found" }, 404);
+    if (results.length === 0 && !(await loadJob(c, c.req.param("id")))) return c.json({ error: "not_found" }, 404);
     return c.json(
       results.map((e) =>
         e.kind === "status"
@@ -431,8 +578,8 @@ export async function applyJobEvent(c: Ctx, id: string, event: JobEvent, note: s
   const [update] = await db.batch([
     db
       .prepare(
-        `UPDATE job SET status = ?, outcome = ?, closed_on = ?, in_workshop = ?, fee_paid_at = ?
-         WHERE id = ? AND status = ? AND in_workshop = ? AND fee_paid_at IS ? AND business_id = :business`,
+        `UPDATE job SET status = ?1, outcome = ?2, closed_on = ?3, in_workshop = ?4, fee_paid_at = ?5, gate_code = iif(?1 = 'Closed', NULL, gate_code)
+         WHERE id = ?6 AND status = ?7 AND in_workshop = ?8 AND fee_paid_at IS ?9 AND business_id = :business`,
       )
       .bind(
         next.status, next.reason, closed ? (moved ? capeTownDate(now) : row.closed_on) : null, next.inWorkshop ? 1 : 0, next.feePaid ? (row.fee_paid_at ?? now) : null,
@@ -458,11 +605,14 @@ export async function applyJobEvent(c: Ctx, id: string, event: JobEvent, note: s
   return { ok: true };
 }
 
+const jobNote = (c: Ctx, jobId: string, kind: string, note: string) =>
+  c.var.db
+    .prepare(
+      "INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, note, kind) SELECT ?, ?, ?, ?, status, status, ?, ? FROM job WHERE id = ? AND business_id = :business",
+    )
+    .bind(crypto.randomUUID(), jobId, c.var.deps.clock.now(), c.var.user.id, note, kind, jobId);
+
 /** Adds a non-status entry (e.g. a Visit change) to a Job's timeline. */
 export async function recordJobNote(c: Ctx, jobId: string, kind: string, note: string) {
-  await c.var.db.prepare(
-    "INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, note, kind) SELECT ?, ?, ?, ?, status, status, ?, ? FROM job WHERE id = ? AND business_id = :business",
-  )
-    .bind(crypto.randomUUID(), jobId, c.var.deps.clock.now(), c.var.user.id, note, kind, jobId)
-    .run();
+  await jobNote(c, jobId, kind, note).run();
 }

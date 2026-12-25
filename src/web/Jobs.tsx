@@ -1,19 +1,17 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { FEATURES } from "../domain/features";
-import { CLOSING_REASONS, isOpen, JOB_STATUSES } from "../domain/job-lifecycle";
+import { CLOSING_REASONS, isOpen, JOB_STATUSES, type JobStatus } from "../domain/job-lifecycle";
+import { isSaPhone } from "../domain/phone";
 import { jobRef } from "../domain/job-number";
 import { api } from "./api";
-import type { Contact } from "./Contacts";
+import { displayPhone, type Contact } from "./Contacts";
+import { ApplianceForm, ERRORS, PeopleForm, PicklistSelect, ContactPicker, ProblemForm, useLists } from "./JobEdit";
 import { JobPartsSection } from "./Parts";
 import { Link, navigate, setQuery, useAddress } from "./router";
-import { dayLabel, JobVisits } from "./Schedule";
+import { JobVisits, type Visit } from "./Schedule";
 import { km } from "./Travel";
 import { applianceName, ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
 import { WarrantySection } from "./Warranty";
-
-type Picklists = { applianceType: string[]; brand: string[]; faultCategory: string[] };
-type ListKey = keyof Picklists;
-const LIST_ROUTE: Record<ListKey, string> = { applianceType: "appliance-type", brand: "brand", faultCategory: "fault-category" };
 
 export interface Partner {
   id: string;
@@ -24,14 +22,22 @@ export interface Partner {
   joinsSmegClaim: boolean;
 }
 
+interface JobContact {
+  id: string;
+  name: string;
+  phone: string | null;
+  company: string | null;
+}
+
 export interface Job {
   id: string;
   number: number;
   status: string;
-  customer: { id: string; name: string };
-  payer: { id: string; name: string };
+  customer: JobContact;
+  payer: JobContact;
   partner: Partner | null;
   serviceAddress: { line: string; suburb: string };
+  gateCode: string | null;
   partnerReference: string | null;
   payerReference: string | null;
   warranty: boolean;
@@ -39,6 +45,8 @@ export interface Job {
   reportedFault: string;
   faultCategory: string | null;
   labels: string[];
+  /** What happens next, in one line. */
+  next: string;
   feeBeforeVisit: boolean;
   feePaidAt: number | null;
   closingReason: string | null;
@@ -67,13 +75,19 @@ interface JobSummary {
   number: number;
   status: string;
   labels: string[];
-  warranty: boolean;
-  applianceType: string;
-  reportedFault: string;
-  serviceSuburb: string;
+  next: string;
   customerName: string;
-  partsNeeded: boolean;
-  createdAt: number;
+  appliance: { type: string; brand: string | null };
+  /** The suburb, or the street when there is none. */
+  place: string;
+  partner: string | null;
+  partnerReference: string | null;
+}
+interface JobPageOfList {
+  jobs: JobSummary[];
+  page: number;
+  pageSize: number;
+  more: boolean;
 }
 
 const when = (ms: number) =>
@@ -87,53 +101,6 @@ export interface ContactJob {
   applianceType: string;
   reportedFault: string;
   roles: string[];
-}
-
-const ERRORS: Record<string, string> = {
-  partner_not_available: "That partner has been switched off. Choose another one.",
-  warranty_partner_required: "Choose the partner that pays for the warranty.",
-  appliance_type_required: "Choose the appliance type.",
-  reported_fault_required: "Describe the reported fault.",
-  service_address_required: "Enter the service address.",
-  invalid_purchase_date: "The purchase date isn't a real date.",
-  payer_not_found: "The billing contact couldn't be found. Choose one again.",
-  reason_required: "Choose a reason.",
-  change_in_bigin: "This job comes from Bigin. Change it there, or press Work on this job here.",
-  serial_and_purchase_date_required: "Add the serial number and purchase date under SMEG warranty first. SMEG rejects claims without them.",
-};
-
-function PicklistSelect({
-  label, list, value, onChange, lists, onListsChange, required,
-}: {
-  label: string; list: ListKey; value: string; onChange: (v: string) => void; lists: Picklists; onListsChange: () => Promise<void>; required?: boolean;
-}) {
-  return (
-    <label>
-      {label}
-      <select
-        required={required}
-        value={value}
-        onChange={async (e) => {
-          if (e.target.value !== "__add") return onChange(e.target.value);
-          const added = prompt(`Add a new ${label.toLowerCase()}`)?.trim();
-          if (!added) return;
-          try {
-            const res = await api<{ value: string }>("POST", `/picklists/${LIST_ROUTE[list]}`, { value: added });
-            await onListsChange();
-            onChange(res.value);
-          } catch (err) {
-            say(explain(err, `Couldn't add "${added}".`));
-          }
-        }}
-      >
-        <option value="">{required ? "Choose…" : "—"}</option>
-        {lists[list].map((v) => (
-          <option key={v} value={v}>{v}</option>
-        ))}
-        <option value="__add">+ Add new…</option>
-      </select>
-    </label>
-  );
 }
 
 /** Its finished repair waits for the monthly SMEG claim. */
@@ -150,8 +117,7 @@ export function NewJob({ contactId }: { contactId: string }) {
 }
 
 function NewJobForm({ customer }: { customer: Contact }) {
-  const [lists, setLists] = useState<Picklists>({ applianceType: [], brand: [], faultCategory: [] });
-  const [partners, setPartners] = useState<Partner[]>([]);
+  const { lists, partners, reload: loadLists, problem } = useLists();
   const [line, setLine] = useState(customer.addresses[0]?.line ?? "");
   const [suburb, setSuburb] = useState(customer.addresses[0]?.suburb ?? "");
   const [type, setType] = useState("");
@@ -172,10 +138,6 @@ function NewJobForm({ customer }: { customer: Contact }) {
   const [busy, setBusy] = useState(false);
 
   const clientPaysFirst = feeFirst ?? (!warranty && !partnerId);
-  const loadLists = () => api<Picklists>("GET", "/picklists").then(setLists);
-  useEffect(() => {
-    Promise.all([loadLists(), api<Partner[]>("GET", "/partners").then(setPartners)]).catch((err) => setError(explain(err, "Couldn't load the lists to choose from.")));
-  }, []);
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -270,51 +232,19 @@ function NewJobForm({ customer }: { customer: Contact }) {
             Purchase date
             <input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
           </label>
-          <PayerPicker payer={payer} customer={customer} onChange={setPayer} />
+          <ContactPicker label="Billing contact" find="Someone else pays? Find the owner or managing agent" chosen={payer} other={customer} onChange={setPayer} />
           <label>
             Billing contact's own number, such as a work order
             <input value={payerReference} onChange={(e) => setPayerReference(e.target.value)} />
           </label>
         </div>
       )}
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>{error ?? problem}</ErrorText>
       <div className="row">
         <button type="button" className="secondary" onClick={() => navigate(`/people/${customer.id}`, { replace: true })}>Cancel</button>
         <button disabled={busy}>{busy ? "Saving…" : "Save the job"}</button>
       </div>
     </form>
-  );
-}
-
-function PayerPicker({ payer, customer, onChange }: { payer: Contact; customer: Contact; onChange: (c: Contact) => void }) {
-  const [q, setQ] = useState("");
-  const [results, setResults] = useState<Contact[]>([]);
-  useEffect(() => {
-    if (q.trim().length < 2) return setResults([]);
-    const t = setTimeout(() => api<Contact[]>("GET", `/contacts?q=${encodeURIComponent(q)}`).then(setResults, () => setResults([])), 150);
-    return () => clearTimeout(t);
-  }, [q]);
-
-  return (
-    <div className="stack">
-      <p>
-        <strong>Billing contact:</strong> {payer.name}{" "}
-        {payer.id !== customer.id && (
-          <button type="button" className="link inline" onClick={() => onChange(customer)}>Use {customer.name}</button>
-        )}
-      </p>
-      <label>
-        Someone else pays? Find the owner or managing agent
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Phone number, name or email" />
-      </label>
-      {results.length > 0 && (
-        <ul className="list">
-          {results.map((c) => (
-            <li key={c.id}><button type="button" className="link" onClick={() => { onChange(c); setQ(""); }}>{c.name}</button></li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }
 
@@ -325,9 +255,21 @@ export function JobView({ job: address }: { job: string }) {
   return <JobPage job={job} setJob={setJob} reload={reload} />;
 }
 
+/** Goes to a section of the page, and tells a screen reader so. */
+const goTo = (id: string) => {
+  const section = document.getElementById(id);
+  section?.scrollIntoView({ block: "start" });
+  section?.focus({ preventScroll: true });
+};
+
 function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void; reload: () => Promise<void> }) {
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  /** Which part of the page is being changed, one at a time. */
+  const [editing, setEditing] = useState<"problem" | "people" | "appliance" | null>(null);
+  /** The visit form: for a new visit, or for the one with this id. */
+  const [planning, setPlanning] = useState<"new" | { visit: string } | null>(null);
+  const visits = useLoad<Visit[]>(`/jobs/${job.id}/visits`, "Couldn't load the visits.");
   const loadTimeline = () => api<TimelineEntry[]>("GET", `/jobs/${job.id}/timeline`).then(setTimeline, () => {});
   useEffect(() => void loadTimeline(), [job.id]);
   const load = () => {
@@ -348,6 +290,24 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
   }
 
   const a = job.appliance;
+  const open = isOpen(job.status) && !job.fromBigin;
+  const form = {
+    job,
+    onCancel: () => setEditing(null),
+    onSaved: (saved: Job) => {
+      setJob(saved);
+      setEditing(null);
+      say("Saved");
+      load(); // The history, and the km of the visits when the address is another one.
+      void visits.reload();
+    },
+  };
+  const edit = (part: "problem" | "people" | "appliance", label: string) => open && editing !== part && <button className="link" aria-label={label} onClick={() => setEditing(part)}>Edit</button>;
+  const photos = (visits.data ?? []).flatMap((v) => v.closeOut?.photos ?? []);
+  const plan = (what: "new" | { visit: string }) => {
+    setPlanning(what);
+    goTo("visits");
+  };
   return (
     <Page
       title={jobRef(job.number)}
@@ -357,22 +317,30 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
         <>
           <StatusPill status={job.status} />
           {job.labels.map((l) => <Pill key={l} tone="warn">{l}</Pill>)}
-          {job.partsNeeded && <Pill tone="warn">Parts needed</Pill>}
-          {job.warranty && <Pill>Warranty</Pill>}
         </>
       }
     >
+      <div className="slots">
+        <PhotoSlot label="Rating plate photo" />
+        {job.partner?.showsReleaseForm && <PhotoSlot label="Release form photo" />}
+      </div>
       {job.fromBigin ? (
         <FromBigin job={job} onHere={(j) => { setJob(j); void loadTimeline(); }} />
       ) : (
-        <NextStep key={`${job.status}-${job.labels.join()}`} job={job} error={error} onSave={save} />
+        <NextStep key={`${job.status}-${job.labels.join()}`} job={job} visits={visits.data ?? []} error={error} onSave={save} onPlan={plan} />
       )}
       <div className="columns">
         <div>
           <section>
-            <h2>The problem</h2>
-            <p className="notes">{job.reportedFault}</p>
-            {job.faultCategory && <p className="muted small">Fault category: {job.faultCategory}</p>}
+            <div className="head"><h2>The problem</h2>{edit("problem", "Edit the problem")}</div>
+            {editing === "problem" ? (
+              <ProblemForm {...form} />
+            ) : (
+              <>
+                <p className="notes">{job.reportedFault}</p>
+                {job.faultCategory && <p className="muted small">Fault category: {job.faultCategory}</p>}
+              </>
+            )}
           </section>
           {FEATURES.warranty && job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
           {job.bigin?.serviceReport && (
@@ -381,47 +349,46 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
               <p className="notes">{job.bigin.serviceReport}</p>
             </section>
           )}
-          <JobVisits jobId={job.id} open={isOpen(job.status) && !job.fromBigin} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
+          <JobVisits jobId={job.id} visits={visits} planning={planning} setPlanning={setPlanning} open={open} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
           <JobPartsSection jobId={job.id} status={job.status} fromBigin={job.fromBigin} bigin={job.bigin?.parts ?? null} onChanged={load} />
+          <section>
+            <h2>Other photos</h2>
+            {photos.length === 0 && <p className="muted">No photos yet.</p>}
+            <div className="thumbs">
+              {photos.map((ph) => (
+                <div key={ph.id} className="thumb"><a href={`/api/photos/${ph.id}`} target="_blank" rel="noreferrer"><img src={`/api/photos/${ph.id}`} alt="From a visit" loading="lazy" /></a></div>
+              ))}
+            </div>
+          </section>
         </div>
         <div>
           <section>
-            <h2>People</h2>
-            <dl>
-              <dt>At the address</dt>
-              <dd><Link to={`/people/${job.customer.id}`}>{job.customer.name}</Link></dd>
-              <dt>Address</dt>
-              <dd><ServiceAddress job={job} onSaved={(j) => { setJob(j); load(); }} /></dd>
-              {FEATURES.travelKm && (
-                <>
-                  <dt>Travel</dt>
-                  <dd>{km(job.travel.totalKm)} for all visits {job.travel.visitsMissingKm > 0 && <Pill tone="warn">{job.travel.visitsMissingKm} missing km</Pill>}</dd>
-                </>
-              )}
-              <dt>Billing contact</dt>
-              <dd>
-                <Link to={`/people/${job.payer.id}`}>{job.payer.name}</Link>
-                {job.payerReference && <span className="muted small"> Number {job.payerReference}</span>}
-              </dd>
-              <dt>Partner</dt>
-              <dd>{job.partner ? job.partner.name : "None, came direct"}{job.partnerReference && <span className="muted small"> Number {job.partnerReference}</span>}</dd>
-              <dt>Assessment fee</dt>
-              <dd>
-                {!job.feeBeforeVisit ? "None before the visit" : job.feePaidAt ? "Paid" : "Client pays before the visit, not paid yet"}
-                {job.feeBeforeVisit && job.feePaidAt && isOpen(job.status) && <> <button className="link inline small" onClick={() => save("step", { step: "feeNotPaid" })}>Not paid after all</button></>}
-              </dd>
-            </dl>
+            <div className="head"><h2>People</h2>{edit("people", "Edit the people")}</div>
+            {editing === "people" ? <PeopleForm {...form} /> : <People job={job} onSave={save} />}
           </section>
           <section>
-            <h2>Appliance</h2>
-            <dl>
-              <dt>Type</dt><dd>{a.type}</dd>
-              <dt>Make</dt><dd>{a.brand ?? "Not set"}</dd>
-              <dt>Model</dt><dd>{a.model ?? "Not set"}</dd>
-              <dt>Serial number</dt><dd>{a.serialNumber ?? "Not set"}</dd>
-              {a.purchaseDate && <><dt>Bought</dt><dd>{a.purchaseDate}</dd></>}
-            </dl>
+            <div className="head"><h2>Appliance</h2>{edit("appliance", "Edit the appliance")}</div>
+            {editing === "appliance" ? (
+              <ApplianceForm {...form} />
+            ) : (
+              <dl>
+                <dt>Type</dt><dd>{a.type}</dd>
+                <dt>Make</dt><dd>{a.brand ?? "Not set"}</dd>
+                <dt>Model</dt><dd>{a.model ?? "Not set"}</dd>
+                <dt>Serial</dt><dd>{a.serialNumber ?? "Not set"}</dd>
+                {a.purchaseDate && <><dt>Bought</dt><dd>{a.purchaseDate}</dd></>}
+              </dl>
+            )}
             {job.bigin?.note && <p className="notes muted small">{job.bigin.note}</p>}
+          </section>
+          {/* They fill up with #54 and #42. */}
+          <section>
+            <h2>Zoho Books</h2>
+            <p className="muted">Nothing linked yet.</p>
+          </section>
+          <section>
+            <h2>Messages</h2>
+            <p className="muted">None yet.</p>
           </section>
         </div>
       </div>
@@ -440,7 +407,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
                   {e.note && <div className="muted small">{e.note}</div>}
                 </>
               ) : (
-                <div>{e.note}</div>
+                <div className="notes">{e.note}</div>
               )}
             </li>
           ))}
@@ -450,54 +417,51 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
   );
 }
 
-/** The service address, with Edit for the Office. With travel km switched on, saving works out the Visits' km again. */
-function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => void }) {
-  const [editing, setEditing] = useState(false);
-  const [line, setLine] = useState(job.serviceAddress.line);
-  const [suburb, setSuburb] = useState(job.serviceAddress.suburb);
-  const [error, setError] = useState<string | null>(null);
-  const open = isOpen(job.status) && !job.fromBigin;
-  const text = [job.serviceAddress.line, job.serviceAddress.suburb].filter(Boolean).join(", ") || "No address";
+/** The place of a photo that has to be found quickly. Empty until photos have a kind (#48). */
+const PhotoSlot = ({ label }: { label: string }) => (
+  <div className="slot">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z" /><circle cx="12" cy="13" r="3.5" /></svg>
+    <span>{label}<br />None yet</span>
+  </div>
+);
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    try {
-      onSaved(await api<Job>("PATCH", `/jobs/${job.id}/service-address`, { line, suburb }));
-      setEditing(false);
-      say("The address is saved");
-    } catch (err) {
-      setError(explain(err, "Couldn't save the address.", { service_address_required: "Enter the street address or suburb." }));
-    }
-  }
+const Phone = ({ phone }: { phone: string | null }) =>
+  phone === null ? null : isSaPhone(phone) ? <><br /><a href={`tel:${phone}`}>{displayPhone(phone)}</a></> : <><br />{phone} <Pill tone="warn">Check this number</Pill></>;
 
-  if (!editing) {
-    return (
-      <>
-        {text}{" "}
-        {open && (
-          <button className="link inline small" onClick={() => { setLine(job.serviceAddress.line); setSuburb(job.serviceAddress.suburb); setEditing(true); }}>
-            Edit address
-          </button>
-        )}
-      </>
-    );
-  }
+function People({ job, onSave }: { job: Job; onSave: Save }) {
+  const { customer, payer } = job;
   return (
-    <form className="stack" onSubmit={save}>
-      <div className="row">
-        <label>Street address<input value={line} onChange={(e) => setLine(e.target.value)} maxLength={200} autoFocus /></label>
-        <label>Suburb<input value={suburb} onChange={(e) => setSuburb(e.target.value)} maxLength={100} /></label>
-      </div>
-      {FEATURES.travelKm && (
-        <p className="muted small">Travel km for this job's visits will be worked out again, except km someone typed in.</p>
+    <dl>
+      <dt>At the address</dt>
+      <dd><Link to={`/people/${customer.id}`}>{customer.name}</Link><Phone phone={customer.phone} /></dd>
+      <dt>Address</dt>
+      <dd>{[job.serviceAddress.line, job.serviceAddress.suburb].filter(Boolean).join(", ") || "Not set"}</dd>
+      {job.gateCode && (
+        <>
+          <dt>Gate code</dt>
+          <dd>{job.gateCode}<br /><span className="muted small">Wiped when the job closes</span></dd>
+        </>
       )}
-      <ErrorText>{error}</ErrorText>
-      <div className="row">
-        <button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button>
-        <button>Save address</button>
-      </div>
-    </form>
+      {FEATURES.travelKm && (
+        <>
+          <dt>Travel</dt>
+          <dd>{km(job.travel.totalKm)} for all visits {job.travel.visitsMissingKm > 0 && <Pill tone="warn">{job.travel.visitsMissingKm} missing km</Pill>}</dd>
+        </>
+      )}
+      <dt>Billing contact</dt>
+      <dd>
+        <Link to={`/people/${payer.id}`}>{payer.name}</Link>{payer.company && `, ${payer.company}`}
+        {payer.id !== customer.id && <Phone phone={payer.phone} />}
+        {job.payerReference && <><br /><span className="muted small">Their number {job.payerReference}</span></>}
+      </dd>
+      <dt>Partner</dt>
+      <dd>{job.partner?.name ?? "None, came direct"}{job.partnerReference && <><br />{job.partnerReference}</>}</dd>
+      <dt>Assessment fee</dt>
+      <dd>
+        {!job.feeBeforeVisit ? (job.warranty ? "None, warranty job" : job.partner ? "None, partner job" : "None before the visit") : job.feePaidAt ? "Paid" : "Client pays before the visit, not paid yet"}
+        {job.feeBeforeVisit && job.feePaidAt && isOpen(job.status) && !job.fromBigin && <> <button className="link inline small" onClick={() => onSave("step", { step: "feeNotPaid" })}>Not paid after all</button></>}
+      </dd>
+    </dl>
   );
 }
 
@@ -528,25 +492,28 @@ type MoveKind = "checked" | "early" | "declined" | "hand";
 type Save = (path: "step" | "transition", body: { step?: string; to?: string; reason?: string; note?: string }) => Promise<void>;
 
 /** What happens to the Job now, and moving it by hand. */
-function NextStep({ job, error, onSave }: { job: Job; error: string | null; onSave: Save }) {
+function NextStep({ job, visits, error, onSave, onPlan }: { job: Job; visits: Visit[]; error: string | null; onSave: Save; onPlan: (what: "new" | { visit: string }) => void }) {
   const [form, setForm] = useState<MoveKind | null>(null);
   const step = (name: string, label: string, main = false) => <button className={main ? "" : "secondary"} onClick={() => onSave("step", { step: name })}>{label}</button>;
   const inWorkshop = job.labels.includes("In the workshop");
   const close = <button className="secondary" onClick={() => setForm("early")}>Close the job…</button>;
+  const plan = <button onClick={() => onPlan("new")}>Plan the visit</button>;
+  const planned = visits.find((v) => v.status === "Scheduled");
+  const next = `${job.next}.`;
   const box: Record<string, [string, ReactNode]> = {
     "To book": job.labels.includes("Waiting for fee")
       ? ["The client pays, so the visit waits for the fee in Zoho Books.", <>{step("feePaid", "Fee is paid", true)}{close}</>]
-      : ["This job can be put on a day. Book the visit below.", close],
+      : [next, <>{plan}{close}</>],
     "In progress": inWorkshop
-      ? ["The appliance is in the workshop.", <>{step("workshopDone", "Repaired, book the return", true)}{step("quoteSent", "Quote is sent")}{close}</>]
-      : ["It moves on when the technician saves the visit report.", <>{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
+      ? [next, <>{step("workshopDone", "Repaired, book the return", true)}{step("quoteSent", "Quote is sent")}{close}</>]
+      : [next, <>{planned ? <button className="secondary" onClick={() => onPlan({ visit: planned.id })}>Change the day</button> : visits.some((v) => v.status !== "Done") ? null : plan}{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
     "To check": job.partsNeeded
-      ? ["The technician needs parts. Send a quote, or order them below if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}{close}</>]
+      ? ["Read the report. The technician needs parts, so send a quote, or order them if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}{close}</>]
       : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{joinsClaim(job) ? "Checked, to submit to SMEG" : "Checked, close the job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
-    "Waiting for approval": ["The quote is with the client or the partner.", <>{step("approved", "They said yes", true)}<button className="secondary" onClick={() => setForm("declined")}>They said no…</button></>],
-    "Waiting for parts": ["It moves on when the last part arrives.", <>{inWorkshop && step("workshopDone", "Appliance is back with the client")}{close}</>],
+    "Waiting for approval": [next, <>{step("approved", "They said yes", true)}<button className="secondary" onClick={() => setForm("declined")}>They said no…</button></>],
+    "Waiting for parts": [next, <><button onClick={() => goTo("parts")}>See the parts</button>{inWorkshop && step("workshopDone", "Appliance is back with the client")}{close}</>],
     "To submit to SMEG": ["Checked, and waiting for the monthly claim.", step("claimed", "In the claim, close it", true)],
-    Closed: [`${job.closingReason ?? "Closed"}${job.closedOn ? `, closed ${dayLabel(job.closedOn)}` : ""}.`, null],
+    Closed: [next, null],
   };
   const [words, buttons] = box[job.status] ?? ["", null];
   return (
@@ -609,44 +576,88 @@ function MoveForm({ job, kind, onCancel, onConfirm }: { job: Job; kind: MoveKind
 }
 
 /** The filters above the list. In the address as ?status=, so that Back and a shared link keep them. */
-const FILTERS: { key: string | null; label: string; query: string }[] = [
-  { key: null, label: "Open", query: "?open=true" },
-  ...JOB_STATUSES.map((s) => ({ key: s, label: s, query: `?status=${encodeURIComponent(s)}` })),
-  { key: "all", label: "All", query: "" },
+const FILTERS: { key: JobStatus | "all" | null; label: string }[] = [
+  { key: null, label: "Open" },
+  ...JOB_STATUSES.map((s) => ({ key: s, label: s })),
+  { key: "all", label: "All" },
 ];
 
+/** The jobs, newest first, a page at a time. What is searched for, the filter and the page are in the address. */
 export function JobList() {
-  const wanted = useAddress().query.get("status");
-  const filter = FILTERS.find((f) => f.key === wanted) ?? FILTERS[0]!;
-  const { data: jobs, waiting } = useLoad<JobSummary[]>(`/jobs${filter.query}`, "Couldn't load the jobs.");
+  const { query } = useAddress();
+  const filter = FILTERS.find((f) => f.key === query.get("status")) ?? FILTERS[0]!;
+  const search = query.get("q") ?? "";
+  const page = Math.max(1, Number(query.get("page")) || 1);
+  const wanted = new URLSearchParams({
+    ...(filter.key === null ? { open: "true" } : filter.key !== "all" && { status: filter.key }),
+    ...(search && { q: search }),
+    ...(page > 1 && { page: String(page) }),
+  });
+  const { data, waiting, old } = useLoad<JobPageOfList>(`/jobs?${wanted}`, "Couldn't load the jobs.", true);
+  const { data: counts } = useLoad<Record<JobStatus, number>>("/jobs/counts");
+  const [typed, setTyped] = useState(search);
+
+  // The address follows what is typed, and what is typed follows the address when that changes by itself.
+  const sent = useRef(search);
+  useEffect(() => {
+    if (search !== sent.current) setTyped((sent.current = search));
+  }, [search]);
+  useEffect(() => {
+    const q = typed.trim();
+    if (q === sent.current) return;
+    const t = setTimeout(() => setQuery({ q: (sent.current = q) || null, page: null }), 250);
+    return () => clearTimeout(t);
+  }, [typed]);
+
+  const turn = (to: number) => {
+    setQuery({ page: to > 1 ? String(to) : null });
+    window.scrollTo(0, 0);
+  };
+  const count = (key: JobStatus | "all" | null) => counts && key !== "all" && ` ${key ? counts[key] : JOB_STATUSES.filter(isOpen).reduce((sum, s) => sum + counts[s], 0)}`;
   return (
     <Page title="Jobs" action={<Link className="button" to="/jobs/new">New job</Link>}>
+      <label>
+        Search
+        <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Name, AR number, phone, suburb" />
+      </label>
       <div className="chips scroll" role="group" aria-label="Show jobs that are">
         {FILTERS.map((f) => (
-          <button key={f.label} aria-pressed={f === filter} onClick={() => setQuery({ status: f.key })}>{f.label}</button>
+          <button key={f.label} aria-pressed={f === filter} onClick={() => setQuery({ status: f.key, page: null })}>{f.label}{count(f.key)}</button>
         ))}
       </div>
-      {!jobs ? (
+      {!data ? (
         waiting
-      ) : jobs.length === 0 ? (
-        <p className="muted">{filter.key === null ? "No open jobs." : "No jobs here."}</p>
       ) : (
-        <ul className="list">
-          {jobs.map((j) => (
-            <li key={j.id}>
-              <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
-                <strong>{jobRef(j.number)} {j.customerName}</strong>
-                <span className="pills">
-                  <StatusPill status={j.status} />
-                  {j.labels.map((l) => <Pill key={l} tone="warn">{l}</Pill>)}
-                  {j.partsNeeded && <Pill tone="warn">Parts needed</Pill>}
-                </span>
-                <span>{[j.applianceType, j.serviceSuburb].filter(Boolean).join(", ")}</span>
-                <span className="muted small">{j.warranty ? "Warranty. " : ""}{j.reportedFault}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <div className="stack" aria-busy={old}>
+          {data.jobs.length === 0 && (
+            <div role="status">
+              <p className="muted">{search ? "No jobs match. Try another word." : page > 1 ? "There are no more jobs." : filter.key === null ? "No open jobs." : "No jobs here."}</p>
+              {search && filter.key !== "all" && <button className="link" onClick={() => setQuery({ status: "all", page: null })}>Search all jobs, closed ones too</button>}
+            </div>
+          )}
+          <ul className="list">
+            {data.jobs.map((j) => (
+              <li key={j.id}>
+                <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
+                  <strong>{jobRef(j.number)} {j.customerName}</strong>
+                  <span className="pills">
+                    <StatusPill status={j.status} />
+                    {j.labels.map((l) => <Pill key={l} tone="warn">{l}</Pill>)}
+                  </span>
+                  <span>{[applianceName(j.appliance), j.place].filter(Boolean).join(", ")}</span>
+                  <span className="muted small">{j.partner && `${[j.partner, j.partnerReference].filter(Boolean).join(" ")}. `}{j.next}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {(data.page > 1 || data.more) && (
+            <nav className="pager" aria-label="Pages">
+              <button className="secondary" disabled={data.page === 1} onClick={() => turn(data.page - 1)}>Newer</button>
+              <span className="muted small">{data.jobs.length > 0 && `${(data.page - 1) * data.pageSize + 1} to ${(data.page - 1) * data.pageSize + data.jobs.length}`}</span>
+              <button className="secondary" disabled={!data.more} onClick={() => turn(data.page + 1)}>Older</button>
+            </nav>
+          )}
+        </div>
       )}
     </Page>
   );

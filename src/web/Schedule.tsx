@@ -161,11 +161,19 @@ export function VisitForm({
 }
 
 /** Visits on a Job, with booking and moving while it is `open`. */
-export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; open: boolean; feeDue: boolean; onChanged: () => void }) {
-  const { data, reload: load, waiting } = useLoad<Visit[]>(`/jobs/${jobId}/visits`, "Couldn't load the visits.");
+export function JobVisits({ jobId, visits: { data, reload: load, waiting }, planning, setPlanning, open, feeDue, onChanged }: {
+  jobId: string;
+  visits: Pick<ReturnType<typeof useLoad<Visit[]>>, "data" | "reload" | "waiting">;
+  /** Which form is open: for a new visit, or for the one with this id. */
+  planning: "new" | { visit: string } | null;
+  setPlanning: (what: "new" | { visit: string } | null) => void;
+  open: boolean;
+  feeDue: boolean;
+  onChanged: () => void;
+}) {
   const visits = data ?? [];
-  const [booking, setBooking] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
+  const booking = planning === "new";
+  const editing = planning === null || planning === "new" ? null : planning.visit;
   // Km is worked out in the background after booking: look again shortly while any is pending.
   const pending = visits.some((v) => v.travel.pending && !v.travel.error);
   useEffect(() => {
@@ -179,7 +187,7 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
   };
 
   return (
-    <section>
+    <section id="visits" tabIndex={-1}>
       <h2>Visits</h2>
       {waiting}
       {data?.length === 0 && <p className="muted">No visits yet.</p>}
@@ -190,13 +198,13 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
               <VisitForm
                 initial={{ technicianId: v.technician.id, date: v.date, startTime: v.startTime, durationMinutes: v.durationMinutes }}
                 submitLabel="Save"
-                onCancel={() => setEditing(null)}
+                onCancel={() => setPlanning(null)}
                 onSubmit={async (body) => {
                   const res = await api<{ warnings: Overlap[] }>("PATCH", `/visits/${v.id}`, body);
                   await load();
                   onChanged();
                   say("The visit is saved");
-                  if (!res.warnings.length) setEditing(null);
+                  if (!res.warnings.length) setPlanning(null);
                   return res.warnings;
                 }}
               />
@@ -214,20 +222,13 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
                 {v.closeOut && v.closeOut.partsNeeded.length > 0 && (
                   <div className="small"><strong>Parts needed:</strong> {v.closeOut.partsNeeded.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}`).join("; ")}</div>
                 )}
-                {v.closeOut && v.closeOut.photos.length > 0 && (
-                  <div className="thumbs">
-                    {v.closeOut.photos.map((ph) => (
-                      <div key={ph.id} className="thumb"><a href={`/api/photos/${ph.id}`} target="_blank" rel="noreferrer"><img src={`/api/photos/${ph.id}`} alt="Visit photo" loading="lazy" /></a></div>
-                    ))}
-                  </div>
-                )}
                 {v.stamps && v.stamps.length > 0 && (
                   <div className="muted small">
                     {v.stamps.map((st) => `${st.status} ${clock(st.at)}${FEATURES.liveMap && st.lat === null ? " (no location)" : ""}`).join(" · ")}
                   </div>
                 )}
               </div>
-              {open && v.status === "Scheduled" && <button className="secondary" onClick={() => setEditing(v.id)}>Move</button>}
+              {open && v.status === "Scheduled" && <button className="secondary" onClick={() => setPlanning({ visit: v.id })}>Move</button>}
             </li>
           ),
         )}
@@ -238,19 +239,19 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
             {feeDue && <p className="note">The client hasn't paid the fee yet.</p>}
             <VisitForm
               submitLabel={feeDue ? "Book it anyway" : "Book the visit"}
-              onCancel={() => setBooking(false)}
+              onCancel={() => setPlanning(null)}
               onSubmit={async (body) => {
                 const res = await api<{ warnings: Overlap[] }>("POST", `/jobs/${jobId}/visits`, { ...body, withoutFee: feeDue });
                 await load();
                 onChanged();
                 say("The visit is booked");
-                if (!res.warnings.length) setBooking(false);
+                if (!res.warnings.length) setPlanning(null);
                 return res.warnings;
               }}
             />
           </div>
         ) : (
-          data && <button className="secondary" onClick={() => setBooking(true)}>{visits.length ? "Book another visit" : "Book a visit"}</button>
+          data && <button className="secondary" onClick={() => setPlanning("new")}>{visits.length ? "Book another visit" : "Book a visit"}</button>
         ))}
     </section>
   );

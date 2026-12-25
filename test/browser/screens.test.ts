@@ -34,7 +34,8 @@ beforeAll(async () => {
       customerId: contact.id, payerId: contact.id, serviceAddress: { line: "14 Kettle Lane, Unit 4 of the Long Name Gardens", suburb: "Milkwood" }, warranty: false, feeBeforeVisit: false,
       appliance: { type: "Oven", brand: "SMEG", model: "OV-DEMO60", serialNumber: "SN-DEMO-0604" }, reportedFault: "The door won't close and the light stays on.", ...body,
     });
-  fee = await job({ feeBeforeVisit: true, appliance: { type: "Washing machine" }, reportedFault: "Not cold" });
+  // A partner whose jobs need the signed release form, by the rule in Settings.
+  fee = await job({ feeBeforeVisit: true, partnerId: "azoza", partnerReference: "000205", appliance: { type: "Washing machine" }, reportedFault: "Not cold" });
   paid = await job({ warranty: true, partnerId: "smeg", partnerReference: "000104", payerId: agent.id });
   const waiting = await job({ reportedFault: "Loud noise on spin" });
   const ordered = await job({ reportedFault: "Leaks at the front" });
@@ -78,6 +79,7 @@ async function check(page: Page, address: string, title: string, ready?: string)
 describe("every screen has its own address, and the agreed look", { timeout: 60_000 }, () => {
   it.each<[string, () => string, () => string, string?]>([
     ["Jobs", () => "/jobs", () => "Jobs", "Nandi Example"],
+    ["Jobs that match a search", () => "/jobs?q=000104", () => "Jobs", "SMEG 000104. Today with Tumi Technician"],
     ["Jobs in one status", () => "/jobs?status=In+progress", () => "Jobs", "Nandi Example"],
     ["a new job", () => "/jobs/new", () => "New job"],
     ["a job", () => `/jobs/AR${paid.number}`, () => `AR${paid.number}`, "Tumi Technician"],
@@ -110,7 +112,9 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
 
   it("the forms that open inside a screen", async () => {
     const forms: [string, string[]][] = [
-      [`/jobs/AR${paid.number}`, ["Move by hand", "Book another visit", "Order parts", "Edit address"]],
+      [`/jobs/AR${paid.number}`, ["Move by hand", "Book another visit", "Order parts", "Edit the problem"]],
+      [`/jobs/AR${paid.number}`, ["Edit the people"]],
+      [`/jobs/AR${paid.number}`, ["Edit the appliance"]],
       [`/people/${contact.id}`, ["Edit"]],
       [`/people/${contact.id}/new-job`, ["+ Make, model, serial number, billing contact", "Warranty job"]],
       ["/settings", ["Change the wording", "Edit"]],
@@ -122,7 +126,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
       await office.goto(address);
       for (const name of buttons) await office.getByRole("button", { name, exact: true }).first().click();
       expect(await flaws(office), address).toEqual([]);
-      if (SHOTS) await office.screenshot({ path: `${SHOTS}/form-${address.replace(/\W+/g, "-").slice(1, 70)}.png`, fullPage: true });
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/form-${address.replace(/\W+/g, "-").slice(1, 40)}-${buttons.at(-1)!.replace(/\W+/g, "-")}.png`, fullPage: true });
     }
   });
 
@@ -138,19 +142,54 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
 });
 
 describe("finding the way", { timeout: 60_000 }, () => {
+  it("searches the jobs while typing, and keeps the search in the address", async () => {
+    await office.setViewportSize(PHONE);
+    await office.goto("/jobs");
+    await office.getByRole("button", { name: /^Open \d+$/ }).waitFor();
+    await office.getByLabel("Search").pressSequentially("trips the power nandi");
+    await office.getByText("No jobs match. Try another word.").waitFor();
+    expect(at(office)).toBe("/jobs?q=trips+the+power+nandi");
+    await office.getByLabel("Search").fill("nandi milkwood");
+    await office.getByText("Waiting for the assessment fee").waitFor();
+    expect(await office.locator(".list .item").count()).toBe(4); // the fifth is closed
+    await office.getByLabel("Search").fill("0604");
+    await office.getByRole("button", { name: "Closed 1", exact: true }).click();
+    await expect.poll(() => office.locator(".list .item").count()).toBe(1);
+    await office.getByRole("link", { name: "Jobs", exact: true }).click(); // the tab starts afresh
+    await expect.poll(() => office.getByLabel("Search").inputValue()).toBe("");
+    expect(at(office)).toBe("/jobs");
+  });
+
+  it("changes a job where it stands, with the address of the new person offered", async () => {
+    await office.goto(`/jobs/AR${fee.number}`);
+    await office.getByRole("button", { name: "Edit the people" }).click();
+    await office.getByLabel("Someone else? Find them").fill("Marguerite");
+    await office.getByRole("button", { name: "Marguerite van der Voorbeeld-Placeholder" }).click();
+    await office.getByRole("button", { name: "Use 2 Lantern Road, Seaview" }).click();
+    await office.getByLabel("Gate code").fill("#0000");
+    await office.getByRole("button", { name: "Save", exact: true }).click();
+    await office.getByText("Wiped when the job closes").waitFor();
+    await office.getByText("2 Lantern Road, Seaview", { exact: true }).waitFor();
+    await office.getByText("History", { exact: true }).click();
+    await office.getByText("At the address: Nandi Example → Marguerite van der Voorbeeld-Placeholder").waitFor();
+    await office.getByText("Gate code added").waitFor();
+    expect(await flaws(office)).toEqual([]);
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/after-an-edit.png`, fullPage: true });
+  });
+
   it("goes back to the list as it was", async () => {
     await office.setViewportSize(PHONE);
     await office.goto("/jobs");
     await office.getByRole("button", { name: "Closed" }).click();
     expect(at(office)).toBe("/jobs?status=Closed");
-    await office.getByRole("link", { name: "Trips the power" }).click();
+    await office.getByRole("link", { name: "Repaired, closed" }).click();
     await expect.poll(() => heading(office).textContent()).toMatch(/^AR\d+$/);
     await office.locator("#main").getByRole("link", { name: "Jobs", exact: true }).click(); // the way back, at the top
     await expect.poll(() => at(office)).toBe("/jobs?status=Closed");
     await office.goBack();
     await office.goForward();
     await office.reload();
-    await expect.poll(() => office.getByText("Trips the power").count()).toBe(1);
+    await expect.poll(() => office.getByText("Repaired, closed").count()).toBe(1);
   });
 
   it("makes a contact and a job with the keyboard alone", async () => {
@@ -208,10 +247,10 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.goto("/jobs/AR502");
     await office.getByText("This job comes from Bigin").waitFor();
     await office.getByText("Old Hand, done").waitFor();
-    for (const name of ["Move by hand", "Book another visit", "Order parts", "Edit address", "Move"]) expect([name, await office.getByRole("button", { name, exact: true }).count()]).toEqual([name, 0]);
+    for (const name of ["Move by hand", "Book another visit", "Order parts", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) expect([name, await office.getByRole("button", { name, exact: true }).count()]).toEqual([name, 0]);
     office.once("dialog", (d) => d.accept());
     await office.getByRole("button", { name: "Work on this job here" }).click();
-    for (const name of ["Move by hand", "Book another visit", "Order parts", "Edit address", "Move"]) await office.getByRole("button", { name, exact: true }).waitFor();
+    for (const name of ["Move by hand", "Book another visit", "Order parts", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) await office.getByRole("button", { name, exact: true }).waitFor();
     expect(await office.getByText("This job comes from Bigin").count()).toBe(0);
     // The visit gets a technician of ours, and only then a time.
     await office.getByRole("button", { name: "Move", exact: true }).click();

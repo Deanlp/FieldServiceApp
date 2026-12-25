@@ -76,8 +76,11 @@ export function explain(err: unknown, what: string, known: Record<string, string
   return `${what} Try again. If it keeps happening, tell the owner.`;
 }
 
-/** Reads something from the server for a screen, again when `path` changes. */
-export function useLoad<T>(path: string, what = "Couldn't load this.") {
+/**
+ * Reads something from the server for a screen, again when `path` changes.
+ * With `keep`, what is on the screen stays until the new answer is there: for a list that is searched while typing.
+ */
+export function useLoad<T>(path: string, what = "Couldn't load this.", keep = false) {
   const [got, setGot] = useState<{ path: string; data: T } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const wanted = useRef(path);
@@ -96,11 +99,11 @@ export function useLoad<T>(path: string, what = "Couldn't load this.") {
     setProblem(null);
     void reload();
   }, [reload]);
-  const data = got?.path === path ? got.data : null;
+  const data = got && (got.path === path || (keep && !problem)) ? got.data : null;
   const setData = useCallback((data: T) => setGot({ path, data }), [path]);
   /** What to show until there is data. An error after that belongs to the button that caused it. */
   const waiting = data !== null ? null : problem ? <Problem text={problem} onRetry={() => { setProblem(null); void reload(); }} /> : <Loading />;
-  return { data, setData, reload, waiting };
+  return { data, setData, reload, waiting, old: got !== null && got.path !== path };
 }
 
 const SAID = "app-said";

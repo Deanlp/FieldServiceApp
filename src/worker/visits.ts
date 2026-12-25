@@ -6,6 +6,7 @@ import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { closeOutsFor } from "./close-out";
 import { applyJobEvent, recordJobNote } from "./jobs";
+import { TECHNICIAN_NAME } from "./sql";
 import { calculateAfterResponse, InvalidKm, isFrozen, KM_SET_BY_JOIN, KM_SET_BY_NAME, parseKm, queueVisitLookup, toTravel, type TravelRow, type VisitTravel } from "./travel";
 
 export interface Visit {
@@ -29,8 +30,6 @@ export interface OverlapWarning {
 
 const DEFAULT_DURATION = 120;
 type VisitRow = TravelRow & { id: string; job_id: string; technician_id: string; technician_name: string; date: string; start_time: string; duration_minutes: number; status: string };
-/** Whoever Bigin says goes there may have no login here: then only their name is known. */
-export const TECHNICIAN_NAME = "COALESCE((SELECT technician_name FROM visit_bigin WHERE visit_id = v.id), u.name)";
 const VISIT_SELECT = `SELECT v.*, ${TECHNICIAN_NAME} AS technician_name, ${KM_SET_BY_NAME} FROM visit v JOIN app_user u ON u.id = v.technician_id ${KM_SET_BY_JOIN}`;
 const toVisit = (r: VisitRow): Visit => ({
   id: r.id,

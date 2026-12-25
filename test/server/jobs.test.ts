@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { harness } from "../support/auth";
 
@@ -128,6 +129,130 @@ describe("creating a Job", () => {
 
     expect(res.body).toEqual(created.body);
     expect((await get("/api/jobs/missing")).status).toBe(404);
+  });
+});
+
+describe("changing a Job", () => {
+  async function made() {
+    const o = await office();
+    const tenant = await o.contact({ name: "Nandi Example", addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }] });
+    const agent = await o.contact({ kind: "organisation", name: "Seaview Rentals", phones: ["021 555 0000"] });
+    const { body: job } = await o.post("/api/jobs", { ...quickJob(tenant.id), partnerReference: "000052" });
+    const patch = (body: unknown, id = job.id) => o.h.call("PATCH", `/api/jobs/${id}`, body, o.cookie);
+    const history = async () => (await o.get(`/api/jobs/${job.id}/timeline`)).body.filter((e: { kind: string }) => e.kind === "edit") as { by: string; at: number; note: string }[];
+    return { ...o, tenant, agent, job, patch, history };
+  }
+
+  it("changes the problem, the people, the partner and the appliance, and says so in the history", async () => {
+    const { h, agent, patch, history, get, job } = await made();
+    h.deps.clock.advanceMinutes(60);
+
+    const res = await patch({
+      reportedFault: "Trips the power", faultCategory: "Thermocouple / flame failure", customerId: agent.id, payerId: agent.id, payerReference: "WO-88",
+      partnerId: "smeg", partnerReference: "000104", warranty: true, feeBeforeVisit: false,
+      appliance: { type: "Dishwasher", brand: "smeg", model: " dw-1 ", serialNumber: "sn1", purchaseDate: "2026-01-02" },
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      customer: { id: agent.id, name: "Seaview Rentals", phone: "+27215550000" }, payer: { id: agent.id }, payerReference: "WO-88", partner: { id: "smeg" }, partnerReference: "000104", warranty: true,
+      feeBeforeVisit: false, labels: [], next: "Book the first visit", reportedFault: "Trips the power", faultCategory: "Thermocouple / flame failure",
+      appliance: { type: "Dishwasher", brand: "SMEG", model: "DW-1", serialNumber: "SN1", purchaseDate: "2026-01-02" }, serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
+    });
+    expect((await get(`/api/jobs/${job.id}`)).body).toEqual(res.body);
+    expect(await history()).toEqual([
+      expect.objectContaining({
+        by: "Owner",
+        at: h.deps.clock.now(),
+        note: [
+          "Problem: Lower oven burner cutting out → Trips the power",
+          "Fault category: not set → Thermocouple / flame failure",
+          "At the address: Nandi Example → Seaview Rentals",
+          "Billing contact: Nandi Example → Seaview Rentals",
+          "Billing contact's number: not set → WO-88",
+          "Partner: not set → SMEG",
+          "Partner number: 000052 → 000104",
+          "Warranty job: no → yes",
+          "Client pays before the visit: yes → no",
+          "Appliance: Oven → Dishwasher",
+          "Make: not set → SMEG",
+          "Model: not set → DW-1",
+          "Serial number: not set → SN1",
+          "Bought: not set → 2026-01-02",
+        ].join("\n"),
+      }),
+    ]);
+  });
+
+  it("changes the Job's address and leaves the Contact's alone", async () => {
+    const { tenant, patch, history, get } = await made();
+    const { body } = await patch({ serviceAddress: { line: "7 Harbour Steps", suburb: "Seaview" } });
+    expect(body.serviceAddress).toEqual({ line: "7 Harbour Steps", suburb: "Seaview" });
+    expect((await get(`/api/contacts/${tenant.id}`)).body.addresses).toEqual([{ line: "14 Kettle Lane", suburb: "Milkwood" }]);
+    expect((await history()).map((e) => e.note)).toEqual(["Address: 14 Kettle Lane, Milkwood → 7 Harbour Steps, Seaview"]);
+  });
+
+  it("leaves alone what isn't sent, and writes nothing when nothing changes", async () => {
+    const { job, patch, history } = await made();
+    expect((await patch({ appliance: { model: "ov-1" } })).body).toEqual({ ...job, appliance: { ...job.appliance, model: "OV-1" } });
+    expect((await patch({ appliance: { model: "OV-1" }, partnerReference: "000052" })).status).toBe(200);
+    expect((await patch({})).status).toBe(200);
+    expect((await patch({ status: "Closed", number: 5, fromBigin: true })).body).toMatchObject({ status: "To book", number: 1001 });
+    expect(await history()).toHaveLength(1);
+    expect((await patch({ partnerReference: "" })).body.partnerReference).toBeNull();
+  });
+
+  it.each([
+    ["an unknown person at the address", { customerId: "missing" }, "customer_not_found"],
+    ["an unknown billing contact", { payerId: "missing" }, "payer_not_found"],
+    ["an unknown partner", { partnerId: "missing" }, "partner_not_available"],
+    ["a warranty but no partner", { warranty: true }, "warranty_partner_required"],
+    ["no problem", { reportedFault: " " }, "reported_fault_required"],
+    ["no address", { serviceAddress: { line: "", suburb: " " } }, "service_address_required"],
+    ["no appliance", { appliance: { type: "" } }, "appliance_type_required"],
+    ["an appliance that isn't on the list", { appliance: { type: "Toaster oven thing" } }, "unknown_appliance_type"],
+    ["a make that isn't on the list", { appliance: { brand: "Acme" } }, "unknown_brand"],
+    ["a bad purchase date", { appliance: { purchaseDate: "2026-02-31" } }, "invalid_purchase_date"],
+    ["a gate code as long as a letter", { gateCode: "x".repeat(101) }, "too_long"],
+  ])("refuses %s, and saves none of it", async (_, body, error) => {
+    const { job, patch, get, history } = await made();
+    expect(await patch({ partnerReference: "000999", ...body })).toMatchObject({ status: 400, body: { error } });
+    expect((await get(`/api/jobs/${job.id}`)).body).toEqual(job);
+    expect(await history()).toEqual([]);
+  });
+
+  it("keeps a partner that was switched off since, and doesn't offer it to another Job", async () => {
+    const { h, cookie, tenant, patch, post } = await made();
+    await patch({ partnerId: "azoza" });
+    await h.call("PATCH", "/api/settings/partners/azoza", { active: false }, cookie);
+    expect((await patch({ partnerId: "azoza", partnerReference: "000007" })).body).toMatchObject({ partner: { id: "azoza" }, partnerReference: "000007" });
+    expect((await patch({ partnerId: null })).body.partner).toBeNull();
+    expect((await patch({ partnerId: "azoza" })).body.error).toBe("partner_not_available");
+    expect((await post("/api/jobs", { ...quickJob(tenant.id), partnerId: "azoza" })).body.error).toBe("partner_not_available");
+  });
+
+  it("keeps the gate code out of the history, and wipes it when the Job closes", async () => {
+    const { job, patch, post, history } = await made();
+    expect((await patch({ gateCode: " #4417 " })).body.gateCode).toBe("#4417");
+    await patch({ gateCode: "#5528" });
+    await patch({ gateCode: "" });
+    await patch({ gateCode: "#6639" });
+    expect((await history()).map((e) => e.note)).toEqual(["Gate code added", "Gate code changed", "Gate code removed", "Gate code added"]);
+    await post(`/api/jobs/${job.id}/step`, { step: "feePaid" });
+    expect((await post(`/api/jobs/${job.id}/transition`, { to: "To check" })).body.gateCode).toBe("#6639");
+    expect((await post(`/api/jobs/${job.id}/transition`, { to: "Closed", reason: "Repaired" })).body.gateCode).toBeNull();
+    expect((await post(`/api/jobs/${job.id}/transition`, { to: "To book" })).body.gateCode).toBeNull();
+    const { results } = await env.DB.prepare("SELECT note FROM job_event UNION ALL SELECT gate_code FROM job").all();
+    expect(JSON.stringify(results)).not.toMatch(/4417|5528|6639/);
+  });
+
+  it("refuses a closed Job, one that isn't there, and a Technician", async () => {
+    const { h, cookie, job, patch, post } = await made();
+    await h.call("POST", "/api/users", { name: "Tech", email: "tech@example.co.za", role: "technician" }, cookie);
+    expect((await h.call("PATCH", `/api/jobs/${job.id}`, { reportedFault: "X" }, await h.signIn("tech@example.co.za"))).status).toBe(403);
+    expect((await patch({ reportedFault: "X" }, "missing")).status).toBe(404);
+    await post(`/api/jobs/${job.id}/transition`, { to: "Closed", reason: "Repaired" });
+    expect(await patch({ reportedFault: "X" })).toMatchObject({ status: 400, body: { error: "job_not_open" } });
   });
 });
 

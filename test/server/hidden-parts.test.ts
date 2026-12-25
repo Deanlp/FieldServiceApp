@@ -91,7 +91,7 @@ describe("while they are off", () => {
   it("booking, moving a Job's address and finishing a Visit look up no km and keep no location", async () => {
     const { call, techCookie, job, visit, outsideCalls } = await setup();
 
-    await call("PATCH", `/api/jobs/${job.id}/service-address`, { line: "15 Kettle Lane", suburb: "Milkwood" });
+    await call("PATCH", `/api/jobs/${job.id}`, { serviceAddress: { line: "15 Kettle Lane", suburb: "Milkwood" } });
     for (const to of ["On my way", "On site"]) {
       expect((await call("POST", `/api/my/visits/${visit.id}/status`, { to, location: here }, techCookie)).status).toBe(200);
       expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM visit_position").first<{ n: number }>())!.n).toBe(0);

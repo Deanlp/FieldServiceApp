@@ -73,7 +73,7 @@ export function JobPartsSection({ jobId, status, fromBigin, bigin, onChanged }: 
   const { data, reload: load, waiting } = useLoad<JobParts>(`/jobs/${jobId}/parts-orders`, "Couldn't load the parts.");
   const [ordering, setOrdering] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (!data) return <section><h2>Parts</h2>{waiting}</section>;
+  if (!data) return <section id="parts" tabIndex={-1}><h2>Parts</h2>{waiting}</section>;
 
   const today = todayInCapeTown();
   const open = isOpen(status) && !fromBigin;
@@ -91,7 +91,7 @@ export function JobPartsSection({ jobId, status, fromBigin, bigin, onChanged }: 
   }
 
   return (
-    <section>
+    <section id="parts" tabIndex={-1}>
       <h2>Parts</h2>
       {data.partsIn && data.needed.length === 0 && status === "To book" && <p className="note good">All parts are here. Book the return visit.</p>}
       {data.orders.length === 0 && data.needed.length === 0 && !bigin && <p className="muted">No parts on this job.</p>}

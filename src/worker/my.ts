@@ -6,7 +6,8 @@ import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
 import { itemsById } from "./ledger";
 import { canonicalPicklistValue } from "./picklists";
 import { InvalidKm, parseKm } from "./travel";
-import { describeSlot, stampsFor, TECHNICIAN_NAME, type Stamp } from "./visits";
+import { describeSlot, stampsFor, type Stamp } from "./visits";
+import { TECHNICIAN_NAME } from "./sql";
 
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 const MAX_PHOTOS_PER_VISIT = 12;
