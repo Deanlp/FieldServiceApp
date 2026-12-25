@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { CLAIM_DEADLINE_DAYS, claimReadiness, countdown, EXCHANGE_RETURN_DAYS, lastVisitDate, type ClaimJob, type Countdown } from "../domain/warranty-claim";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import { selectByIds } from "./by-ids";
 import { isoDate, recordJobNote, text, type Ctx } from "./jobs";
 import { capeTownDate } from "./my";
 
@@ -55,10 +56,11 @@ const ticketNumbers = (ref: string | null) => (ref ?? "").split(/[/,]/).map((t) 
 async function statesFor(db: D1Database, rows: Row[], today: string): Promise<WarrantyState[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
-  const { results: visits } = await db
-    .prepare(`SELECT job_id, date, round_trip_km FROM visit WHERE status = 'Done' AND job_id IN (${ids.map(() => "?").join(",")})`)
-    .bind(...ids)
-    .all<{ job_id: string; date: string; round_trip_km: number | null }>();
+  const [visits] = await selectByIds<[{ job_id: string; date: string; round_trip_km: number | null }[]]>(
+    db,
+    ids,
+    "SELECT job_id, date, round_trip_km FROM visit WHERE status = 'Done' AND job_id IN (:ids)",
+  );
 
   return rows.map((r) => {
     const claimJob: ClaimJob = {

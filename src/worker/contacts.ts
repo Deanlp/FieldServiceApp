@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { nationalForm, normaliseSaPhone, searchDigits } from "../domain/phone";
 import type { AppContext } from "./app";
 import { normaliseEmail, requireRole } from "./auth";
+import { selectByIds } from "./by-ids";
 import { jobsForContact } from "./jobs";
 import { contactSaved, pushContact, syncStatuses, type SyncSystem } from "./contact-sync";
 
@@ -61,20 +62,23 @@ function parseInput(raw: unknown): ContactInput {
 
 export async function loadContacts(db: D1Database, ids: string[]): Promise<Contact[]> {
   if (ids.length === 0) return [];
-  const marks = ids.map(() => "?").join(",");
-  const [rows, phones, addresses] = await db.batch([
-    db.prepare(`SELECT id, kind, name, email, is_partner FROM contact WHERE id IN (${marks})`).bind(...ids),
-    db.prepare(`SELECT contact_id, e164 FROM contact_phone WHERE contact_id IN (${marks}) ORDER BY position`).bind(...ids),
-    db.prepare(`SELECT contact_id, line, suburb FROM contact_address WHERE contact_id IN (${marks}) ORDER BY position`).bind(...ids),
-  ]);
+  const [rows, phones, addresses] = await selectByIds<
+    [ContactRow[], { contact_id: string; e164: string }[], { contact_id: string; line: string; suburb: string }[]]
+  >(
+    db,
+    ids,
+    "SELECT id, kind, name, email, is_partner FROM contact WHERE id IN (:ids)",
+    "SELECT contact_id, e164 FROM contact_phone WHERE contact_id IN (:ids) ORDER BY position",
+    "SELECT contact_id, line, suburb FROM contact_address WHERE contact_id IN (:ids) ORDER BY position",
+  );
   const byId = new Map(
-    (rows!.results as ContactRow[]).map((r) => [
+    rows.map((r) => [
       r.id,
       { id: r.id, kind: r.kind, name: r.name, email: r.email, isPartner: r.is_partner === 1, phones: [] as string[], addresses: [] as Address[] },
     ]),
   );
-  for (const p of phones!.results as { contact_id: string; e164: string }[]) byId.get(p.contact_id)?.phones.push(p.e164);
-  for (const a of addresses!.results as { contact_id: string; line: string; suburb: string }[]) {
+  for (const p of phones) byId.get(p.contact_id)?.phones.push(p.e164);
+  for (const a of addresses) {
     byId.get(a.contact_id)?.addresses.push({ line: a.line, suburb: a.suburb });
   }
   return ids.map((id) => byId.get(id)).filter((c): c is Contact => c !== undefined);

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import { selectByIds } from "./by-ids";
 import { closeOutsFor } from "./close-out";
 import { recordJobNote, transitionJob } from "./jobs";
 import { calculateAfterResponse, InvalidKm, isFrozen, KM_SET_BY_JOIN, KM_SET_BY_NAME, parseKm, queueVisitLookup, toTravel, type TravelRow, type VisitTravel } from "./travel";
@@ -81,11 +82,13 @@ export interface Stamp {
 export async function stampsFor(db: D1Database, visitIds: string[]): Promise<Map<string, Stamp[]>> {
   const out = new Map<string, Stamp[]>(visitIds.map((id) => [id, []]));
   if (visitIds.length === 0) return out;
-  const { results } = await db
-    .prepare(`SELECT visit_id, status, at, lat, lng, accuracy_meters FROM visit_stamp WHERE visit_id IN (${visitIds.map(() => "?").join(",")}) ORDER BY at, rowid`)
-    .bind(...visitIds)
-    .all<{ visit_id: string; status: string; at: number; lat: number | null; lng: number | null; accuracy_meters: number | null }>();
-  for (const r of results) out.get(r.visit_id)?.push({ status: r.status, at: r.at, lat: r.lat, lng: r.lng, accuracyMeters: r.accuracy_meters });
+  type StampRow = { visit_id: string; status: string; at: number; lat: number | null; lng: number | null; accuracy_meters: number | null };
+  const [stamps] = await selectByIds<[StampRow[]]>(
+    db,
+    visitIds,
+    "SELECT visit_id, status, at, lat, lng, accuracy_meters FROM visit_stamp WHERE visit_id IN (:ids) ORDER BY at, rowid",
+  );
+  for (const r of stamps) out.get(r.visit_id)?.push({ status: r.status, at: r.at, lat: r.lat, lng: r.lng, accuracyMeters: r.accuracy_meters });
   return out;
 }
 

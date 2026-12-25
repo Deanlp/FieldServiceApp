@@ -1,3 +1,4 @@
+import { selectByIds } from "./by-ids";
 import type { Stamp } from "./visits";
 
 export interface Part {
@@ -24,20 +25,21 @@ export interface CloseOut {
 export async function closeOutsFor(db: D1Database, visitIds: string[], { withPrices = false } = {}): Promise<Map<string, CloseOut>> {
   const out = new Map<string, CloseOut>(visitIds.map((id) => [id, { workNotes: null, partsUsed: [], partsNeeded: [], photos: [] }]));
   if (visitIds.length === 0) return out;
-  const marks = visitIds.map(() => "?").join(",");
-  const [notes, parts, photos] = await db.batch([
-    db.prepare(`SELECT id, work_notes FROM visit WHERE id IN (${marks})`).bind(...visitIds),
-    db.prepare(`SELECT visit_id, kind, part_number, description, quantity, item_id, unit_price FROM visit_part WHERE visit_id IN (${marks}) ORDER BY kind, position`).bind(...visitIds),
-    db.prepare(`SELECT id, visit_id FROM visit_photo WHERE visit_id IN (${marks}) ORDER BY created_at, rowid`).bind(...visitIds),
-  ]);
-  for (const n of notes!.results as { id: string; work_notes: string | null }[]) out.get(n.id)!.workNotes = n.work_notes;
   type PartRow = { visit_id: string; kind: "used" | "needed"; part_number: string; description: string; quantity: number; item_id: string | null; unit_price: number | null };
-  for (const p of parts!.results as PartRow[]) {
+  const [notes, parts, photos] = await selectByIds<[{ id: string; work_notes: string | null }[], PartRow[], { id: string; visit_id: string }[]]>(
+    db,
+    visitIds,
+    "SELECT id, work_notes FROM visit WHERE id IN (:ids)",
+    "SELECT visit_id, kind, part_number, description, quantity, item_id, unit_price FROM visit_part WHERE visit_id IN (:ids) ORDER BY kind, position",
+    "SELECT id, visit_id FROM visit_photo WHERE visit_id IN (:ids) ORDER BY created_at, rowid",
+  );
+  for (const n of notes) out.get(n.id)!.workNotes = n.work_notes;
+  for (const p of parts) {
     const part: Part = { partNumber: p.part_number, description: p.description, quantity: p.quantity };
     if (withPrices && p.item_id) Object.assign(part, { itemId: p.item_id, unitPrice: p.unit_price });
     out.get(p.visit_id)![p.kind === "used" ? "partsUsed" : "partsNeeded"].push(part);
   }
-  for (const ph of photos!.results as { id: string; visit_id: string }[]) out.get(ph.visit_id)!.photos.push({ id: ph.id });
+  for (const ph of photos) out.get(ph.visit_id)!.photos.push({ id: ph.id });
   return out;
 }
 
