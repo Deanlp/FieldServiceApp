@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { FEATURES } from "../domain/features";
 import { km, parseKmInput } from "./Travel";
 import { api, ApiError } from "./api";
 import { ItemSearch } from "./ItemSearch";
@@ -92,7 +93,7 @@ export function TechDay() {
   const [open, setOpen] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [onTheWay, setOnTheWay] = useState<string | null>(null);
-  usePositionReporter(onTheWay);
+  usePositionReporter(FEATURES.liveMap ? onTheWay : null);
 
   useEffect(() => {
     if (open) return;
@@ -159,10 +160,10 @@ const noticeSeen = () => {
   }
 };
 
-/** The phone's location at this moment, or null if denied, unavailable or too slow. Only ever called on a tap. */
+/** The phone's location at this moment, or null if denied, unavailable or too slow. Never asks the phone while the live map is off. */
 function currentLocation(maximumAge = 15000): Promise<{ lat: number; lng: number; accuracyMeters: number } | null> {
   return new Promise((resolve) => {
-    if (!("geolocation" in navigator)) return resolve(null);
+    if (!FEATURES.liveMap || !("geolocation" in navigator)) return resolve(null);
     navigator.geolocation.getCurrentPosition(
       (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyMeters: p.coords.accuracy }),
       () => resolve(null),
@@ -186,7 +187,7 @@ function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (p
       const location = await currentLocation();
       const res = await api<{ status: string; nextStatus: string | null; canUndo: boolean }>("POST", `/my/visits/${v.id}/status`, { to: v.nextStatus, location });
       onChange(res);
-      if (!location) setMessage("Saved without your location (location is off or unavailable).");
+      if (FEATURES.liveMap && !location) setMessage("Saved without your location (location is off or unavailable).");
     } catch {
       setMessage("Couldn't save. Check your connection and tap again.");
     } finally {
@@ -207,7 +208,7 @@ function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (p
     }
   }
 
-  if (!seen) {
+  if (FEATURES.liveMap && !seen) {
     return (
       <div className="card stack">
         <h3>Before you start</h3>
@@ -243,7 +244,7 @@ function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (p
       {v.canUndo && (
         <button className="link" disabled={busy} onClick={undo}>Tapped by mistake? Undo</button>
       )}
-      {v.status === "On my way" && <p className="muted small">📍 Sharing your location with the office until you tap "I'm on site".</p>}
+      {FEATURES.liveMap && v.status === "On my way" && <p className="muted small">📍 Sharing your location with the office until you tap "I'm on site".</p>}
       {message && <p className="muted small" role="status">{message}</p>}
     </div>
   );
@@ -388,8 +389,10 @@ function PartRows({ label, parts, onChange }: { label: string; parts: Part[]; on
         </div>
         ),
       )}
-      <ItemSearch onPick={(item) => onChange([...parts, { itemId: item.itemId, partNumber: item.partNumber, description: item.description, quantity: 1 }])} />
-      <button type="button" className="link" onClick={() => onChange([...parts, emptyPart()])}>+ Type a part</button>
+      {FEATURES.itemSearch && (
+        <ItemSearch onPick={(item) => onChange([...parts, { itemId: item.itemId, partNumber: item.partNumber, description: item.description, quantity: 1 }])} />
+      )}
+      <button type="button" className="link" onClick={() => onChange([...parts, emptyPart()])}>{FEATURES.itemSearch ? "+ Type a part" : "+ Add a part"}</button>
     </fieldset>
   );
 }
@@ -490,15 +493,17 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
       </div>
       <PartRows label="Parts fitted" parts={used} onChange={setUsed} />
       <PartRows label="Parts still needed to finish the repair" parts={needed} onChange={setNeeded} />
-      <label>
-        Travel km (round trip)
-        <input inputMode="decimal" value={kmOverride} onChange={(e) => setKmOverride(e.target.value)} placeholder={visit.travel.roundTripKm !== null ? String(visit.travel.roundTripKm) : "e.g. 34"} />
-        <span className="muted small">
-          {visit.travel.roundTripKm !== null
-            ? `${km(visit.travel.roundTripKm)} ${visit.travel.source === "calculated" ? "worked out by the app" : "entered by hand"}. Only fill this in if you drove a different distance.`
-            : "The app couldn't work out the km for this Visit. Enter the round trip if you know it."}
-        </span>
-      </label>
+      {FEATURES.travelKm && (
+        <label>
+          Travel km (round trip)
+          <input inputMode="decimal" value={kmOverride} onChange={(e) => setKmOverride(e.target.value)} placeholder={visit.travel.roundTripKm !== null ? String(visit.travel.roundTripKm) : "e.g. 34"} />
+          <span className="muted small">
+            {visit.travel.roundTripKm !== null
+              ? `${km(visit.travel.roundTripKm)} ${visit.travel.source === "calculated" ? "worked out by the app" : "entered by hand"}. Only fill this in if you drove a different distance.`
+              : "The app couldn't work out the km for this Visit. Enter the round trip if you know it."}
+          </span>
+        </label>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       <button className="big-button" disabled={busy || uploading > 0} onClick={save}>{busy ? "Saving…" : "Save and finish"}</button>
     </section>

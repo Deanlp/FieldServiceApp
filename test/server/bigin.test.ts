@@ -5,7 +5,7 @@ import { harness } from "../support/auth";
 const MINUTE = 60_000;
 
 async function setup() {
-  const h = harness();
+  const h = harness({ contactPush: true });
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   const create = async (body: Record<string, unknown> = {}) =>

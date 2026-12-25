@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { FEATURES } from "../domain/features";
 import { api, ApiError } from "./api";
 import { dayLabel, todayInCapeTown } from "./Schedule";
 
@@ -283,12 +284,12 @@ export function AwaitingParts({ onOpenJob }: { onOpenJob: (jobId: string) => voi
     return (
       <section className="stack">
         <p className="muted">No Jobs are waiting on parts.</p>
-        <ItemListPanel />
+        {FEATURES.itemSearch && <ItemListPanel />}
       </section>
     );
   return (
     <section className="stack">
-      <ItemListPanel />
+      {FEATURES.itemSearch && <ItemListPanel />}
       <ul className="list">
         {rows.map((r) => (
           <li key={r.jobId} className={`clickable${r.overdue ? " overdue" : ""}${r.partsIn ? " ready" : ""}`} onClick={() => onOpenJob(r.jobId)}>

@@ -1,5 +1,6 @@
 import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { FEATURES } from "../domain/features";
 import { api, ApiError, type User } from "./api";
 import { Contacts } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
@@ -51,31 +52,31 @@ function App() {
           <nav className="tabs">
             <button className={tab === "jobs" ? "" : "secondary"} onClick={() => { setTab("jobs"); setOpenJob(null); }}>Jobs</button>
             <button className={tab === "board" ? "" : "secondary"} onClick={() => { setTab("board"); setOpenJob(null); }}>Board</button>
-            <button className={tab === "live" ? "" : "secondary"} onClick={() => { setTab("live"); setOpenJob(null); }}>Live</button>
+            {FEATURES.liveMap && <button className={tab === "live" ? "" : "secondary"} onClick={() => { setTab("live"); setOpenJob(null); }}>Live</button>}
             <button className={tab === "parts" ? "" : "secondary"} onClick={() => { setTab("parts"); setOpenJob(null); }}>Parts</button>
-            <button className={tab === "warranty" ? "" : "secondary"} onClick={() => { setTab("warranty"); setOpenJob(null); }}>Warranty</button>
+            {FEATURES.warranty && <button className={tab === "warranty" ? "" : "secondary"} onClick={() => { setTab("warranty"); setOpenJob(null); }}>Warranty</button>}
             <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
-            <button className={tab === "stats" ? "" : "secondary"} onClick={() => setTab("stats")}>Stats</button>
-            <button className={tab === "settings" ? "" : "secondary"} onClick={() => setTab("settings")}>Settings</button>
+            {FEATURES.stats && <button className={tab === "stats" ? "" : "secondary"} onClick={() => setTab("stats")}>Stats</button>}
+            {FEATURES.travelKm && <button className={tab === "settings" ? "" : "secondary"} onClick={() => setTab("settings")}>Settings</button>}
             {user.isOwner && <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>}
           </nav>
           {tab === "users" && user.isOwner ? (
             <Users me={user} />
           ) : tab === "contacts" ? (
             <Contacts />
-          ) : tab === "stats" ? (
+          ) : FEATURES.stats && tab === "stats" ? (
             <StatsView />
-          ) : tab === "settings" ? (
+          ) : FEATURES.travelKm && tab === "settings" ? (
             <SettingsView />
           ) : tab === "board" && !openJob ? (
             <Board onOpenJob={setOpenJob} />
-          ) : tab === "live" && !openJob ? (
+          ) : FEATURES.liveMap && tab === "live" && !openJob ? (
             <Suspense fallback={<p className="muted">Loading map…</p>}>
               <LiveView onOpenJob={(id) => setOpenJob(id)} />
             </Suspense>
           ) : tab === "parts" && !openJob ? (
             <AwaitingParts onOpenJob={setOpenJob} />
-          ) : tab === "warranty" && !openJob ? (
+          ) : FEATURES.warranty && tab === "warranty" && !openJob ? (
             <WarrantyOverview onOpenJob={setOpenJob} />
           ) : openJob ? (
             <JobView key={openJob} id={openJob} onBack={() => setOpenJob(null)} onOpenContact={() => setTab("contacts")} />

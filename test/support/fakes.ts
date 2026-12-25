@@ -1,11 +1,12 @@
 import { CrmError, DistanceError, LedgerError, type Adapters, type CrmContact, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
+import { FEATURES, type Features } from "../../src/domain/features";
 import type { Deps } from "../../src/worker/app";
 
 /**
  * Recording fakes for every outside system. Tests inspect `.calls` to see what
  * the app tried to send, without anything leaving the machine.
  */
-export function fakeAdapters() {
+export function fakeAdapters(features: Partial<Features> = {}) {
   const sentEmails: OutgoingEmail[] = [];
 
   // Maps (Geoapify): every address is 12.3 km out and 12.7 km back unless a test sets its own legs.
@@ -151,6 +152,6 @@ export function fakeAdapters() {
     },
   };
 
-  const deps: Deps = { ...adapters, clock };
+  const deps: Deps = { ...adapters, clock, features: { ...FEATURES, ...features } };
   return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls }, zoho: ledger, bigin, maps });
 }

@@ -6,7 +6,7 @@ const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 const MINUTE = 60_000;
 
 async function setup() {
-  const h = harness();
+  const h = harness({ contactPush: true, itemSearch: true });
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   const newContact = async (body: Record<string, unknown> = {}) =>

@@ -21,7 +21,7 @@
   "r2_buckets": [
     { "binding": "PHOTOS", "bucket_name": "happyhome-field-photos" }
   ],
-  // Retry failed Zoho Books pushes every 15 minutes; refresh the item list nightly (src/worker/index.ts).
+  // Nightly: delete old sign-ins. The 15-minute run only has work while a part that needs it is switched on (src/worker/scheduled.ts).
   "triggers": {
     "crons": ["*/15 * * * *", "0 1 * * *"]
   }

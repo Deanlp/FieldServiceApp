@@ -5,7 +5,7 @@ const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 
 /** The test clock starts at 2026-11-02 10:00 in Cape Town. */
 async function setup() {
-  const h = harness();
+  const h = harness({ warranty: true });
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   const tech = (await call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" })).body;

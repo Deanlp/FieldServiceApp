@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
-async function setup() {
-  const h = harness();
+async function setup(features: Partial<Features> = {}) {
+  const h = harness(features);
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   const addTech = async (name: string) => {
@@ -31,7 +32,7 @@ async function setup() {
 
 describe("one-tap Visit status", () => {
   it("moves Scheduled → On my way → On site → Done, stamping time and location each time", async () => {
-    const { h, tap, here, closeOut } = await setup();
+    const { h, tap, here, closeOut } = await setup({ liveMap: true });
 
     const a = await tap("On my way", here);
     h.deps.clock.advanceMinutes(20);
@@ -84,7 +85,7 @@ describe("one-tap Visit status", () => {
   });
 
   it("refuses coordinates that aren't real", async () => {
-    const { tap } = await setup();
+    const { tap } = await setup({ liveMap: true });
 
     expect((await tap("On my way", { lat: 95, lng: 18, accuracyMeters: 5 })).body.error).toBe("invalid_location");
     expect((await tap("On my way", { lat: "x", lng: 18 })).body.error).toBe("invalid_location");

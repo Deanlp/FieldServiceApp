@@ -1,4 +1,5 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
+import type { Features } from "../domain/features";
 import type { Adapters } from "./adapters";
 import { authRoutes, requireUser, type User } from "./auth";
 import type { Env } from "./env";
@@ -20,16 +21,29 @@ export interface Clock {
   now(): number;
 }
 
-/** Everything the API depends on from outside: adapters for other systems, and the clock. */
-export type Deps = Adapters & { clock: Clock };
+/** Everything the API depends on from outside: adapters for other systems, the clock, and which parts are switched on. */
+export type Deps = Adapters & { clock: Clock; features: Features };
 
 export type AppContext = { Bindings: Env; Variables: { deps: Deps; user: User; jobListeners: JobTransitionListener[] } };
+
+/** The routes of each part that can be switched off. `/*` covers the path itself too. */
+const FEATURE_ROUTES: Record<keyof Features, string[]> = {
+  liveMap: ["/live", "/my/visits/:id/position"],
+  warranty: ["/warranty/*", "/jobs/:id/warranty"],
+  // Settings holds only the base address so far. When it holds more (#35), hide just that part of it.
+  travelKm: ["/settings/*", "/visits/:id/km"],
+  stats: ["/stats/*"],
+  itemSearch: ["/items/*"],
+  contactPush: ["/contacts/:id/sync/*"],
+};
+
+const notFound: MiddlewareHandler<AppContext> = async (c) => c.json({ error: "not_found" }, 404);
 
 /** Builds the API. Dependencies are passed in so tests can use recording fakes and a fixed clock. */
 export function createApp(deps: Deps) {
   const app = new Hono<AppContext>().basePath("/api");
 
-  // Modules that react to Job status changes register here (Partner Updates, claim readiness, ...).
+  // Modules that react to Job status changes register here.
   const jobListeners: JobTransitionListener[] = [];
 
   app.use(async (c, next) => {
@@ -50,6 +64,10 @@ export function createApp(deps: Deps) {
   // Everything below needs a signed-in, active user.
   app.use("*", requireUser);
   app.get("/me", (c) => c.json(c.var.user));
+  // First, so that a part that is off answers the same to everyone, whatever their role.
+  for (const [feature, paths] of Object.entries(FEATURE_ROUTES)) {
+    if (!deps.features[feature as keyof Features]) for (const path of paths) app.use(path, notFound);
+  }
   app.route("/users", userRoutes());
   app.route("/my", myRoutes());
   // Before the routers mounted at "/", whose Office-only guards would otherwise catch /items.

@@ -152,7 +152,7 @@ export function jobVisitRoutes() {
     if (job.status === "New" || job.status === "Awaiting parts") await transitionJob(c, jobId, "Scheduled");
 
     // Travel km is looked up after the response, so booking never waits on the maps service.
-    const queued = await queueVisitLookup(db, id, c.var.deps.clock.now());
+    const queued = c.var.deps.features.travelKm ? await queueVisitLookup(db, id, c.var.deps.clock.now()) : [];
     const body = { visit: await loadVisit(db, id), warnings };
     await calculateAfterResponse(c, queued);
     return c.json(body, 201);

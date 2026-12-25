@@ -9,11 +9,15 @@ import { retryDueKm } from "./travel";
 export const EVERY_15_MINUTES = "*/15 * * * *";
 export const NIGHTLY = "0 1 * * *"; // 03:00 in Cape Town
 
-/** Background work run on a schedule: retry failed Contact pushes (Zoho Books, Bigin) and travel km lookups; nightly, delete old sign-ins and refresh the item list. */
+/**
+ * Background work run on a schedule. Nightly: delete old sign-ins. While their parts are switched on:
+ * retry failed Contact pushes (Zoho Books, Bigin) and travel km lookups, and refresh the item list nightly.
+ */
 export async function runScheduled(cron: string, env: Env, deps: Deps) {
-  const now = deps.clock.now();
+  const { features, clock } = deps;
+  const now = clock.now();
   if (cron === NIGHTLY) await deleteOldSignIns(env.DB, now);
-  await retryDuePushes(env.DB, deps, now);
-  await retryDueKm(env.DB, deps.distance, now);
-  if (cron === NIGHTLY) await refreshItemList(env.DB, deps.ledger, now);
+  if (features.contactPush) await retryDuePushes(env.DB, deps, now);
+  if (features.travelKm) await retryDueKm(env.DB, deps.distance, now);
+  if (features.itemSearch && cron === NIGHTLY) await refreshItemList(env.DB, deps.ledger, now);
 }

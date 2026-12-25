@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
 const JPEG = (extra = 16) => {
@@ -8,8 +9,8 @@ const JPEG = (extra = 16) => {
 };
 const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 
-async function setup() {
-  const h = harness();
+async function setup(features: Partial<Features> = {}) {
+  const h = harness(features);
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   const addTech = async (name: string) => {
@@ -106,7 +107,7 @@ describe("finishing a Visit", () => {
     ["a fractional quantity", { partsUsed: [{ partNumber: "1", description: "Seal", quantity: 1.5 }] }, "invalid_part"],
     ["bad coordinates", { location: { lat: 200, lng: 0 } }, "invalid_location"],
   ])("refuses a close-out with %s and leaves the Visit open", async (_n, overrides, error) => {
-    const { call, book, onSite, closeOut, techOne } = await setup();
+    const { call, book, onSite, closeOut, techOne } = await setup({ liveMap: true });
     const visit = await book(techOne.user.id, "2026-11-02");
     await onSite(visit);
 

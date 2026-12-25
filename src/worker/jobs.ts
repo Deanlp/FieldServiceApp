@@ -39,7 +39,7 @@ export interface Job {
   createdAt: number;
 }
 
-/** Sent to listeners after every status change (Partner Updates, claim readiness and invoicing hook in here). */
+/** Sent to listeners after every status change. */
 export interface JobTransition {
   jobId: string;
   from: string | null;
@@ -203,7 +203,7 @@ export function jobRoutes() {
     return job ? c.json(job) : c.json({ error: "not_found" }, 404);
   });
 
-  /** Corrects where the repair is. Visits' travel km are worked out again (unless typed in, or the Job is claimed). */
+  /** Corrects where the repair is. With travel km switched on, Visits' km are worked out again (unless typed in, or the Job is claimed). */
   r.patch("/:id/service-address", async (c) => {
     const db = c.env.DB;
     const id = c.req.param("id");
@@ -219,7 +219,7 @@ export function jobRoutes() {
 
     await db.prepare("UPDATE job SET service_line = ?, service_suburb = ? WHERE id = ?").bind(line, suburb, id).run();
     await recordJobNote(c, id, "address", `Service address changed: ${joinAddress(current.service_line, current.service_suburb)} → ${joinAddress(line, suburb)}`);
-    const queued = await queueJobLookups(db, id, c.var.deps.clock.now());
+    const queued = c.var.deps.features.travelKm ? await queueJobLookups(db, id, c.var.deps.clock.now()) : [];
     const body = await loadJob(db, id);
     await calculateAfterResponse(c, queued);
     return c.json(body);
@@ -289,7 +289,8 @@ export async function transitionJob(c: Ctx, id: string, to: string, extra: { out
   const check = checkTransition(current.status, to, current.warranty === 1, extra.outcome);
   if (!check.ok) return check;
   // SMEG rejects a claim without these, so a Warranty Job can't be ready to claim without them.
-  if (to === "Ready to claim" && (!current.serial_number || !current.purchase_date)) return { ok: false, error: "serial_and_purchase_date_required" };
+  // Only the warranty section can fill them in later, so don't ask for them while it is off.
+  if (c.var.deps.features.warranty && to === "Ready to claim" && (!current.serial_number || !current.purchase_date)) return { ok: false, error: "serial_and_purchase_date_required" };
 
   const now = c.var.deps.clock.now();
   // Guard on the current status so two people moving the same Job at once can't both win.
