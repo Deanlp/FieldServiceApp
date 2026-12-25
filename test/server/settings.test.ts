@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { clientMessage, type MessageJob } from "../../src/domain/client-messages";
 import { MESSAGE_KINDS } from "../../src/domain/message-wording";
 import { businessDb, FIRST_BUSINESS } from "../../src/worker/business";
 import { loadSettings } from "../../src/worker/settings";
@@ -160,5 +161,19 @@ describe("the wording of the messages", () => {
     expect((await call("PUT", "/settings/messages/booked", { text: "Hi [naam]" })).body).toEqual({ error: "unknown_field", field: "[naam]" });
     expect((await call("PUT", "/settings/messages/booked", {})).body).toEqual({ error: "wording_required" });
     expect((await call("PUT", "/settings/messages/birthday", { text: "Hi" })).status).toBe(404);
+  });
+
+  it("is in the next message that is written, together with the fee and the name", async () => {
+    const { call } = await setup();
+    const nandi = { id: "n", name: "Nandi Example", isCompany: false };
+    const job: MessageJob = {
+      number: 1001, status: "To book", applianceType: "Oven", partner: null, clientPays: true, atAddress: nandi, billing: nandi,
+      planned: [], visited: false, report: null, partsNeeded: false, parts: [], reason: null,
+    };
+    const next = async () => clientMessage("received-client", job, await loadSettings(db), DAY);
+    expect(await next()).toContain("The assessment fee is [fee].");
+    await call("PATCH", "/settings", { fee: "123", messageName: "Another Name" });
+    await call("PUT", "/settings/messages/received-client", { text: "Hi [name], [AR number] costs [fee]." });
+    expect(await next()).toBe("Hi Nandi, AR1001 costs R123.\n\nAnother Name");
   });
 });

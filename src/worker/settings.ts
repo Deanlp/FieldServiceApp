@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { MESSAGE_KINDS, messageKind, parseRand, rand, wordingProblem, type MessageKey } from "../domain/message-wording";
+import { goesTo, MESSAGE_KINDS, messageKind, parseRand, rand, wordingProblem, type MessageKey } from "../domain/message-wording";
 import type { AppContext } from "./app";
 import { requireOwner, requireRole } from "./auth";
 import type { BusinessDb } from "./business";
@@ -78,7 +78,7 @@ export function settingsRoutes() {
     return {
       ...rest,
       partners,
-      messages: MESSAGE_KINDS.map((m) => ({ key: m.key, label: m.label, to: m.to, fields: ["name", ...m.fields], text: wording[m.key], original: m.text })),
+      messages: MESSAGE_KINDS.map((m) => ({ key: m.key, label: m.label, to: goesTo(m), fields: ["name", ...m.fields], text: wording[m.key], original: m.text })),
     };
   };
 

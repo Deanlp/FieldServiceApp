@@ -7,8 +7,8 @@
 export interface MessageKind {
   key: string;
   label: string;
-  /** Who it goes to unless the sender chooses otherwise. */
-  to: string;
+  /** Who it goes to unless the sender chooses otherwise, the first of them when that is one person. */
+  roles: readonly ("atAddress" | "billing")[];
   /** What the app can fill in here, besides [name]. */
   fields: string[];
   /** The wording until the owner changes it. */
@@ -17,44 +17,48 @@ export interface MessageKind {
 
 export const MESSAGE_KINDS = [
   {
-    key: "received-client", label: "Job received, the client pays", to: "Billing contact", fields: ["appliance", "AR number", "fee"],
+    key: "received-client", label: "Job received, the client pays", roles: ["billing"], fields: ["appliance", "AR number", "fee"],
     text: "Hi [name], we have your [appliance] repair on our system. Your job number is [AR number]. The assessment fee is [fee]. The quote with our payment details is in your email. Once it's paid, we'll book your visit.",
   },
   {
-    key: "received-partner", label: "Job received, a partner pays", to: "Person at the address", fields: ["appliance", "AR number", "partner"],
+    key: "received-partner", label: "Job received, a partner pays", roles: ["atAddress"], fields: ["appliance", "AR number", "partner"],
     text: "Hi [name], we have your [appliance] repair from [partner] on our system. Your job number is [AR number]. There's nothing for you to pay for the visit. We'll message you with the day.",
   },
   {
-    key: "booked", label: "Visit booked", to: "Person at the address", fields: ["appliance", "AR number", "day", "technician"],
+    key: "booked", label: "Visit booked", roles: ["atAddress"], fields: ["appliance", "AR number", "day", "technician"],
     text: "Hi [name], your visit for the [appliance] is booked for [day]. [technician] will be coming. We don't work with exact times, but we'll message you when we're on the way. Will someone be home?",
   },
   {
-    key: "on-the-way", label: "On the way", to: "Person at the address", fields: ["appliance", "AR number", "technician", "business"],
+    key: "on-the-way", label: "On the way", roles: ["atAddress"], fields: ["appliance", "AR number", "technician", "business"],
     text: "Hi [name], it's [technician] from [business]. I'm on my way to you now for the [appliance].",
   },
   {
-    key: "quote", label: "Quote ready", to: "Billing contact", fields: ["appliance", "AR number"],
+    key: "quote", label: "Quote ready", roles: ["billing"], fields: ["appliance", "AR number"],
     text: "Hi [name], we've checked your [appliance] and your quote is in your email. Job number [AR number]. Reply YES if you'd like us to go ahead. We order the parts once the quote is paid.",
   },
   {
-    key: "parts-ordered", label: "Parts ordered", to: "Person at the address", fields: ["appliance", "AR number", "date"],
+    key: "parts-ordered", label: "Parts ordered", roles: ["atAddress"], fields: ["appliance", "AR number", "date"],
     text: "Hi [name], the parts for your [appliance] are ordered. We expect them around [date]. We'll message you as soon as they arrive.",
   },
   {
-    key: "parts-delayed", label: "Parts delayed", to: "Person at the address", fields: ["appliance", "AR number", "date"],
+    key: "parts-delayed", label: "Parts delayed", roles: ["atAddress"], fields: ["appliance", "AR number", "date"],
     text: "Hi [name], the parts for your [appliance] are taking longer than we hoped. The new date is around [date]. Sorry about the wait.",
   },
   {
-    key: "parts-arrived", label: "Parts arrived", to: "Person at the address", fields: ["appliance", "AR number"],
+    key: "parts-arrived", label: "Parts arrived", roles: ["atAddress"], fields: ["appliance", "AR number"],
     text: "Hi [name], good news, the parts for your [appliance] are here. We'd like to come back and finish the job. Which days suit you this week?",
   },
   {
-    key: "finished", label: "Job finished", to: "Person at the address, and the billing contact if that is someone else", fields: ["appliance", "AR number", "short report", "cover period"],
+    key: "finished", label: "Job finished", roles: ["atAddress", "billing"], fields: ["appliance", "AR number", "short report", "cover period"],
     text: "Hi [name], your [appliance] is done. Here's what we did: [short report]. Our workmanship is covered for [cover period]. If anything seems wrong, reply here with [AR number].",
   },
 ] as const satisfies readonly MessageKind[];
 
 export type MessageKey = (typeof MESSAGE_KINDS)[number]["key"];
+
+/** Who a kind of message goes to, in words. */
+export const goesTo = ({ roles }: MessageKind) =>
+  roles.length > 1 ? "Person at the address, and the billing contact if that is someone else" : roles[0] === "billing" ? "Billing contact" : "Person at the address";
 
 export const messageKind = (key: string): MessageKind | undefined => MESSAGE_KINDS.find((m) => m.key === key);
 

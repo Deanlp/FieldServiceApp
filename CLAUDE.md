@@ -13,7 +13,8 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - After sign-in, routes use `c.var.db`, never `c.env.DB`, and write `:business` in their queries. Never take the business from the request. Check that a parent belongs to the business before reading or changing rows that only hang off it.
 - A Job's status and labels change in one place: `applyJobEvent` in `src/worker/jobs.ts`, which asks `src/domain/job-lifecycle.ts` (ADR 0011). Never write `job.status` anywhere else, except in the copy from Bigin (`src/worker/bigin-jobs.ts`, ADR 0016).
 - What is known about a Job changes through `PATCH /jobs/:id`. `readDetails` in `src/worker/jobs.ts` checks it for a new Job and for a change alike, and the history says what each thing was and is now. A new field goes in both, and in `WORDS`.
-- The line that says what happens next comes from `src/domain/next-line.ts`, for the list and the Job's page. Write a day in words with `dayInWords`.
+- The line that says what happens next comes from `src/domain/next-line.ts`, for the list and the Job's page. Write a day in words with `src/domain/day.ts`.
+- The client messages are written in `src/domain/client-messages.ts`, from the wording in the settings. What isn't known stays in square brackets. Never give that module a gate code, a price or a bank detail.
 - A gate code never goes in the history, a message or a log. `applyJobEvent` wipes it when the Job closes.
 - Never test a partner's name. What a partner needs is a rule on the `partner` table that the owner can tick (ADR 0012).
 - Fees, names and message wording come from `loadSettings` in `src/worker/settings.ts`, read each time. Leave real amounts out of the code and tests.
