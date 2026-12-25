@@ -8,6 +8,12 @@ describe("the first login", () => {
   const users = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM app_user").first<{ n: number }>())!.n;
   const setUp = (h: ReturnType<typeof harness>, body: object = owner, key = SETUP_TOKEN) => h.call("POST", "/api/setup", body, undefined, { "x-setup-token": key });
 
+  it("names the app in the email with the code", async () => {
+    const h = harness();
+    await h.setupOwner();
+    expect(h.deps.calls.sentEmails[0]!.subject).toMatch(/^Your Happy Appliances sign-in code: \d{6}$/);
+  });
+
   it("needs the setup key, and emails a code straight away", async () => {
     const h = harness();
     expect((await h.call("POST", "/api/setup", owner)).status).toBe(403);

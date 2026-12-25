@@ -1,8 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, type User } from "./api";
+import { APP_NAME } from "../domain/app-name";
+import { api, type User } from "./api";
+import { ErrorText, explain } from "./ui";
 
-const NO_EMAIL = "The app can't send email yet, so no code can reach you. The owner has to connect the email service in Cloudflare first.";
-const TOO_MANY = "Too many tries from this connection. Wait an hour, then try again.";
+const ERRORS: Record<string, string> = {
+  email_not_set_up: "The app can't send email yet, so no code can reach you. The owner has to connect the email service in Cloudflare first.",
+  too_many_tries: "Too many tries from this connection. Wait an hour, then try again.",
+  invalid_code: "That code didn't work. It may be wrong or older than 10 minutes.",
+};
 
 /** `codeSentTo`: a code is already on its way to this address. `notice`: why the person is here. */
 export function SignIn({ onSignedIn, codeSentTo, notice }: { onSignedIn: (user: User) => void; codeSentTo?: string; notice?: string }) {
@@ -24,7 +29,7 @@ export function SignIn({ onSignedIn, codeSentTo, notice }: { onSignedIn: (user: 
       await api("POST", "/auth/request-code", { email });
       setStep("code");
     } catch (err) {
-      setMessage(err instanceof ApiError && err.status === 429 ? TOO_MANY : err instanceof ApiError && err.code === "email_not_set_up" ? NO_EMAIL : "Couldn't send a code. Check your connection and try again.");
+      setMessage(explain(err, "Couldn't send a code.", ERRORS));
     } finally {
       setBusy(false);
     }
@@ -37,21 +42,15 @@ export function SignIn({ onSignedIn, codeSentTo, notice }: { onSignedIn: (user: 
     try {
       onSignedIn(await api<User>("POST", "/auth/verify", { email, code }));
     } catch (err) {
-      setMessage(
-        err instanceof ApiError && err.status === 401
-          ? "That code didn't work. It may be wrong or older than 10 minutes."
-          : err instanceof ApiError && err.status === 429
-            ? TOO_MANY
-            : "Couldn't sign in. Check your connection and try again.",
-      );
+      setMessage(explain(err, "Couldn't sign in.", ERRORS));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <main className="shell narrow">
-      <h1>Happy Home Field Service</h1>
+    <main className="shell narrow stack">
+      <h1>{APP_NAME}</h1>
       {notice && step === "email" && <p role="status">{notice}</p>}
       {step === "email" ? (
         <form onSubmit={requestCode} className="stack">
@@ -60,7 +59,7 @@ export function SignIn({ onSignedIn, codeSentTo, notice }: { onSignedIn: (user: 
             <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
           </label>
           <button disabled={busy}>{busy ? "Sending…" : "Email me a sign-in code"}</button>
-          {firstLogin && <a href="/setup">Nobody has signed in yet. Make the first login</a>}
+          {firstLogin && <a className="big-link" href="/setup">Nobody has signed in yet. Make the first login</a>}
         </form>
       ) : (
         <form onSubmit={verify} className="stack">
@@ -83,7 +82,7 @@ export function SignIn({ onSignedIn, codeSentTo, notice }: { onSignedIn: (user: 
           </button>
         </form>
       )}
-      {message && <p className="error" role="alert">{message}</p>}
+      <ErrorText>{message}</ErrorText>
     </main>
   );
 }

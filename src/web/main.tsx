@@ -1,49 +1,198 @@
-import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { APP_NAME } from "../domain/app-name";
 import { FEATURES } from "../domain/features";
 import { api, ApiError, roleName, SESSION_ENDED, type User } from "./api";
-import { Contacts } from "./Contacts";
-import { JobList, JobView } from "./Jobs";
+import { ContactForm, ContactSearch, ContactView } from "./Contacts";
+import { JobList, JobView, NewJob } from "./Jobs";
 import { WaitingForParts } from "./Parts";
-import { Board } from "./Schedule";
-import { StatsView } from "./Stats";
-const LiveView = lazy(() => import("./Live"));
-import { TechDay } from "./TechDay";
+import { Link, navigate, useAddress } from "./router";
+import { Planner } from "./Schedule";
+import { Settings } from "./Settings";
 import { Setup } from "./Setup";
 import { SignIn } from "./SignIn";
+import { StatsView } from "./Stats";
+import { MyDay, MyJobs, VisitView } from "./TechDay";
+import { explain, Loading, Page, Problem, Toast } from "./ui";
 import { Users } from "./Users";
-import { Settings } from "./Settings";
 import { WarrantyOverview } from "./Warranty";
 import "./styles.css";
 
+const LiveView = lazy(() => import("./Live"));
+
+const openJob = (job: string) => navigate(`/jobs/${job}`);
+
+/** An address with `:name` for the parts that differ, and the screen for it. */
+type Screens = Record<string, (part: Record<string, string>, user: User) => ReactNode>;
+
+const OFFICE: Screens = {
+  "/jobs": () => <JobList />,
+  "/jobs/new": () => <ContactSearch forJob />,
+  "/jobs/:job": ({ job }) => <JobView key={job} job={job!} />,
+  "/planner": () => <Planner />,
+  "/parts": () => <WaitingForParts />,
+  "/people": () => <ContactSearch />,
+  "/people/new": () => <ContactForm />,
+  "/people/:contact": ({ contact }) => <ContactView key={contact} id={contact!} />,
+  "/people/:contact/new-job": ({ contact }) => <NewJob key={contact} contactId={contact!} />,
+  ...(FEATURES.liveMap && { "/live": () => <Page title="Live"><Suspense fallback={<Loading />}><LiveView onOpenJob={openJob} /></Suspense></Page> }),
+  ...(FEATURES.warranty && { "/warranty": () => <Page title="SMEG warranty"><WarrantyOverview onOpenJob={openJob} /></Page> }),
+  ...(FEATURES.stats && { "/stats": () => <Page title="Stats"><StatsView /></Page> }),
+};
+const OWNER: Screens = {
+  ...OFFICE,
+  "/settings": () => <Settings />,
+  "/users": (_, user) => <Users me={user} />,
+};
+const TECHNICIAN: Screens = {
+  "/my-day": () => <MyDay />,
+  "/my-jobs": () => <MyJobs />,
+  "/visits/:visit": ({ visit }) => <VisitView key={visit} id={visit!} />,
+  "/visits/:visit/finish": ({ visit }) => <VisitView key={visit} id={visit!} finishing />,
+};
+
+const ICONS = {
+  jobs: <path d="M5 6h14M5 12h14M5 18h9" />,
+  planner: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></>,
+  parts: <><circle cx="12" cy="12" r="3" /><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18" /></>,
+  people: <><circle cx="9" cy="8" r="3.5" /><path d="M3 20c0-4 3-6 6-6s6 2 6 6M16 5a3.5 3.5 0 010 6M18 14c2 .8 3 3 3 6" /></>,
+  day: <><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></>,
+};
+type Tab = { to: string; label: string; icon: keyof typeof ICONS };
+const OFFICE_TABS: Tab[] = [
+  { to: "/jobs", label: "Jobs", icon: "jobs" },
+  { to: "/planner", label: "Planner", icon: "planner" },
+  { to: "/parts", label: "Parts", icon: "parts" },
+  { to: "/people", label: "People", icon: "people" },
+];
+const TECHNICIAN_TABS: Tab[] = [
+  { to: "/my-day", label: "My day", icon: "day" },
+  { to: "/my-jobs", label: "My jobs", icon: "jobs" },
+];
+/** Parts of the app that are switched off for now (src/domain/features.ts) sit in the menu once they are on. */
+const EXTRAS = [
+  FEATURES.liveMap && { to: "/live", label: "Live" },
+  FEATURES.warranty && { to: "/warranty", label: "SMEG warranty" },
+  FEATURES.stats && { to: "/stats", label: "Stats" },
+].filter((x) => x !== false);
+
+const screensOf = (user: User) => (user.isOwner ? OWNER : user.role === "office" ? OFFICE : TECHNICIAN);
+const homeOf = (user: User) => (user.role === "office" ? "/jobs" : "/my-day");
+
+function screenAt(path: string, user: User): ReactNode {
+  const parts = path.split("/");
+  const screens = screensOf(user);
+  if (screens[path]) return screens[path]({}, user); // "/jobs/new" comes before "/jobs/:job"
+  for (const [pattern, screen] of Object.entries(screens)) {
+    const names = pattern.split("/");
+    if (names.length !== parts.length || !names.every((n, i) => n === parts[i] || (n.startsWith(":") && parts[i]))) continue;
+    return screen(Object.fromEntries(names.flatMap((n, i) => (n.startsWith(":") ? [[n.slice(1), parts[i]!]] : []))), user);
+  }
+  return (
+    <Page title="Nothing here">
+      <p>This page doesn't exist, or your login can't open it.</p>
+      <p><Link to={homeOf(user)}>Go to {user.role === "office" ? "the jobs" : "my day"}</Link></p>
+    </Page>
+  );
+}
+
+/** Who is signed in, the owner's screens, and signing out. */
+function Menu({ user, onSignOut }: { user: User; onSignOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("focusin", away);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("focusin", away);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
+  const close = () => setOpen(false);
+  return (
+    <div className="menu" ref={box}>
+      <button ref={button} className="secondary" aria-expanded={open} aria-controls="menu" onClick={() => setOpen(!open)}>Menu</button>
+      {open && (
+        <div id="menu" className="menu-list">
+          <p className="small"><strong>{user.name}</strong><br /><span className="muted">{roleName(user)}</span></p>
+          {user.role === "office" && EXTRAS.map((x) => <Link key={x.to} to={x.to} onClick={close}>{x.label}</Link>)}
+          {user.isOwner && <Link to="/settings" onClick={close}>Settings</Link>}
+          {user.isOwner && <Link to="/users" onClick={close}>Users</Link>}
+          <button className="link" onClick={onSignOut}>Sign out</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
+  const { path } = useAddress();
+  const main = useRef<HTMLElement>(null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (path === "/" || path === "/setup") navigate(homeOf(user), { replace: true });
+  }, [path, user]);
+  // A new screen starts at the top, and a screen reader or the Tab key starts there too.
+  useEffect(() => {
+    if (first.current) return void (first.current = false);
+    window.scrollTo(0, 0);
+    main.current?.focus({ preventScroll: true });
+  }, [path]);
+  if (path === "/" || path === "/setup") return null;
+  const tabs = user.role === "office" ? OFFICE_TABS : TECHNICIAN_TABS;
+  return (
+    <div className="app">
+      <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); main.current?.focus(); }}>Skip to the page</a>
+      <div className="bar">
+        <strong>{APP_NAME}</strong>
+        <Menu user={user} onSignOut={onSignOut} />
+      </div>
+      <nav aria-label="Main">
+        {tabs.map((t) => (
+          <Link key={t.to} to={t.to} aria-current={path === t.to || path.startsWith(`${t.to}/`) || (t.to === "/my-day" && path.startsWith("/visits/")) ? "page" : undefined}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{ICONS[t.icon]}</svg>
+            {t.label}
+          </Link>
+        ))}
+      </nav>
+      <main id="main" ref={main} tabIndex={-1} className="stack">{screenAt(path, user)}</main>
+      <Toast />
+    </div>
+  );
+}
+
 function App() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
-  const [tab, setTab] = useState<"jobs" | "board" | "live" | "parts" | "warranty" | "contacts" | "stats" | "settings" | "users">("jobs");
-  const [openJob, setOpenJob] = useState<string | null>(null);
-  const [offline, setOffline] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const [ended, setEnded] = useState(false);
-  const [settingUp, setSettingUp] = useState(window.location.pathname === "/setup");
   const [codeSentTo, setCodeSentTo] = useState<string>();
+  const { path } = useAddress();
 
-  /** Takes everything about clients off the screen. */
-  function clear() {
-    setUser(null);
-    setOpenJob(null);
-    setTab("jobs");
-  }
-
-  useEffect(() => {
+  function start() {
+    setProblem(null);
     api<User>("GET", "/me")
       .then(setUser)
-      .catch((err) => (err instanceof ApiError && err.status === 401 ? setUser(null) : setOffline(true)));
-  }, []);
+      .catch((err) => (err instanceof ApiError && err.status === 401 ? setUser(null) : setProblem(explain(err, "Couldn't open the app."))));
+  }
+  useEffect(start, []);
 
   // Signed out from another device, or switched off: the server says so on the next request. Looking again
   // when the app comes back into view means that a phone that was put away doesn't keep showing clients.
+  // The address stays, so that signing in again leads back to the same screen.
   const signedIn = Boolean(user);
   useEffect(() => {
     if (!signedIn) return;
-    const end = () => { setEnded(true); clear(); };
+    const end = () => { setEnded(true); setUser(null); };
     const look = () => { if (document.visibilityState === "visible") api("GET", "/me").catch(() => {}); };
     window.addEventListener(SESSION_ENDED, end);
     document.addEventListener("visibilitychange", look);
@@ -53,18 +202,10 @@ function App() {
     };
   }, [signedIn]);
 
-  if (offline) return <main className="shell"><p className="error">Can't reach the server. Check your connection.</p></main>;
-  if (user === undefined) return <main className="shell"><p className="muted">Loading…</p></main>;
-  if (user === null && settingUp)
-    return (
-      <Setup
-        onDone={(email) => {
-          window.history.replaceState(null, "", "/");
-          setCodeSentTo(email);
-          setSettingUp(false);
-        }}
-      />
-    );
+  if (problem) return <main className="shell narrow stack"><h1>{APP_NAME}</h1><Problem text={problem} onRetry={start} /></main>;
+  if (user === undefined) return <main className="shell"><Loading /></main>;
+  if (user === null && path === "/setup")
+    return <Setup onDone={(email) => { setCodeSentTo(email); navigate("/", { replace: true }); }} />;
   if (user === null)
     return (
       <SignIn
@@ -73,64 +214,15 @@ function App() {
         onSignedIn={(u) => { setEnded(false); setCodeSentTo(undefined); setUser(u); }}
       />
     );
-
-  async function signOut() {
-    await api("POST", "/auth/sign-out").catch(() => {});
-    clear();
-  }
-
   return (
-    <main className="shell stack">
-      <header className="topbar">
-        <div>
-          <h1>Happy Home</h1>
-          <p className="muted small">
-            {user.name} · {roleName(user)}
-          </p>
-        </div>
-        <button className="secondary" onClick={signOut}>Sign out</button>
-      </header>
-      {user.role === "office" ? (
-        <>
-          <nav className="tabs">
-            <button className={tab === "jobs" ? "" : "secondary"} onClick={() => { setTab("jobs"); setOpenJob(null); }}>Jobs</button>
-            <button className={tab === "board" ? "" : "secondary"} onClick={() => { setTab("board"); setOpenJob(null); }}>Board</button>
-            {FEATURES.liveMap && <button className={tab === "live" ? "" : "secondary"} onClick={() => { setTab("live"); setOpenJob(null); }}>Live</button>}
-            <button className={tab === "parts" ? "" : "secondary"} onClick={() => { setTab("parts"); setOpenJob(null); }}>Parts</button>
-            {FEATURES.warranty && <button className={tab === "warranty" ? "" : "secondary"} onClick={() => { setTab("warranty"); setOpenJob(null); }}>Warranty</button>}
-            <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
-            {FEATURES.stats && <button className={tab === "stats" ? "" : "secondary"} onClick={() => setTab("stats")}>Stats</button>}
-            {user.isOwner && <button className={tab === "settings" ? "" : "secondary"} onClick={() => setTab("settings")}>Settings</button>}
-            {user.isOwner && <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>}
-          </nav>
-          {tab === "users" && user.isOwner ? (
-            <Users me={user} />
-          ) : tab === "contacts" ? (
-            <Contacts />
-          ) : FEATURES.stats && tab === "stats" ? (
-            <StatsView />
-          ) : tab === "settings" && user.isOwner ? (
-            <Settings />
-          ) : tab === "board" && !openJob ? (
-            <Board onOpenJob={setOpenJob} />
-          ) : FEATURES.liveMap && tab === "live" && !openJob ? (
-            <Suspense fallback={<p className="muted">Loading map…</p>}>
-              <LiveView onOpenJob={(id) => setOpenJob(id)} />
-            </Suspense>
-          ) : tab === "parts" && !openJob ? (
-            <WaitingForParts onOpenJob={setOpenJob} />
-          ) : FEATURES.warranty && tab === "warranty" && !openJob ? (
-            <WarrantyOverview onOpenJob={setOpenJob} />
-          ) : openJob ? (
-            <JobView key={openJob} id={openJob} onBack={() => setOpenJob(null)} onOpenContact={() => setTab("contacts")} />
-          ) : (
-            <JobList onOpen={setOpenJob} />
-          )}
-        </>
-      ) : (
-        <TechDay />
-      )}
-    </main>
+    <Shell
+      user={user}
+      onSignOut={async () => {
+        await api("POST", "/auth/sign-out").catch(() => {});
+        navigate("/", { replace: true });
+        setUser(null);
+      }}
+    />
   );
 }
 

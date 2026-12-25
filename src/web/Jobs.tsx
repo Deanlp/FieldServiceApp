@@ -1,12 +1,15 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { FEATURES } from "../domain/features";
 import { CLOSING_REASONS, isOpen, JOB_STATUSES } from "../domain/job-lifecycle";
-import { api, ApiError } from "./api";
+import { jobRef } from "../domain/job-number";
+import { api } from "./api";
 import type { Contact } from "./Contacts";
 import { JobPartsSection } from "./Parts";
-import { WarrantySection } from "./Warranty";
+import { Link, navigate, setQuery, useAddress } from "./router";
 import { dayLabel, JobVisits } from "./Schedule";
 import { km } from "./Travel";
+import { ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
+import { WarrantySection } from "./Warranty";
 
 type Picklists = { applianceType: string[]; brand: string[]; faultCategory: string[] };
 type ListKey = keyof Picklists;
@@ -90,7 +93,9 @@ const ERRORS: Record<string, string> = {
   reported_fault_required: "Describe the reported fault.",
   service_address_required: "Enter the service address.",
   invalid_purchase_date: "The purchase date isn't a real date.",
-  payer_not_found: "The Payer couldn't be found.",
+  payer_not_found: "The billing contact couldn't be found. Choose one again.",
+  reason_required: "Choose a reason.",
+  serial_and_purchase_date_required: "Add the serial number and purchase date under SMEG warranty first. SMEG rejects claims without them.",
 };
 
 function PicklistSelect({
@@ -108,9 +113,13 @@ function PicklistSelect({
           if (e.target.value !== "__add") return onChange(e.target.value);
           const added = prompt(`Add a new ${label.toLowerCase()}`)?.trim();
           if (!added) return;
-          const res = await api<{ value: string }>("POST", `/picklists/${LIST_ROUTE[list]}`, { value: added });
-          await onListsChange();
-          onChange(res.value);
+          try {
+            const res = await api<{ value: string }>("POST", `/picklists/${LIST_ROUTE[list]}`, { value: added });
+            await onListsChange();
+            onChange(res.value);
+          } catch (err) {
+            say(explain(err, `Couldn't add "${added}".`));
+          }
         }}
       >
         <option value="">{required ? "Choose…" : "—"}</option>
@@ -126,7 +135,17 @@ function PicklistSelect({
 /** Its finished repair waits for the monthly SMEG claim. */
 const joinsClaim = (job: Job) => job.warranty && job.partner?.joinsSmegClaim === true;
 
-export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; onCancel: () => void; onCreated: (job: Job) => void }) {
+/** A new job for one contact, at /people/:id/new-job. */
+export function NewJob({ contactId }: { contactId: string }) {
+  const { data, waiting } = useLoad<Contact>(`/contacts/${contactId}`, "Couldn't load the contact.");
+  return (
+    <Page title="New job" sub={data ? `For ${data.name}` : ""} back={{ to: `/people/${contactId}`, label: data?.name ?? "Contact" }}>
+      {data ? <NewJobForm customer={data} /> : waiting}
+    </Page>
+  );
+}
+
+function NewJobForm({ customer }: { customer: Contact }) {
   const [lists, setLists] = useState<Picklists>({ applianceType: [], brand: [], faultCategory: [] });
   const [partners, setPartners] = useState<Partner[]>([]);
   const [line, setLine] = useState(customer.addresses[0]?.line ?? "");
@@ -151,8 +170,7 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
   const clientPaysFirst = feeFirst ?? (!warranty && !partnerId);
   const loadLists = () => api<Picklists>("GET", "/picklists").then(setLists);
   useEffect(() => {
-    loadLists();
-    api<Partner[]>("GET", "/partners").then(setPartners);
+    Promise.all([loadLists(), api<Partner[]>("GET", "/partners").then(setPartners)]).catch((err) => setError(explain(err, "Couldn't load the lists to choose from.")));
   }, []);
 
   async function save(e: FormEvent) {
@@ -173,17 +191,17 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
         reportedFault: fault,
         faultCategory,
       });
-      onCreated(job);
+      say(`${jobRef(job.number)} is saved`);
+      navigate(`/jobs/${jobRef(job.number)}`, { replace: true });
     } catch (err) {
-      setError((err instanceof ApiError && ERRORS[err.code]) || "Couldn't create the Job. Check your connection and try again.");
+      setError(explain(err, "Couldn't create the job.", ERRORS));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={save} className="stack">
-      <h2>New Job for {customer.name}</h2>
+    <form onSubmit={save} className="stack form">
       <div className="row">
         <label>
           Street address
@@ -196,7 +214,7 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
       </div>
       <PicklistSelect label="Appliance" list="applianceType" value={type} onChange={setType} lists={lists} onListsChange={loadLists} required />
       <label>
-        Reported fault
+        Problem
         <textarea required rows={2} value={fault} onChange={(e) => setFault(e.target.value)} />
       </label>
       <div className="row">
@@ -216,22 +234,22 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
           </label>
         )}
       </div>
-      <div className="segmented">
-        <button type="button" className={warranty ? "secondary" : ""} onClick={() => setWarranty(false)}>Private Job</button>
-        <button type="button" className={warranty ? "" : "secondary"} onClick={() => setWarranty(true)}>Warranty Job</button>
+      <div className="chips" role="group" aria-label="Who pays for the repair">
+        <button type="button" aria-pressed={!warranty} onClick={() => setWarranty(false)}>Private job</button>
+        <button type="button" aria-pressed={warranty} onClick={() => setWarranty(true)}>Warranty job</button>
       </div>
       <label className="checkbox">
         <input type="checkbox" checked={clientPaysFirst} onChange={(e) => setFeeFirst(e.target.checked)} />
-        The client pays the fee before the visit
+        The client pays the assessment fee before the visit
       </label>
 
       <button type="button" className="link" onClick={() => setMore(!more)}>
-        {more ? "− Fewer details" : "+ Brand, model, serial, Payer…"}
+        {more ? "− Fewer details" : "+ Make, model, serial number, billing contact"}
       </button>
       {more && (
         <div className="stack card">
           <div className="row">
-            <PicklistSelect label="Brand" list="brand" value={brand} onChange={setBrand} lists={lists} onListsChange={loadLists} />
+            <PicklistSelect label="Make" list="brand" value={brand} onChange={setBrand} lists={lists} onListsChange={loadLists} />
             <PicklistSelect label="Fault category" list="faultCategory" value={faultCategory} onChange={setFaultCategory} lists={lists} onListsChange={loadLists} />
           </div>
           <div className="row">
@@ -250,15 +268,15 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
           </label>
           <PayerPicker payer={payer} customer={customer} onChange={setPayer} />
           <label>
-            Payer reference (work order / PO)
+            Billing contact's own number, such as a work order
             <input value={payerReference} onChange={(e) => setPayerReference(e.target.value)} />
           </label>
         </div>
       )}
-      {error && <p className="error" role="alert">{error}</p>}
+      <ErrorText>{error}</ErrorText>
       <div className="row">
-        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
-        <button disabled={busy}>{busy ? "Creating…" : "Create Job"}</button>
+        <button type="button" className="secondary" onClick={() => navigate(`/people/${customer.id}`, { replace: true })}>Cancel</button>
+        <button disabled={busy}>{busy ? "Saving…" : "Save the job"}</button>
       </div>
     </form>
   );
@@ -269,16 +287,16 @@ function PayerPicker({ payer, customer, onChange }: { payer: Contact; customer: 
   const [results, setResults] = useState<Contact[]>([]);
   useEffect(() => {
     if (q.trim().length < 2) return setResults([]);
-    const t = setTimeout(() => api<Contact[]>("GET", `/contacts?q=${encodeURIComponent(q)}`).then(setResults), 150);
+    const t = setTimeout(() => api<Contact[]>("GET", `/contacts?q=${encodeURIComponent(q)}`).then(setResults, () => setResults([])), 150);
     return () => clearTimeout(t);
   }, [q]);
 
   return (
     <div className="stack">
       <p>
-        <strong>Payer:</strong> {payer.name}
+        <strong>Billing contact:</strong> {payer.name}{" "}
         {payer.id !== customer.id && (
-          <button type="button" className="link inline" onClick={() => onChange(customer)}> (reset to Customer)</button>
+          <button type="button" className="link inline" onClick={() => onChange(customer)}>Use {customer.name}</button>
         )}
       </p>
       <label>
@@ -288,9 +306,7 @@ function PayerPicker({ payer, customer, onChange }: { payer: Contact; customer: 
       {results.length > 0 && (
         <ul className="list">
           {results.map((c) => (
-            <li key={c.id} className="clickable" onClick={() => { onChange(c); setQ(""); }}>
-              {c.name}
-            </li>
+            <li key={c.id}><button type="button" className="link" onClick={() => { onChange(c); setQ(""); }}>{c.name}</button></li>
           ))}
         </ul>
       )}
@@ -298,105 +314,124 @@ function PayerPicker({ payer, customer, onChange }: { payer: Contact; customer: 
   );
 }
 
-export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () => void; onOpenContact: (id: string) => void }) {
-  const [job, setJob] = useState<Job | null>(null);
+/** One job, at /jobs/AR9010. `job` is that number, or the job's id. */
+export function JobView({ job: address }: { job: string }) {
+  const { data: job, setData: setJob, reload, waiting } = useLoad<Job>(`/jobs/${address}`, "Couldn't open this job.");
+  if (!job) return <Page title={/^AR\d+$/i.test(address) ? address.toUpperCase() : "Job"} back={{ to: "/jobs", label: "Jobs" }}>{waiting}</Page>;
+  return <JobPage job={job} setJob={setJob} reload={reload} />;
+}
+
+function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void; reload: () => Promise<void> }) {
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
-
+  const loadTimeline = () => api<TimelineEntry[]>("GET", `/jobs/${job.id}/timeline`).then(setTimeline, () => {});
+  useEffect(() => void loadTimeline(), [job.id]);
   const load = () => {
-    api<Job>("GET", `/jobs/${id}`).then(setJob);
-    api<TimelineEntry[]>("GET", `/jobs/${id}/timeline`).then(setTimeline);
+    void reload();
+    void loadTimeline();
   };
-  useEffect(load, [id]);
 
   async function save(path: "step" | "transition", body: { step?: string; to?: string; reason?: string; note?: string }) {
     setError(null);
     try {
-      setJob(await api<Job>("POST", `/jobs/${id}/${path}`, body));
+      const saved = await api<Job>("POST", `/jobs/${job.id}/${path}`, body);
+      setJob(saved);
+      say(saved.status === job.status ? "Saved" : saved.status === "Closed" ? "The job is closed" : `Moved to ${saved.status}`);
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.code === "reason_required"
-          ? "Choose a reason."
-          : err instanceof ApiError && err.code === "serial_and_purchase_date_required"
-            ? "Add the serial number and purchase date under SMEG warranty first. SMEG rejects claims without them."
-            : "That didn't work. Someone else may have changed this Job. Refresh and try again.",
-      );
+      setError(explain(err, "That didn't work.", ERRORS));
     }
-    api<TimelineEntry[]>("GET", `/jobs/${id}/timeline`).then(setTimeline);
+    void loadTimeline();
   }
 
-  if (!job) return <p className="muted">Loading…</p>;
   const a = job.appliance;
   return (
-    <section className="stack">
-      <button className="link back" onClick={onBack}>← Back</button>
-      <div className="card stack">
-        <h2>
-          Job {job.number} <span className="tag">{job.status}</span> <span className="tag">{job.warranty ? "Warranty" : "Private"}</span>
-          {job.labels.map((l) => <span key={l} className="tag warn">{l}</span>)}
-          {job.partsNeeded && <span className="tag warn">Parts needed</span>}
-        </h2>
-        <p>
-          <strong>{a.type}</strong>
-          {a.brand ? ` · ${a.brand}` : ""}
-          {a.model ? ` · ${a.model}` : ""}
-          {a.serialNumber ? ` · S/N ${a.serialNumber}` : ""}
-        </p>
-        <p>{job.reportedFault}</p>
-        {job.faultCategory && <p className="muted small">Fault category: {job.faultCategory}</p>}
-        {!isOpen(job.status) && <p><strong>{job.closingReason}</strong>{job.closedOn ? `, closed ${dayLabel(job.closedOn)}` : ""}</p>}
-      </div>
+    <Page
+      title={jobRef(job.number)}
+      sub={[a.brand, a.type].filter(Boolean).join(" ") + `, ${job.customer.name}`}
+      back={{ to: "/jobs", label: "Jobs" }}
+      pills={
+        <>
+          <StatusPill status={job.status} />
+          {job.labels.map((l) => <Pill key={l} tone="warn">{l}</Pill>)}
+          {job.partsNeeded && <Pill tone="warn">Parts needed</Pill>}
+          {job.warranty && <Pill>Warranty</Pill>}
+        </>
+      }
+    >
       <NextStep key={`${job.status}-${job.labels.join()}`} job={job} error={error} onSave={save} />
-      <div className="card stack">
-        <p>
-          <strong>Customer:</strong> <button className="link inline" onClick={() => onOpenContact(job.customer.id)}>{job.customer.name}</button>
-        </p>
-        <ServiceAddress job={job} onSaved={(j) => { setJob(j); load(); }} />
-        {FEATURES.travelKm && (
-          <p className="small">
-            <strong>Travel:</strong> {km(job.travel.totalKm)} across all Visits
-            {job.travel.visitsMissingKm > 0 && <span className="tag warn">{job.travel.visitsMissingKm} missing km</span>}
-          </p>
-        )}
-        <p>
-          <strong>Payer:</strong> <button className="link inline" onClick={() => onOpenContact(job.payer.id)}>{job.payer.name}</button>
-          {job.payerReference ? ` · Ref ${job.payerReference}` : ""}
-        </p>
-        <p>
-          <strong>Partner:</strong> {job.partner ? job.partner.name : "None, came direct"}
-          {job.partnerReference ? ` · Number ${job.partnerReference}` : ""}
-        </p>
-        {job.feeBeforeVisit && (
-          <p>
-            <strong>Fee before the visit:</strong> {job.feePaidAt ? "paid" : "not paid yet"}
-            {job.feePaidAt && isOpen(job.status) && <button className="link inline small" onClick={() => save("step", { step: "feeNotPaid" })}> Not paid after all</button>}
-          </p>
-        )}
-        {a.purchaseDate && <p className="muted small">Purchased {a.purchaseDate}</p>}
+      <div className="columns">
+        <div>
+          <section>
+            <h2>The problem</h2>
+            <p className="notes">{job.reportedFault}</p>
+            {job.faultCategory && <p className="muted small">Fault category: {job.faultCategory}</p>}
+          </section>
+          {FEATURES.warranty && job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
+          <JobVisits jobId={job.id} open={isOpen(job.status)} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
+          <JobPartsSection jobId={job.id} status={job.status} onChanged={load} />
+        </div>
+        <div>
+          <section>
+            <h2>People</h2>
+            <dl>
+              <dt>At the address</dt>
+              <dd><Link to={`/people/${job.customer.id}`}>{job.customer.name}</Link></dd>
+              <dt>Address</dt>
+              <dd><ServiceAddress job={job} onSaved={(j) => { setJob(j); load(); }} /></dd>
+              {FEATURES.travelKm && (
+                <>
+                  <dt>Travel</dt>
+                  <dd>{km(job.travel.totalKm)} for all visits {job.travel.visitsMissingKm > 0 && <Pill tone="warn">{job.travel.visitsMissingKm} missing km</Pill>}</dd>
+                </>
+              )}
+              <dt>Billing contact</dt>
+              <dd>
+                <Link to={`/people/${job.payer.id}`}>{job.payer.name}</Link>
+                {job.payerReference && <span className="muted small"> Number {job.payerReference}</span>}
+              </dd>
+              <dt>Partner</dt>
+              <dd>{job.partner ? job.partner.name : "None, came direct"}{job.partnerReference && <span className="muted small"> Number {job.partnerReference}</span>}</dd>
+              <dt>Assessment fee</dt>
+              <dd>
+                {!job.feeBeforeVisit ? "None before the visit" : job.feePaidAt ? "Paid" : "Client pays before the visit, not paid yet"}
+                {job.feeBeforeVisit && job.feePaidAt && isOpen(job.status) && <> <button className="link inline small" onClick={() => save("step", { step: "feeNotPaid" })}>Not paid after all</button></>}
+              </dd>
+            </dl>
+          </section>
+          <section>
+            <h2>Appliance</h2>
+            <dl>
+              <dt>Type</dt><dd>{a.type}</dd>
+              <dt>Make</dt><dd>{a.brand ?? "Not set"}</dd>
+              <dt>Model</dt><dd>{a.model ?? "Not set"}</dd>
+              <dt>Serial number</dt><dd>{a.serialNumber ?? "Not set"}</dd>
+              {a.purchaseDate && <><dt>Bought</dt><dd>{a.purchaseDate}</dd></>}
+            </dl>
+          </section>
+        </div>
       </div>
-      {FEATURES.warranty && job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
-      <JobVisits jobId={job.id} open={isOpen(job.status)} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
-      <JobPartsSection jobId={job.id} status={job.status} onChanged={load} />
-      <h3>Timeline</h3>
-      <ol className="timeline">
-        {timeline.map((e, i) => (
-          <li key={i}>
-            <span className="muted small">{when(e.at)} · {e.by}</span>
-            {e.kind === "status" ? (
-              <>
-                <div>
-                  {e.from ? `${e.from} → ${e.to}` : `Created as ${e.to}`}
-                  {e.closingReason ? ` (${e.closingReason})` : ""}
-                </div>
-                {e.note && <div className="muted small">{e.note}</div>}
-              </>
-            ) : (
-              <div>{e.note}</div>
-            )}
-          </li>
-        ))}
-      </ol>
-    </section>
+      <details>
+        <summary>History</summary>
+        <ol className="timeline">
+          {timeline.map((e, i) => (
+            <li key={i}>
+              <span className="muted small">{when(e.at)}, {e.by}</span>
+              {e.kind === "status" ? (
+                <>
+                  <div>
+                    {e.from ? `${e.from} to ${e.to}` : `Created as ${e.to}`}
+                    {e.closingReason ? ` (${e.closingReason})` : ""}
+                  </div>
+                  {e.note && <div className="muted small">{e.note}</div>}
+                </>
+              ) : (
+                <div>{e.note}</div>
+              )}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </Page>
   );
 }
 
@@ -415,21 +450,22 @@ function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => voi
     try {
       onSaved(await api<Job>("PATCH", `/jobs/${job.id}/service-address`, { line, suburb }));
       setEditing(false);
+      say("The address is saved");
     } catch (err) {
-      setError(err instanceof ApiError && err.code === "service_address_required" ? "Enter the street address or suburb." : "Couldn't save the address. Try again.");
+      setError(explain(err, "Couldn't save the address.", { service_address_required: "Enter the street address or suburb." }));
     }
   }
 
   if (!editing) {
     return (
-      <p>
+      <>
         {text}{" "}
         {open && (
           <button className="link inline small" onClick={() => { setLine(job.serviceAddress.line); setSuburb(job.serviceAddress.suburb); setEditing(true); }}>
             Edit address
           </button>
         )}
-      </p>
+      </>
     );
   }
   return (
@@ -439,13 +475,13 @@ function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => voi
         <label>Suburb<input value={suburb} onChange={(e) => setSuburb(e.target.value)} maxLength={100} /></label>
       </div>
       {FEATURES.travelKm && (
-        <p className="muted small">Travel km for this Job's Visits will be worked out again, except km someone typed in.</p>
+        <p className="muted small">Travel km for this job's visits will be worked out again, except km someone typed in.</p>
       )}
+      <ErrorText>{error}</ErrorText>
       <div className="row">
-        <button>Save address</button>
         <button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button>
+        <button>Save address</button>
       </div>
-      {error && <p className="error" role="alert">{error}</p>}
     </form>
   );
 }
@@ -459,30 +495,30 @@ function NextStep({ job, error, onSave }: { job: Job; error: string | null; onSa
   const [form, setForm] = useState<MoveKind | null>(null);
   const step = (name: string, label: string, main = false) => <button className={main ? "" : "secondary"} onClick={() => onSave("step", { step: name })}>{label}</button>;
   const inWorkshop = job.labels.includes("In the workshop");
-  const close = <button className="secondary" onClick={() => setForm("early")}>Close the Job…</button>;
+  const close = <button className="secondary" onClick={() => setForm("early")}>Close the job…</button>;
   const box: Record<string, [string, ReactNode]> = {
     "To book": job.labels.includes("Waiting for fee")
-      ? ["The client pays first. Check Zoho Books, then mark the fee as paid.", <>{step("feePaid", "Fee is paid", true)}{close}</>]
-      : ["Book a Visit below.", close],
+      ? ["The client pays, so the visit waits for the fee in Zoho Books.", <>{step("feePaid", "Fee is paid", true)}{close}</>]
+      : ["This job can be put on a day. Book the visit below.", close],
     "In progress": inWorkshop
       ? ["The appliance is in the workshop.", <>{step("workshopDone", "Repaired, book the return", true)}{step("quoteSent", "Quote is sent")}{close}</>]
-      : ["It moves on when the Technician saves the visit report.", <>{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
+      : ["It moves on when the technician saves the visit report.", <>{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
     "To check": job.partsNeeded
-      ? ["The Technician needs parts. Send a quote, or order them below if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}{close}</>]
-      : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{joinsClaim(job) ? "Checked, to submit to SMEG" : "Checked, close the Job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
+      ? ["The technician needs parts. Send a quote, or order them below if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}{close}</>]
+      : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{joinsClaim(job) ? "Checked, to submit to SMEG" : "Checked, close the job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
     "Waiting for approval": ["The quote is with the client or the partner.", <>{step("approved", "They said yes", true)}<button className="secondary" onClick={() => setForm("declined")}>They said no…</button></>],
     "Waiting for parts": ["It moves on when the last part arrives.", <>{inWorkshop && step("workshopDone", "Appliance is back with the client")}{close}</>],
     "To submit to SMEG": ["Checked, and waiting for the monthly claim.", step("claimed", "In the claim, close it", true)],
-    Closed: ["This Job is closed.", null],
+    Closed: [`${job.closingReason ?? "Closed"}${job.closedOn ? `, closed ${dayLabel(job.closedOn)}` : ""}.`, null],
   };
   const [words, buttons] = box[job.status] ?? ["", null];
   return (
-    <div className="card stack">
-      <h3>Next step</h3>
+    <section className="next stack">
+      <h2>Next step</h2>
       <p>{words}</p>
       {form === null ? (
         <>
-          {buttons && <div className="chips">{buttons}</div>}
+          {buttons && <div className="row fit">{buttons}</div>}
           <button className="link" onClick={() => setForm("hand")}>{isOpen(job.status) ? "Move by hand" : "Open it again"}</button>
         </>
       ) : (
@@ -493,8 +529,8 @@ function NextStep({ job, error, onSave }: { job: Job; error: string | null; onSa
           onConfirm={(to, reason, note) => (form === "checked" ? onSave("step", { step: "checked", reason, note }) : onSave("transition", { to, reason, note }))}
         />
       )}
-      {error && <p className="error" role="alert">{error}</p>}
-    </div>
+      <ErrorText>{error}</ErrorText>
+    </section>
   );
 }
 
@@ -522,82 +558,77 @@ function MoveForm({ job, kind, onCancel, onConfirm }: { job: Job; kind: MoveKind
           </select>
         </label>
       )}
-      {closing && job.labels.includes("In the workshop") && <p className="warning">The appliance is still marked as in the workshop. Close this only once it's back with the client.</p>}
+      {closing && job.labels.includes("In the workshop") && <p className="note">The appliance is still marked as in the workshop. Close this only once it's back with the client.</p>}
       <label>
         Note (optional)
         <input value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="row">
         <button type="button" className="secondary" onClick={onCancel}>Back</button>
-        <button>{kind === "hand" && !closing ? "Move the Job" : joinsClaim(job) && kind === "checked" ? "To submit to SMEG" : "Close the Job"}</button>
+        <button>{kind === "hand" && !closing ? "Move the job" : joinsClaim(job) && kind === "checked" ? "To submit to SMEG" : "Close the job"}</button>
       </div>
     </form>
   );
 }
 
-const FILTERS: { label: string; query: string }[] = [
-  { label: "Open", query: "open=true" },
-  ...JOB_STATUSES.map((s) => ({ label: s, query: `status=${encodeURIComponent(s)}` })),
-  { label: "All", query: "" },
+/** The filters above the list. In the address as ?status=, so that Back and a shared link keep them. */
+const FILTERS: { key: string | null; label: string; query: string }[] = [
+  { key: null, label: "Open", query: "?open=true" },
+  ...JOB_STATUSES.map((s) => ({ key: s, label: s, query: `?status=${encodeURIComponent(s)}` })),
+  { key: "all", label: "All", query: "" },
 ];
 
-export function JobList({ onOpen }: { onOpen: (id: string) => void }) {
-  const [filter, setFilter] = useState(FILTERS[0]!);
-  const [jobs, setJobs] = useState<JobSummary[] | null>(null);
-  useEffect(() => {
-    setJobs(null);
-    api<JobSummary[]>("GET", `/jobs${filter.query ? `?${filter.query}` : ""}`).then(setJobs);
-  }, [filter]);
+export function JobList() {
+  const wanted = useAddress().query.get("status");
+  const filter = FILTERS.find((f) => f.key === wanted) ?? FILTERS[0]!;
+  const { data: jobs, waiting } = useLoad<JobSummary[]>(`/jobs${filter.query}`, "Couldn't load the jobs.");
   return (
-    <section className="stack">
-      <div className="chips">
+    <Page title="Jobs" action={<Link className="button" to="/jobs/new">New job</Link>}>
+      <div className="chips scroll" role="group" aria-label="Show jobs that are">
         {FILTERS.map((f) => (
-          <button key={f.label} className={f === filter ? "" : "secondary"} onClick={() => setFilter(f)}>{f.label}</button>
+          <button key={f.label} aria-pressed={f === filter} onClick={() => setQuery({ status: f.key })}>{f.label}</button>
         ))}
       </div>
-      {jobs === null ? (
-        <p className="muted">Loading…</p>
+      {!jobs ? (
+        waiting
       ) : jobs.length === 0 ? (
-        <p className="muted">No Jobs here.</p>
+        <p className="muted">{filter.key === null ? "No open jobs." : "No jobs here."}</p>
       ) : (
         <ul className="list">
           {jobs.map((j) => (
-            <li key={j.id} className="clickable" onClick={() => onOpen(j.id)}>
-              <div>
-                <strong>Job {j.number}</strong> <span className="tag">{j.status}</span>
-                {j.labels.map((l) => <span key={l} className="tag warn">{l}</span>)}
-                {j.warranty && <span className="tag">Warranty</span>}
-                {j.partsNeeded && <span className="tag warn">Parts needed</span>}
-                <div className="muted small">
-                  {j.customerName} · {j.serviceSuburb} · {j.applianceType} · {j.reportedFault}
-                </div>
-              </div>
+            <li key={j.id}>
+              <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
+                <strong>{jobRef(j.number)} {j.customerName}</strong>
+                <span className="pills">
+                  <StatusPill status={j.status} />
+                  {j.labels.map((l) => <Pill key={l} tone="warn">{l}</Pill>)}
+                  {j.partsNeeded && <Pill tone="warn">Parts needed</Pill>}
+                </span>
+                <span>{[j.applianceType, j.serviceSuburb].filter(Boolean).join(", ")}</span>
+                <span className="muted small">{j.warranty ? "Warranty. " : ""}{j.reportedFault}</span>
+              </Link>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Page>
   );
 }
 
-export function ContactJobs({ contactId, onOpen }: { contactId: string; onOpen: (jobId: string) => void }) {
-  const [jobs, setJobs] = useState<ContactJob[] | null>(null);
-  useEffect(() => {
-    api<ContactJob[]>("GET", `/contacts/${contactId}/jobs`).then(setJobs);
-  }, [contactId]);
-  if (!jobs) return null;
-  if (jobs.length === 0) return <p className="muted">No Jobs yet.</p>;
+/** The jobs of one contact, on the contact's page. */
+export function ContactJobs({ contactId }: { contactId: string }) {
+  const { data: jobs, waiting } = useLoad<ContactJob[]>(`/contacts/${contactId}/jobs`, "Couldn't load the jobs.");
+  if (!jobs) return waiting;
+  if (jobs.length === 0) return <p className="muted">No jobs yet.</p>;
   return (
     <ul className="list">
       {jobs.map((j) => (
-        <li key={j.id} className="clickable" onClick={() => onOpen(j.id)}>
-          <div>
-            <strong>Job {j.number}</strong> <span className="tag">{j.status}</span>
-            <div className="muted small">
-              {j.applianceType} · {j.reportedFault}
-              {j.roles.includes("Customer") ? "" : ` · as ${j.roles.join(", ")}`}
-            </div>
-          </div>
+        <li key={j.id}>
+          <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
+            <strong>{jobRef(j.number)} {j.applianceType}</strong>
+            <span className="pills"><StatusPill status={j.status} /></span>
+            <span className="muted small">{j.reportedFault}{j.roles.includes("Customer") ? "" : " (billing contact)"}</span>
+          </Link>
         </li>
       ))}
     </ul>

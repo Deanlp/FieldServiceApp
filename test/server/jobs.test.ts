@@ -109,6 +109,16 @@ describe("creating a Job", () => {
     expect(res.body.error).toBe(error);
   });
 
+  it("opens a Job by its number too, as in the address of its page", async () => {
+    const { post, get, contact } = await office();
+    const customer = await contact({ name: "Nandi Example" });
+    const { body: job } = await post("/api/jobs", quickJob(customer.id));
+
+    expect((await get("/api/jobs/AR1001")).body).toEqual((await get(`/api/jobs/${job.id}`)).body);
+    expect((await get("/api/jobs/ar1001")).body.id).toBe(job.id);
+    for (const other of ["AR1002", "1001", "AR", "AR1001x"]) expect((await get(`/api/jobs/${other}`)).status).toBe(404);
+  });
+
   it("opens a Job by id", async () => {
     const { post, get, contact } = await office();
     const customer = await contact({ name: "Nandi Example" });

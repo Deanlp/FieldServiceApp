@@ -1,0 +1,232 @@
+import type { Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { flaws, ORIGIN, send, signIn, startApp, type App } from "./app";
+
+const PHONE = { width: 360, height: 740 };
+const COMPUTER = { width: 1280, height: 800 };
+const inCapeTown = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Africa/Johannesburg" });
+const TODAY = inCapeTown(new Date());
+/** Set to a folder to keep a picture of every screen. */
+const SHOTS = process.env.SHOTS;
+
+let app: App;
+let office: Page;
+let technician: Page;
+const elsewhere: string[] = [];
+const broken: string[] = [];
+let contact: { id: string };
+let visit: { id: string };
+let paid: { id: string; number: number };
+let fee: { number: number };
+
+beforeAll(async () => {
+  app = await startApp();
+  office = await signIn(app, "owner@example.co.za", { viewport: PHONE });
+  const tech = await send(office, "POST", "/users", { name: "Tumi Technician", email: "tumi@example.co.za", role: "technician", phone: "082 555 0110" });
+  await send(office, "POST", "/users", { name: "Themba Technician", email: "themba@example.co.za", role: "technician", phone: "" });
+
+  const add = (name: string, phone: string, line: string, suburb: string) =>
+    send(office, "POST", "/contacts", { kind: "person", name, phones: [phone], email: `${name.split(" ")[0]!.toLowerCase()}@example.co.za`, addresses: [{ line, suburb }] }).then((r) => r.contact);
+  contact = await add("Nandi Example", "082 555 0101", "14 Kettle Lane, Unit 4 of the Long Name Gardens", "Milkwood");
+  const agent = await add("Marguerite van der Voorbeeld-Placeholder", "083 555 0122", "2 Lantern Road", "Seaview");
+  const job = (body: object) =>
+    send(office, "POST", "/jobs", {
+      customerId: contact.id, payerId: contact.id, serviceAddress: { line: "14 Kettle Lane, Unit 4 of the Long Name Gardens", suburb: "Milkwood" }, warranty: false, feeBeforeVisit: false,
+      appliance: { type: "Oven", brand: "SMEG", model: "OV-DEMO60", serialNumber: "SN-DEMO-0604" }, reportedFault: "The door won't close and the light stays on.", ...body,
+    });
+  fee = await job({ feeBeforeVisit: true, appliance: { type: "Washing machine" }, reportedFault: "Not cold" });
+  paid = await job({ warranty: true, partnerId: "smeg", partnerReference: "000104", payerId: agent.id });
+  const waiting = await job({ reportedFault: "Loud noise on spin" });
+  const ordered = await job({ reportedFault: "Leaks at the front" });
+  const done = await job({ reportedFault: "Trips the power" });
+  visit = (await send(office, "POST", `/jobs/${paid.id}/visits`, { technicianId: tech.id, date: TODAY, startTime: "08:00", durationMinutes: 120 })).visit;
+  await send(office, "POST", `/jobs/${waiting.id}/visits`, { technicianId: tech.id, date: TODAY, startTime: "11:00", durationMinutes: 60 });
+  await send(office, "POST", `/jobs/${ordered.id}/parts-orders`, { supplier: "Demo Supplies", orderDate: "2026-01-05", expectedDate: "2026-01-09", parts: [{ partNumber: "DEMO-1101", description: "Bearing kit", quantity: 1 }] });
+  await send(office, "POST", `/jobs/${done.id}/transition`, { to: "Closed", reason: "Repaired" });
+
+  technician = await signIn(app, "tumi@example.co.za", { viewport: PHONE });
+  for (const page of [office, technician]) {
+    page.on("request", (r) => { if (!r.url().startsWith(`${ORIGIN}/`) && !r.url().startsWith("blob:")) elsewhere.push(r.url()); });
+    page.on("pageerror", (e) => broken.push(e.message));
+  }
+}, 120_000);
+afterAll(() => app?.stop());
+
+const heading = (page: Page) => page.locator("#main h1");
+const at = (page: Page) => page.url().slice(ORIGIN.length);
+
+/** Opens a screen by its address, as a refresh or a shared link would, in every size and in light and dark. */
+async function check(page: Page, address: string, title: string, ready?: string) {
+  const wrong: string[] = [];
+  for (const [size, viewport] of Object.entries({ phone: PHONE, computer: COMPUTER })) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme });
+      await page.goto(address);
+      await expect.poll(() => heading(page).textContent()).toBe(title);
+      await page.waitForLoadState("networkidle");
+      if (ready) await page.getByText(ready).first().waitFor();
+      expect(at(page)).toBe(address);
+      expect(await page.getByText("Loading…").count()).toBe(0);
+      wrong.push(...(await flaws(page)).map((f) => `${size}, ${colorScheme}: ${f}`));
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${address.replace(/\W+/g, "-").slice(1, 70)}-${size}-${colorScheme}.png`, fullPage: true });
+    }
+  }
+  expect(wrong).toEqual([]);
+}
+
+describe("every screen has its own address, and the agreed look", { timeout: 60_000 }, () => {
+  it.each<[string, () => string, () => string, string?]>([
+    ["Jobs", () => "/jobs", () => "Jobs", "Nandi Example"],
+    ["Jobs in one status", () => "/jobs?status=In+progress", () => "Jobs", "Nandi Example"],
+    ["a new job", () => "/jobs/new", () => "New job"],
+    ["a job", () => `/jobs/AR${paid.number}`, () => `AR${paid.number}`, "Tumi Technician"],
+    ["a job that waits for the fee", () => `/jobs/AR${fee.number}`, () => `AR${fee.number}`, "Fee is paid"],
+    ["the planner for a week", () => "/planner?view=week", () => "Planner", "Milkwood"],
+    ["the planner for a day", () => "/planner?view=day", () => "Planner", "Milkwood"],
+    ["Parts", () => "/parts", () => "Parts", "Overdue"],
+    ["People", () => "/people?q=example", () => "People", "Nandi Example"],
+    ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
+    ["a new contact", () => "/people/new", () => "New contact"],
+    ["the job form", () => `/people/${contact.id}/new-job`, () => "New job", "For Nandi Example"],
+    ["Settings", () => "/settings", () => "Settings", "Partners"],
+    ["Users", () => "/users", () => "Users", "Themba Technician"],
+  ])("the owner's: %s", (_, address, title, ready) => check(office, address(), title(), ready));
+
+  it.each<[string, () => string, () => string, string?]>([
+    ["My day", () => "/my-day", () => "My day", "Nandi Example"],
+    ["My jobs", () => "/my-jobs", () => "My jobs", "Nandi Example"],
+    ["a visit", () => `/visits/${visit.id}`, () => `AR${paid.number}`, "On my way"],
+    ["a screen of the office", () => "/users", () => "Nothing here"],
+  ])("a technician's: %s", (_, address, title, ready) => check(technician, address(), title(), ready));
+
+  it("the visit report", async () => {
+    for (const to of ["On my way", "On site"]) await send(technician, "POST", `/my/visits/${visit.id}/status`, { to });
+    await check(technician, `/visits/${visit.id}/finish`, "Visit report", "Photos");
+  });
+
+  it("the forms that open inside a screen", async () => {
+    const forms: [string, string[]][] = [
+      [`/jobs/AR${paid.number}`, ["Move by hand", "Book another visit", "Order parts", "Edit address"]],
+      [`/people/${contact.id}`, ["Edit"]],
+      [`/people/${contact.id}/new-job`, ["+ Make, model, serial number, billing contact", "Warranty job"]],
+      ["/settings", ["Change the wording", "Edit"]],
+      ["/users", ["Edit"]],
+    ];
+    await office.setViewportSize(PHONE);
+    await office.emulateMedia({ colorScheme: "light" });
+    for (const [address, buttons] of forms) {
+      await office.goto(address);
+      for (const name of buttons) await office.getByRole("button", { name, exact: true }).first().click();
+      expect(await flaws(office), address).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/form-${address.replace(/\W+/g, "-").slice(1, 70)}.png`, fullPage: true });
+    }
+  });
+
+  it("signing in", async () => {
+    const page = await (await app.browser.newContext({ baseURL: ORIGIN })).newPage();
+    for (const address of ["/jobs", "/setup"]) {
+      await page.setViewportSize(PHONE);
+      await page.goto(address);
+      await expect.poll(() => heading(page).or(page.locator("h1")).first().textContent()).toBe("Happy Appliances");
+      expect(await flaws(page)).toEqual([]);
+    }
+  });
+});
+
+describe("finding the way", { timeout: 60_000 }, () => {
+  it("goes back to the list as it was", async () => {
+    await office.setViewportSize(PHONE);
+    await office.goto("/jobs");
+    await office.getByRole("button", { name: "Closed" }).click();
+    expect(at(office)).toBe("/jobs?status=Closed");
+    await office.getByRole("link", { name: "Trips the power" }).click();
+    await expect.poll(() => heading(office).textContent()).toMatch(/^AR\d+$/);
+    await office.locator("#main").getByRole("link", { name: "Jobs", exact: true }).click(); // the way back, at the top
+    await expect.poll(() => at(office)).toBe("/jobs?status=Closed");
+    await office.goBack();
+    await office.goForward();
+    await office.reload();
+    await expect.poll(() => office.getByText("Trips the power").count()).toBe(1);
+  });
+
+  it("makes a contact and a job with the keyboard alone", async () => {
+    const type = (text: string) => office.keyboard.type(text);
+    const tabTo = async (name: string) => {
+      for (let i = 0; i < 60; i++) {
+        await office.keyboard.press("Tab");
+        const focused = await office.evaluate(() => {
+          const el = document.activeElement as HTMLInputElement;
+          return (el.labels?.[0]?.textContent ?? el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+        });
+        if (focused.startsWith(name)) return;
+      }
+      throw new Error(`Tab never reached "${name}"`);
+    };
+    await office.goto("/jobs");
+    await office.getByText("Nandi Example").first().waitFor();
+    await tabTo("New job");
+    await office.keyboard.press("Enter");
+    await tabTo("Find a contact");
+    await type("084 555 0133");
+    await office.getByText("New contact for 084 555 0133").waitFor();
+    await tabTo("New contact for");
+    await office.keyboard.press("Enter");
+    await tabTo("Name");
+    await type("Aisha Testcase");
+    await tabTo("Suburb");
+    await type("Seaview");
+    await office.keyboard.press("Enter");
+    await office.getByText("For Aisha Testcase").waitFor();
+    await office.getByRole("option", { name: "Oven" }).first().waitFor({ state: "attached" });
+    await tabTo("Appliance");
+    await type("Oven");
+    await tabTo("Problem");
+    await type("Won't heat");
+    await tabTo("Save the job");
+    await office.keyboard.press("Enter");
+    await expect.poll(() => heading(office).textContent()).toMatch(/^AR\d+$/);
+    await office.getByText(/AR\d+ is saved/).waitFor();
+    expect(at(office)).toMatch(/^\/jobs\/AR\d+$/);
+  });
+
+  it("opens Settings and Users from the menu, and only for the owner", async () => {
+    await office.goto("/jobs");
+    await office.getByRole("button", { name: "Menu" }).click();
+    expect(await flaws(office)).toEqual([]);
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/menu.png` });
+    await office.getByRole("link", { name: "Users" }).click();
+    await expect.poll(() => at(office)).toBe("/users");
+    expect(await office.getByRole("link", { name: "Settings" }).count()).toBe(0); // the menu closed
+    await technician.goto("/my-day");
+    await technician.getByRole("button", { name: "Menu" }).click();
+    expect(await technician.locator("#menu a").count()).toBe(0);
+    await technician.getByRole("button", { name: "Sign out" }).waitFor();
+  });
+
+  it("says so when there is no connection, and tries again", async () => {
+    await office.goto("/parts");
+    await office.getByText("Overdue").waitFor();
+    await office.context().setOffline(true);
+    await office.getByRole("link", { name: "Jobs", exact: true }).click();
+    await office.getByText("Couldn't load the jobs. There is no connection.").waitFor();
+    expect(await flaws(office)).toEqual([]);
+    await office.context().setOffline(false);
+    await office.getByRole("button", { name: "Try again" }).click();
+    await office.getByText("Nandi Example").first().waitFor();
+  });
+
+  it("comes back to the same screen after signing in again", async () => {
+    const page = await signIn(app, "themba@example.co.za");
+    await page.goto("/my-jobs");
+    await page.context().clearCookies();
+    await page.reload();
+    await page.getByLabel("Email").waitFor();
+    expect(at(page)).toBe("/my-jobs");
+  });
+});
+
+it("asked nothing from another website, and nothing broke", () => {
+  expect(elsewhere).toEqual([]);
+  expect(broken).toEqual([]);
+});

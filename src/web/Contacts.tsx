@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
-import { api, ApiError } from "./api";
-import { ContactJobs, JobView, NewJob } from "./Jobs";
+import { api } from "./api";
+import { ContactJobs } from "./Jobs";
+import { Link, navigate, setQuery, useAddress } from "./router";
+import { ErrorText, explain, Page, say, useLoad } from "./ui";
 
 export interface Address {
   line: string;
@@ -38,149 +40,124 @@ export const displayPhone = (e164: string) => {
   return `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`;
 };
 
-export function Contacts() {
-  const [view, setView] = useState<
-    | { mode: "search" }
-    | { mode: "new"; phone: string }
-    | { mode: "show"; id: string; warnings?: Warning[] }
-    | { mode: "newJob"; customer: Contact }
-    | { mode: "job"; id: string }
-  >({ mode: "search" });
-
-  if (view.mode === "newJob")
-    return (
-      <NewJob
-        customer={view.customer}
-        onCancel={() => setView({ mode: "show", id: view.customer.id })}
-        onCreated={(job) => setView({ mode: "job", id: job.id })}
-      />
-    );
-  if (view.mode === "job")
-    return <JobView id={view.id} onBack={() => setView({ mode: "search" })} onOpenContact={(id) => setView({ mode: "show", id })} />;
-
-  if (view.mode === "new")
-    return (
-      <ContactForm
-        initial={{ kind: "person", name: "", phones: [view.phone], email: null, addresses: [{ line: "", suburb: "" }] }}
-        onCancel={() => setView({ mode: "search" })}
-        onSaved={(c, warnings) => setView({ mode: "show", id: c.id, warnings })}
-      />
-    );
-  if (view.mode === "show")
-    return (
-      <ContactView
-        id={view.id}
-        warnings={view.warnings}
-        onBack={() => setView({ mode: "search" })}
-        onOpen={(id) => setView({ mode: "show", id })}
-        onNewJob={(customer) => setView({ mode: "newJob", customer })}
-        onOpenJob={(id) => setView({ mode: "job", id })}
-      />
-    );
-  return <ContactSearch onOpen={(id) => setView({ mode: "show", id })} onNew={(phone) => setView({ mode: "new", phone })} />;
-}
-
-function ContactSearch({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (phone: string) => void }) {
-  const [q, setQ] = useState("");
+/** Find a contact, at /people. With `forJob`, at /jobs/new: who is the new job for? */
+export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
+  const [q, setQ] = useState(useAddress().query.get("q") ?? "");
   const [results, setResults] = useState<Contact[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const latest = useRef("");
 
   useEffect(() => {
     latest.current = q;
-    if (q.trim().length < 2) return setResults([]);
     const t = setTimeout(() => {
-      api<Contact[]>("GET", `/contacts?q=${encodeURIComponent(q)}`).then((r) => latest.current === q && setResults(r));
+      setQuery({ q: q.trim() || null }); // Back from a contact shows the same search again
+      if (q.trim().length < 2) return setResults([]);
+      api<Contact[]>("GET", `/contacts?q=${encodeURIComponent(q)}`).then(
+        (r) => {
+          if (latest.current !== q) return;
+          setResults(r);
+          setError(null);
+        },
+        (err) => setError(explain(err, "Couldn't search.")),
+      );
     }, 150);
     return () => clearTimeout(t);
   }, [q]);
 
   const looksLikePhone = /^[+\d\s()\-.]{3,}$/.test(q.trim());
+  const details = new URLSearchParams({ ...(looksLikePhone && { phone: q.trim() }), ...(forJob && { job: "yes" }) }).toString();
+  const add = (
+    <Link className={`button${results.length || !forJob ? " secondary" : ""}`} to={`/people/new${details ? `?${details}` : ""}`}>
+      New contact{looksLikePhone && results.length === 0 ? ` for ${q.trim()}` : ""}
+    </Link>
+  );
 
   return (
-    <section className="stack">
-      <label>
+    <Page
+      title={forJob ? "New job" : "People"}
+      sub={forJob && "First find the person at the address, or add them"}
+      back={forJob ? { to: "/jobs", label: "Jobs" } : undefined}
+      action={!forJob && add}
+    >
+      <label className="form">
         Find a contact
-        <input autoFocus type="search" placeholder="Phone number, name or email" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" placeholder="Phone number, name or email" value={q} onChange={(e) => setQ(e.target.value)} />
       </label>
-      <ul className="list">
-        {results.map((c) => (
-          <li key={c.id} className="clickable" onClick={() => onOpen(c.id)}>
-            <div>
-              <strong>{c.name}</strong>
-              <div className="muted small">
-                {c.phones.map(displayPhone).join(" · ")}
-                {c.addresses[0]?.suburb ? ` · ${c.addresses[0].suburb}` : ""}
-              </div>
-            </div>
-          </li>
-        ))}
-      </ul>
-      {q.trim().length >= 2 && results.length === 0 && <p className="muted">No matching contact.</p>}
-      <button className={results.length ? "secondary" : ""} onClick={() => onNew(looksLikePhone ? q.trim() : "")}>
-        New contact{looksLikePhone && results.length === 0 ? ` for ${q.trim()}` : ""}
-      </button>
-    </section>
+      <ErrorText>{error}</ErrorText>
+      {results.length > 0 && (
+        <ul className="list">
+          {results.map((c) => (
+            <li key={c.id}>
+              <Link className="item" to={`/people/${c.id}${forJob ? "/new-job" : ""}`}>
+                <strong>{c.name}</strong>
+                <span>{c.phones.map(displayPhone).join(", ")}</span>
+                {c.addresses[0]?.suburb && <span className="muted small">{c.addresses[0].suburb}</span>}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {q.trim().length >= 2 && results.length === 0 && !error && <p className="muted">No matching contact.</p>}
+      {forJob && <p>{add}</p>}
+    </Page>
   );
 }
 
-function ContactView({
-  id, warnings, onBack, onOpen, onNewJob, onOpenJob,
-}: {
-  id: string; warnings?: Warning[]; onBack: () => void; onOpen: (id: string) => void; onNewJob: (c: Contact) => void; onOpenJob: (id: string) => void;
-}) {
-  const [contact, setContact] = useState<ContactWithSync | null>(null);
+/** One contact, at /people/:id. */
+export function ContactView({ id }: { id: string }) {
+  const { data: contact, setData: setContact, reload, waiting } = useLoad<ContactWithSync>(`/contacts/${id}`, "Couldn't load the contact.");
   const [editing, setEditing] = useState(false);
-  const [shownWarnings, setShownWarnings] = useState(warnings ?? []);
-
-  const load = () => api<ContactWithSync>("GET", `/contacts/${id}`).then(setContact);
-  useEffect(() => {
-    load();
-    setShownWarnings(warnings ?? []);
-  }, [id]);
+  const warnings = (useAddress().note as { duplicates?: Warning[] } | undefined)?.duplicates ?? [];
 
   // Pushes run just after a save: look again shortly while one is still on its way.
   const sending = contact?.sync?.zohoBooks?.status === "pending" || contact?.sync?.bigin?.status === "pending";
   useEffect(() => {
     if (!sending) return;
-    const t = setTimeout(() => load().catch(() => {}), 3000);
+    const t = setTimeout(reload, 3000);
     return () => clearTimeout(t);
   }, [contact]);
 
-  if (!contact) return <p className="muted">Loading…</p>;
+  const back = { to: "/people", label: "People" };
+  if (!contact) return <Page title="Contact" back={back}>{waiting}</Page>;
   if (editing)
     return (
       <ContactForm
         initial={contact}
         onCancel={() => setEditing(false)}
-        onSaved={(c, w) => {
+        onSaved={(c, duplicates) => {
           setContact(c);
-          setShownWarnings(w);
           setEditing(false);
-          load(); // picks up the Bigin and Zoho Books pushes the edit started
+          navigate(`/people/${id}`, { replace: true, note: { duplicates } });
+          void reload(); // picks up the Bigin and Zoho Books pushes the edit started
         }}
       />
     );
 
   return (
-    <section className="stack">
-      <button className="link back" onClick={onBack}>← Contacts</button>
-      <WarningList warnings={shownWarnings} onOpen={onOpen} />
-      <div className="card stack">
-        <h2>
-          {contact.name}
-        </h2>
-        <p className="muted small">{contact.kind === "person" ? "Person" : "Organisation"}</p>
-        {contact.phones.map((p) => (
-          <a key={p} href={`tel:${p}`} className="big-link">{displayPhone(p)}</a>
-        ))}
-        {contact.email && <a href={`mailto:${contact.email}`}>{contact.email}</a>}
-        {contact.addresses.map((a, i) => (
-          <p key={i}>
-            {a.line}
-            {a.suburb && <><br />{a.suburb}</>}
-          </p>
-        ))}
-        <button className="secondary" onClick={() => setEditing(true)}>Edit</button>
+    <Page
+      title={contact.name}
+      sub={contact.kind === "person" ? "Person" : "Organisation"}
+      back={back}
+      action={<Link className="button" to={`/people/${id}/new-job`}>New job</Link>}
+    >
+      <WarningList warnings={warnings} />
+      <div className="columns">
+        <section>
+          <h2>Details</h2>
+          <dl>
+            <dt>Phone</dt>
+            <dd>{contact.phones.map((p) => <a key={p} href={`tel:${p}`} className="big-link">{displayPhone(p)}</a>)}</dd>
+            <dt>Email</dt>
+            <dd>{contact.email ? <a href={`mailto:${contact.email}`}>{contact.email}</a> : "Not set"}</dd>
+            <dt>Address</dt>
+            <dd>{contact.addresses.filter((a) => a.line || a.suburb).map((a, i) => <div key={i}>{[a.line, a.suburb].filter(Boolean).join(", ")}</div>)}</dd>
+          </dl>
+          <button className="secondary" onClick={() => setEditing(true)}>Edit</button>
+        </section>
+        <section>
+          <h2>Jobs</h2>
+          <ContactJobs contactId={contact.id} />
+        </section>
       </div>
       {FEATURES.contactPush && (
         <div className="card stack small">
@@ -202,10 +179,7 @@ function ContactView({
           />
         </div>
       )}
-      <button onClick={() => onNewJob(contact)}>New Job</button>
-      <h3>Jobs</h3>
-      <ContactJobs contactId={contact.id} onOpen={onOpenJob} />
-    </section>
+    </Page>
   );
 }
 
@@ -226,8 +200,8 @@ function SyncLine({
     setError(null);
     try {
       onChange(await api<SyncStatus>("POST", `/contacts/${contactId}/sync/${system}`));
-    } catch {
-      setError("Couldn't reach the app. Check your connection and try again.");
+    } catch (err) {
+      setError(explain(err, "Couldn't send it."));
     } finally {
       setBusy(false);
     }
@@ -247,7 +221,7 @@ function SyncLine({
           </p>
         </div>
       )}
-      {error && <p className="error" role="alert">{error}</p>}
+      <ErrorText>{error}</ErrorText>
       {/* Bigin gets every change by itself, so it only needs a button to retry. */}
       {(system === "zoho-books" || status?.status !== "ok") && status?.status !== "pending" && (
         <button className="secondary" disabled={busy} onClick={push}>
@@ -258,30 +232,42 @@ function SyncLine({
   );
 }
 
-function WarningList({ warnings, onOpen }: { warnings: Warning[]; onOpen: (id: string) => void }) {
+function WarningList({ warnings }: { warnings: Warning[] }) {
   if (warnings.length === 0) return null;
   return (
-    <div className="warning" role="status">
+    <div className="note" role="status">
       <strong>Possible duplicate</strong>
       {warnings.map((w, i) => (
         <p key={i}>
           This {w.field === "phone" ? `number (${displayPhone(w.value)})` : `email (${w.value})`} also belongs to{" "}
-          <button className="link inline" onClick={() => onOpen(w.contactId)}>{w.contactName}</button>.
+          <Link to={`/people/${w.contactId}`}>{w.contactName}</Link>.
         </p>
       ))}
     </div>
   );
 }
 
-function ContactForm({
-  initial,
+const ERRORS: Record<string, string> = {
+  invalid_phone: "One of the phone numbers isn't a valid South African number.",
+  invalid_email: "That email address doesn't look right.",
+  kind_name_and_phone_required: "Enter a name and at least one phone number.",
+};
+
+const EMPTY: Omit<Contact, "id"> = { kind: "person", name: "", phones: [], email: null, addresses: [{ line: "", suburb: "" }] };
+
+/** Edits a contact, or adds one at /people/new. With ?job=yes it goes on to that contact's new job. */
+export function ContactForm({
+  initial: given,
   onCancel,
   onSaved,
 }: {
-  initial: Omit<Contact, "id"> & { id?: string };
-  onCancel: () => void;
-  onSaved: (c: Contact, warnings: Warning[]) => void;
+  initial?: Contact;
+  onCancel?: () => void;
+  onSaved?: (c: Contact, warnings: Warning[]) => void;
 }) {
+  const { query } = useAddress();
+  const forJob = query.get("job") === "yes";
+  const initial: Omit<Contact, "id"> & { id?: string } = given ?? { ...EMPTY, phones: query.get("phone") ? [query.get("phone")!] : [] };
   const [kind, setKind] = useState(initial.kind);
   const [name, setName] = useState(initial.name);
   const [phones, setPhones] = useState(initial.phones.length ? initial.phones.map((p) => (p.startsWith("+27") ? displayPhone(p) : p)) : [""]);
@@ -306,29 +292,22 @@ function ContactForm({
       const res = initial.id
         ? await api<{ contact: Contact; warnings: Warning[] }>("PATCH", `/contacts/${initial.id}`, body)
         : await api<{ contact: Contact; warnings: Warning[] }>("POST", "/contacts", body);
-      onSaved(res.contact, res.warnings);
+      say(`${res.contact.name} is saved`);
+      if (onSaved) onSaved(res.contact, res.warnings);
+      else navigate(`/people/${res.contact.id}${forJob && !res.warnings.length ? "/new-job" : ""}`, { replace: true, note: { duplicates: res.warnings } });
     } catch (err) {
-      const code = err instanceof ApiError ? err.code : "";
-      setError(
-        code === "invalid_phone"
-          ? "One of the phone numbers isn't a valid South African number."
-          : code === "invalid_email"
-            ? "That email address doesn't look right."
-            : code === "kind_name_and_phone_required"
-              ? "A name and at least one phone number are needed."
-              : "Couldn't save. Check your connection and try again.",
-      );
+      setError(explain(err, "Couldn't save the contact.", ERRORS));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={save} className="stack">
-      <h2>{initial.id ? "Edit contact" : "New contact"}</h2>
-      <div className="segmented">
-        <button type="button" className={kind === "person" ? "" : "secondary"} onClick={() => setKind("person")}>Person</button>
-        <button type="button" className={kind === "organisation" ? "" : "secondary"} onClick={() => setKind("organisation")}>Organisation</button>
+    <Page title={initial.id ? "Edit contact" : "New contact"} back={initial.id ? undefined : forJob ? { to: "/jobs/new", label: "New job" } : { to: "/people", label: "People" }}>
+    <form onSubmit={save} className="stack form">
+      <div className="chips" role="group" aria-label="Kind of contact">
+        <button type="button" aria-pressed={kind === "person"} onClick={() => setKind("person")}>Person</button>
+        <button type="button" aria-pressed={kind === "organisation"} onClick={() => setKind("organisation")}>Organisation</button>
       </div>
       <label>
         Name
@@ -347,17 +326,18 @@ function ContactForm({
       </label>
       <label>
         Street address
-        <input value={line} onChange={(e) => setLine(e.target.value)} placeholder="e.g. 14 Kettle Lane, Unit 4 Seaview" />
+        <input value={line} onChange={(e) => setLine(e.target.value)} placeholder="Such as 14 Kettle Lane, Unit 4" />
       </label>
       <label>
         Suburb
         <input value={suburb} onChange={(e) => setSuburb(e.target.value)} />
       </label>
-      {error && <p className="error" role="alert">{error}</p>}
+      <ErrorText>{error}</ErrorText>
       <div className="row">
-        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+        <button type="button" className="secondary" onClick={onCancel ?? (() => navigate(forJob ? "/jobs/new" : "/people", { replace: true }))}>Cancel</button>
         <button disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </form>
+    </Page>
   );
 }

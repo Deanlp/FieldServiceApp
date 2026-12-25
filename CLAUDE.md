@@ -1,4 +1,4 @@
-# Happy Home Field Service
+# Happy Appliances field service app
 
 Job-management app for Happy Home Appliance Repairs (Pty) Ltd, Cape Town. Read `GLOSSARY.md` before naming anything, `docs/adr/` before changing architecture, and `docs/design/screens/` before building a screen. The plan is GitHub issue #29.
 
@@ -15,6 +15,9 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - Never test a partner's name. What a partner needs is a rule on the `partner` table that the owner can tick (ADR 0012).
 - Fees, names and message wording come from `loadSettings` in `src/worker/settings.ts`, read each time. Leave real amounts out of the code and tests.
 - Who may do what is guarded in the worker with `requireOwner` and `requireRole`, never only by hiding a button (ADR 0013).
+- Every screen has its own address and starts with `Page` (ADR 0014). Add it to the lists in `src/web/main.tsx`, link to it with `Link`, and add it to `test/browser/screens.test.ts`.
+- Colours are set once, at the top of `src/web/styles.css`. Read data with `useLoad`, confirm with `say("Saved")`, and word errors with `explain`, all in `src/web/ui.tsx`.
+- On screen, write in sentence case with the words of the agreed screens: "New job", "Billing contact", "Planner", "People".
 - A new route goes in the lists in `test/server/businesses.test.ts`, which fails until it is there.
 - D1 accepts at most 100 bound values in a query. For a list of ids, use `selectByIds` in `src/worker/by-ids.ts`.
 

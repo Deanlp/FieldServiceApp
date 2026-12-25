@@ -174,9 +174,9 @@ export function WarrantyOverview({ onOpenJob }: { onOpenJob: (jobId: string) => 
   if (!o) return <p className="muted">Loading…</p>;
 
   const row = (s: WarrantyState, extra?: ReactNode) => (
-    <li key={s.jobId} className="clickable" onClick={() => onOpenJob(s.jobId)}>
+    <li key={s.jobId}>
       <div>
-        <strong>Job {s.jobNumber}</strong> {s.customerName}
+        <button className="link inline" onClick={() => onOpenJob(s.jobId)}>Job {s.jobNumber}</button> {s.customerName}
         <span className="muted"> · {s.partnerReference ? `Ticket ${s.partnerReference}` : "no ticket number"} · {s.status}</span>
         <div>
           <Countdowns s={s} />
@@ -188,7 +188,6 @@ export function WarrantyOverview({ onOpenJob }: { onOpenJob: (jobId: string) => 
 
   return (
     <section className="stack">
-      <h2>SMEG warranty</h2>
       <div className="tiles">
         <div className="tile"><strong>{o.counts.readyToClaim}</strong><span>To submit to SMEG</span></div>
         <div className={`tile${o.counts.blocked ? " warn" : ""}`}><strong>{o.counts.blocked}</strong><span>Blocked</span></div>

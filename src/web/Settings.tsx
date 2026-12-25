@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
 import { MAX_WORDING } from "../domain/message-wording";
-import { api, ApiError } from "./api";
+import { api } from "./api";
 import { BaseAddress } from "./Travel";
+import { ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
 
 interface Partner {
   id: string;
@@ -42,27 +43,23 @@ const ERRORS: Record<string, string> = {
 type Save = (method: string, path: string, body: unknown) => Promise<string | null>;
 
 export function Settings() {
-  const [data, setData] = useState<Data | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    api<Data>("GET", "/settings").then(setData).catch(() => setFailed(true));
-  }, []);
+  const { data, setData, waiting } = useLoad<Data>("/settings", "Couldn't load the settings.");
   const save: Save = async (method, path, body) => {
     try {
       setData(await api<Data>(method, `/settings${path}`, body));
+      say("Saved");
       return null;
     } catch (err) {
-      return (err instanceof ApiError && ERRORS[err.code]) || "Couldn't save. Check your connection and try again.";
+      return explain(err, "Couldn't save.", ERRORS);
     }
   };
 
-  if (failed) return <p className="error">Couldn't load the settings. Try again.</p>;
-  if (!data) return <p className="muted">Loading…</p>;
+  if (!data) return <Page title="Settings">{waiting}</Page>;
   return (
-    <section className="stack">
-      <h2>Settings</h2>
+    <Page title="Settings">
+      <div className="stack form">
       {(!data.fee || !data.coverPeriod) && (
-        <div className="warning">
+        <div className="note">
           <strong>Still to fill in</strong>
           <ul>
             {!data.fee && <li>Assessment fee: until then, messages show [fee] in its place.</li>}
@@ -71,20 +68,21 @@ export function Settings() {
         </div>
       )}
       <Details key={`${data.messageName}|${data.fee}|${data.coverPeriod}`} data={data} onSave={save} />
-      <h3>Partners</h3>
+      <h2>Partners</h2>
       <ul className="list">
         {data.partners.map((p) => (
           <PartnerRow key={p.id} partner={p} onSave={save} />
         ))}
       </ul>
       <AddPartner onSave={save} />
-      <h3>Client messages</h3>
+      <h2>Client messages</h2>
       <p className="muted small">The app fills in the words in square brackets, and puts "{data.messageName}" on its own line under every message. A change shows in the next message.</p>
       {data.messages.map((m) => (
         <Wording key={`${m.key}|${m.text}`} message={m} onSave={save} />
       ))}
       {FEATURES.travelKm && <BaseAddress />}
-    </section>
+      </div>
+    </Page>
   );
 }
 
@@ -98,7 +96,7 @@ function useSaving(onSave: Save) {
     setError(problem);
     return problem === null;
   };
-  return { error: error && <p className="error" role="alert">{error}</p>, busy, send };
+  return { error: <ErrorText>{error}</ErrorText>, busy, send };
 }
 
 function Details({ data, onSave }: { data: Data; onSave: Save }) {
@@ -160,7 +158,7 @@ function PartnerRow({ partner: p, onSave }: { partner: Partner; onSave: Save }) 
         <div>
           <strong>{p.name}</strong>
           <div className="muted small">
-            {[!p.active && "Switched off", p.showsReleaseForm && "Release form", p.joinsSmegClaim && "SMEG claim"].filter(Boolean).join(" · ")}
+            {[!p.active && "Switched off", p.showsReleaseForm && "Release form", p.joinsSmegClaim && "SMEG claim"].filter(Boolean).join(", ")}
           </div>
           {error}
         </div>
@@ -230,7 +228,7 @@ function Wording({ message: m, onSave }: { message: Message; onSave: Save }) {
     <form className="card stack" onSubmit={(e) => { e.preventDefault(); send("PUT", `/messages/${m.key}`, { text }); }}>
       <div>
         <strong>{m.label}</strong>
-        {m.text !== m.original && <span className="tag">Changed</span>}
+        {m.text !== m.original &&  <Pill>Changed</Pill>}
         <div className="muted small">To: {m.to}</div>
       </div>
       {editing ? (

@@ -68,6 +68,31 @@ async function statusState(db: BusinessDb, visitId: string, status: string, now:
 export function myRoutes() {
   const r = new Hono<AppContext>();
 
+  /** The Jobs they have a Visit on, newest first, each with the last of those Visits. */
+  r.get("/jobs", async (c) => {
+    const { results } = await c.var.db
+      .prepare(
+        `SELECT j.number, j.status, j.appliance_type, j.brand, j.service_suburb, cu.name AS customer_name, v.id AS visit_id, v.date
+         FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
+         WHERE v.technician_id = ?1 AND v.business_id = :business
+           AND v.id = (SELECT o.id FROM visit o WHERE o.job_id = v.job_id AND o.technician_id = ?1 ORDER BY o.date DESC, o.start_time DESC, o.id LIMIT 1)
+         ORDER BY v.date DESC, v.start_time DESC LIMIT 200`,
+      )
+      .bind(c.var.user.id)
+      .all<{ number: number; status: string; appliance_type: string; brand: string | null; service_suburb: string; customer_name: string; visit_id: string; date: string }>();
+    return c.json(
+      results.map((j) => ({
+        number: j.number,
+        status: j.status,
+        applianceType: j.appliance_type,
+        brand: j.brand,
+        suburb: j.service_suburb,
+        customerName: j.customer_name,
+        lastVisit: { id: j.visit_id, date: j.date },
+      })),
+    );
+  });
+
   r.get("/visits", async (c) => {
     const date = c.req.query("date") ?? capeTownDate(c.var.deps.clock.now());
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return c.json({ error: "invalid_date" }, 400);

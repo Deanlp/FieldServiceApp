@@ -1,5 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, roleName, type User } from "./api";
+import { useState, type FormEvent } from "react";
+import { displayPhone } from "./Contacts";
+import { api, roleName, type User } from "./api";
+import { ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
 
 interface ListedUser extends User {
   phone: string | null;
@@ -30,34 +32,29 @@ const choiceOf = (u: User): RoleChoice => (u.isOwner ? "owner" : u.role);
 const when = (ms: number) => new Date(ms).toLocaleString("en-ZA", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Johannesburg" });
 
 export function Users({ me }: { me: User }) {
-  const [users, setUsers] = useState<ListedUser[] | null>(null);
+  const { data: users, reload: load, waiting } = useLoad<ListedUser[]>("/users", "Couldn't load the users.");
   const [editing, setEditing] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-
-  const load = () => api<ListedUser[]>("GET", "/users").then(setUsers);
-  useEffect(() => {
-    load().catch(() => setMessage("Couldn't load the users."));
-  }, []);
 
   /** Saves a change and reads the list again. Answers what went wrong, or null. */
   async function send(method: string, path: string, body?: unknown): Promise<string | null> {
     try {
       await api(method, `/users${path}`, body);
       await load();
+      say("Saved");
       return null;
     } catch (err) {
-      return (err instanceof ApiError && ERRORS[err.code]) || "Couldn't save. Check your connection and try again.";
+      return explain(err, "Couldn't save.", ERRORS);
     }
   }
   const act = async (question: string, method: string, path: string, body?: unknown) => {
     if (confirm(question)) setMessage(await send(method, path, body));
   };
 
-  if (!users) return message ? <p className="error">{message}</p> : <p className="muted">Loading…</p>;
+  if (!users) return <Page title="Users">{waiting}</Page>;
   return (
-    <section className="stack">
-      <h2>Users</h2>
-      {message && <p className="error" role="alert">{message}</p>}
+    <Page title="Users" sub="Everyone who can sign in">
+      <ErrorText>{message}</ErrorText>
       <ul className="list">
         {users.map((u) =>
           editing === u.id ? (
@@ -78,9 +75,8 @@ export function Users({ me }: { me: User }) {
           ) : (
             <li key={u.id} className={u.active ? "" : "inactive"}>
               <div>
-                <strong>{u.name}</strong> <span className="tag">{roleName(u)}</span>
-                {!u.active && <span className="tag">Switched off</span>}
-                <div className="muted small">{[u.email, u.phone].filter(Boolean).join(" · ")}</div>
+                <strong>{u.name}</strong> <Pill tone="main">{roleName(u)}</Pill> {!u.active && <Pill>Switched off</Pill>}
+                <div className="muted small">{[u.email, u.phone && displayPhone(u.phone)].filter(Boolean).join(", ")}</div>
                 <div className="muted small">{u.lastSignInAt ? `Last signed in ${when(u.lastSignInAt)}` : "Hasn't signed in yet"}</div>
               </div>
               <div className="row-actions">
@@ -104,11 +100,11 @@ export function Users({ me }: { me: User }) {
           ),
         )}
       </ul>
-      <div className="card stack">
-        <h3>Add a user</h3>
+      <div className="stack form">
+        <h2>Add a user</h2>
         <UserForm key={users.length} initial={{ name: "", email: "", phone: "", role: "technician" }} submitLabel="Add user" onSubmit={(input) => send("POST", "", input)} />
       </div>
-    </section>
+    </Page>
   );
 }
 
@@ -154,7 +150,7 @@ function UserForm({ initial, lockRole, submitLabel, onSubmit, onCancel }: {
         </select>
       </label>
       <p className="muted small">{lockRole ? "Another owner can change your role." : CAN_SEE[input.role]}</p>
-      {error && <p className="error" role="alert">{error}</p>}
+      <ErrorText>{error}</ErrorText>
       <div className="row">
         {onCancel && <button type="button" className="secondary" onClick={onCancel}>Cancel</button>}
         <button disabled={busy}>{submitLabel}</button>
