@@ -49,6 +49,7 @@ beforeAll(async () => {
   for (const page of [office, technician]) {
     page.on("request", (r) => { if (!r.url().startsWith(`${ORIGIN}/`) && !r.url().startsWith("blob:")) elsewhere.push(r.url()); });
     page.on("pageerror", (e) => broken.push(e.message));
+    page.on("console", (m) => { if (/content security policy|permissions policy/i.test(m.text())) broken.push(m.text()); });
   }
 }, 120_000);
 afterAll(() => app?.stop());
@@ -79,7 +80,6 @@ async function check(page: Page, address: string, title: string, ready?: string)
 describe("every screen has its own address, and the agreed look", { timeout: 60_000 }, () => {
   it.each<[string, () => string, () => string, string?]>([
     ["Jobs", () => "/jobs", () => "Jobs", "Nandi Example"],
-    ["Jobs that match a search", () => "/jobs?q=000104", () => "Jobs", "SMEG 000104. Today with Tumi Technician"],
     ["Jobs in one status", () => "/jobs?status=In+progress", () => "Jobs", "Nandi Example"],
     ["a new job", () => "/jobs/new", () => "New job"],
     ["a job", () => `/jobs/AR${paid.number}`, () => `AR${paid.number}`, "Tumi Technician"],
@@ -87,7 +87,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["the planner for a week", () => "/planner?view=week", () => "Planner", "Milkwood"],
     ["the planner for a day", () => "/planner?view=day", () => "Planner", "Milkwood"],
     ["Parts", () => "/parts", () => "Parts", "Overdue"],
-    ["People", () => "/people?q=example", () => "People", "Nandi Example"],
+    ["People", () => "/people", () => "People", "Find a contact"],
     ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
     ["a contact from Bigin", () => "/people/copied", () => "Peter Sample", "Change this in Bigin"],
     ["a job from Bigin", () => "/jobs/AR501", () => "AR501", "Service report from Bigin"],
@@ -110,7 +110,20 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
 
   it("the visit report", async () => {
     for (const to of ["On my way", "On site"]) await send(technician, "POST", `/my/visits/${visit.id}/status`, { to });
-    await check(technician, `/visits/${visit.id}/finish`, "Visit report", "Photos");
+    await check(technician, `/visits/${visit.id}/finish`, "Visit report", "Photograph the appliance, not the home");
+
+    // A number that looks private gets a warning, and a photo still goes up and opens by itself.
+    await technician.getByLabel("What was wrong").fill("The client's ID is 800101 5009 087.");
+    await technician.getByText("This looks like an ID number.").waitFor();
+    expect(await flaws(technician)).toEqual([]);
+    await technician.locator("input[type=file]").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: await technician.screenshot() });
+    const thumb = technician.getByAltText("Visit photo");
+    await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
+    if (SHOTS) await technician.screenshot({ path: `${SHOTS}/private-number.png`, fullPage: true });
+    const photo = await technician.context().newPage();
+    await photo.goto(await thumb.evaluate((img: HTMLImageElement) => img.src));
+    expect(await photo.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
+    await photo.close();
   });
 
   it("the forms that open inside a screen", async () => {
@@ -133,6 +146,14 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     }
   });
 
+  it("come with the headers that keep other websites out", async () => {
+    for (const address of ["/jobs", "/", "/manifest.webmanifest"]) {
+      const headers = (await office.request.get(address)).headers();
+      expect(headers["content-security-policy"]).toContain("default-src 'none'; script-src 'self'");
+      expect(headers).toMatchObject({ "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "strict-transport-security": "max-age=31536000" });
+    }
+  });
+
   it("signing in", async () => {
     const page = await (await app.browser.newContext({ baseURL: ORIGIN })).newPage();
     for (const address of ["/jobs", "/setup"]) {
@@ -145,16 +166,19 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
 });
 
 describe("finding the way", { timeout: 60_000 }, () => {
-  it("searches the jobs while typing, and keeps the search in the address", async () => {
+  it("searches the jobs while typing, and keeps the search out of the address", async () => {
     await office.setViewportSize(PHONE);
     await office.goto("/jobs");
     await office.getByRole("button", { name: /^Open \d+$/ }).waitFor();
     await office.getByLabel("Search").pressSequentially("trips the power nandi");
     await office.getByText("No jobs match. Try another word.").waitFor();
-    expect(at(office)).toBe("/jobs?q=trips+the+power+nandi");
     await office.getByLabel("Search").fill("nandi milkwood");
     await office.getByText("Waiting for the assessment fee").waitFor();
     expect(await office.locator(".list .item").count()).toBe(4); // the fifth is closed
+    expect(at(office)).toBe("/jobs");
+    await office.reload(); // and it is still there
+    await office.getByText("Waiting for the assessment fee").waitFor();
+    expect(await office.getByLabel("Search").inputValue()).toBe("nandi milkwood");
     await office.getByLabel("Search").fill("0604");
     await office.getByRole("button", { name: "Closed 1", exact: true }).click();
     await expect.poll(() => office.locator(".list .item").count()).toBe(1);
@@ -339,6 +363,21 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.getByRole("button", { name: "Move", exact: true }).click();
     await expect.poll(() => office.getByLabel("Technician").inputValue()).not.toBe("copy");
     expect(await flaws(office)).toEqual([]);
+  });
+
+  it("finds a contact, and takes a number to a new one, without either in the address or the tab's name", async () => {
+    await office.goto("/people");
+    await office.getByLabel("Find a contact").fill("nandi");
+    await office.getByRole("link", { name: /^Nandi Example/ }).click();
+    await expect.poll(() => heading(office).textContent()).toBe("Nandi Example");
+    expect(await office.title()).toBe("Contact · Happy Appliances");
+    await office.goBack();
+    await office.getByRole("link", { name: /^Nandi Example/ }).waitFor();
+    expect([at(office), await office.getByLabel("Find a contact").inputValue()]).toEqual(["/people", "nandi"]);
+    await office.getByLabel("Find a contact").fill("082 555 0199");
+    await office.getByRole("link", { name: "New contact for 082 555 0199" }).click();
+    expect(at(office)).toBe("/people/new");
+    expect(await office.getByLabel("Phone", { exact: true }).inputValue()).toBe("082 555 0199");
   });
 
   it("saves a contact without a number, and one with an odd number once asked", async () => {

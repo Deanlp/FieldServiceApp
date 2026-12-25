@@ -4,6 +4,7 @@ import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
+import { logProblem } from "./log";
 
 /** The Zoho Books item list: a local copy for parts entry. (Contact pushes live in contact-sync.ts.) */
 
@@ -48,7 +49,7 @@ export async function refreshItemList(db: BusinessDb, ledger: Ledger, now: numbe
     ];
     await db.batch(statements); // one transaction: searchers never see a half-loaded list
   } catch (e) {
-    if (!(e instanceof LedgerError)) console.error("Unexpected error refreshing the Zoho Books item list", e);
+    if (!(e instanceof LedgerError)) logProblem("Unexpected error refreshing the Zoho Books item list", e);
     await setSetting(db, "ledger_items_last_error", e instanceof Error ? e.message.slice(0, 500) : String(e));
   }
   return itemListStatus(db);

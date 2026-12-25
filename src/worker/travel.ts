@@ -5,6 +5,7 @@ import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import { afterResponse, nextAttemptAt } from "./background";
 import type { BusinessDb } from "./business";
+import { logProblem } from "./log";
 
 /**
  * Travel km per Visit (ticket 11, #16): the driving round trip from the base address to the
@@ -122,7 +123,7 @@ export async function calculateVisitKm(db: BusinessDb, distance: Distance, visit
       .run();
   } catch (e) {
     if (e instanceof OutsideSystemError) return fail(e.message, e.retryable);
-    console.error("Travel km lookup failed", e);
+    logProblem("Travel km lookup failed", e);
     return fail("The maps lookup failed unexpectedly. It will be tried again.", true);
   }
 }

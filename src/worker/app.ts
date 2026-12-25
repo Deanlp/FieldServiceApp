@@ -8,12 +8,14 @@ import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
 import { jobRoutes, unlessFromBigin, type JobTransitionListener } from "./jobs";
 import { itemRoutes } from "./ledger";
+import { logProblem } from "./log";
 import { liveRoutes } from "./live";
 import { jobMessageRoutes, myMessageRoutes } from "./messages";
 import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
 import { photoRoutes } from "./photos";
+import { setSecurityHeaders } from "./security-headers";
 import { statsRoutes } from "./stats";
 import { partnerRoutes, settingsRoutes } from "./settings";
 import { baseAddressRoutes } from "./travel";
@@ -58,8 +60,7 @@ export function createApp(deps: Deps) {
     c.set("deps", deps);
     c.set("jobListeners", jobListeners);
     await next();
-    // Client details are never kept on the phone or the computer.
-    c.res.headers.set("cache-control", "no-store");
+    setSecurityHeaders(c.res.headers);
   });
 
   app.get("/health", async (c) => {
@@ -106,6 +107,10 @@ export function createApp(deps: Deps) {
   app.route("/picklists", picklistRoutes());
 
   app.notFound((c) => c.json({ error: "not_found" }, 404));
+  app.onError((err, c) => {
+    logProblem(`${c.req.method} ${c.req.path.replace(/[0-9a-f-]{36}/g, ":id")}`, err);
+    return c.json({ error: "server_error" }, 500);
+  });
 
   return app;
 }

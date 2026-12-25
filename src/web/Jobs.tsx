@@ -11,7 +11,7 @@ import { JobPartsSection } from "./Parts";
 import { Link, navigate, setQuery, useAddress } from "./router";
 import { JobVisits, type Visit } from "./Schedule";
 import { km } from "./Travel";
-import { applianceName, ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
+import { applianceName, ErrorText, explain, Page, Pill, PrivateNumberNote, say, StatusPill, useLoad } from "./ui";
 import { WarrantySection } from "./Warranty";
 
 export interface Partner {
@@ -184,6 +184,7 @@ function NewJobForm({ customer }: { customer: Contact }) {
         Problem
         <textarea required rows={2} value={fault} onChange={(e) => setFault(e.target.value)} />
       </label>
+      <PrivateNumberNote text={fault} />
       <div className="row">
         <label>
           Partner
@@ -585,6 +586,7 @@ function MoveForm({ job, kind, onCancel, onConfirm }: { job: Job; kind: MoveKind
         Note (optional)
         <input value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
+      <PrivateNumberNote text={note} />
       <div className="row">
         <button type="button" className="secondary" onClick={onCancel}>Back</button>
         <button>{kind === "hand" && !closing ? "Move the job" : joinsClaim(job) && kind === "checked" ? "To submit to SMEG" : "Close the job"}</button>
@@ -600,11 +602,10 @@ const FILTERS: { key: JobStatus | "all" | null; label: string }[] = [
   { key: "all", label: "All" },
 ];
 
-/** The jobs, newest first, a page at a time. What is searched for, the filter and the page are in the address. */
+/** The jobs, newest first, a page at a time. The filter and the page are in the address, and what is searched for isn't (see router.tsx). */
 export function JobList() {
-  const { query } = useAddress();
+  const { query, find: search } = useAddress();
   const filter = FILTERS.find((f) => f.key === query.get("status")) ?? FILTERS[0]!;
-  const search = query.get("q") ?? "";
   const page = Math.max(1, Number(query.get("page")) || 1);
   const wanted = new URLSearchParams({
     ...(filter.key === null ? { open: "true" } : filter.key !== "all" && { status: filter.key }),
@@ -615,7 +616,7 @@ export function JobList() {
   const { data: counts } = useLoad<Record<JobStatus, number>>("/jobs/counts");
   const [typed, setTyped] = useState(search);
 
-  // The address follows what is typed, and what is typed follows the address when that changes by itself.
+  // The search follows what is typed, and what is typed follows the search when Back or a tab changes that.
   const sent = useRef(search);
   useEffect(() => {
     if (search !== sent.current) setTyped((sent.current = search));
@@ -623,7 +624,7 @@ export function JobList() {
   useEffect(() => {
     const q = typed.trim();
     if (q === sent.current) return;
-    const t = setTimeout(() => setQuery({ q: (sent.current = q) || null, page: null }), 250);
+    const t = setTimeout(() => setQuery({ page: null }, (sent.current = q)), 250);
     return () => clearTimeout(t);
   }, [typed]);
 

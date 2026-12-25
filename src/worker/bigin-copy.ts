@@ -8,6 +8,7 @@ import { inGroups, json, planDeletedJobs, planDeletedVisits, planJobs, planVisit
 import type { BusinessDb } from "./business";
 import { phoneRow } from "./contacts";
 import { sha256Hex } from "./crypto";
+import { logProblem } from "./log";
 
 /**
  * Copies contacts, companies, jobs and visits from Bigin until the switch (ADR 0015 and 0016). Bigin is only read.
@@ -127,7 +128,7 @@ export async function copyPage(db: BusinessDb, crm: Crm, clock: Clock): Promise<
     return await savePage(db, run, await readPage(crm, run), clock.now());
   } catch (e) {
     const known = e instanceof OutsideSystemError;
-    if (!known) console.error("The copy from Bigin stopped", e instanceof Error ? e.message : "");
+    if (!known) logProblem("The copy from Bigin stopped", e);
     // Bigin may refuse an old page token. Without one the pass can always go on.
     if (known && !e.retryable && run.page_token) await db.batch(fromTheStart(db, run));
     await db

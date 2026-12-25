@@ -71,6 +71,32 @@ describe("entering a sign-in code", () => {
     expect((await h.call("POST", "/api/auth/verify", right, undefined, from("192.0.2.2"))).status).toBe(200);
   });
 
+  it("counts tries that arrive together one by one, and lets a code in once", async () => {
+    const h = harness();
+    await h.setupOwner("owner@example.co.za");
+    const ask = () => h.call("POST", "/api/auth/request-code", { email: "owner@example.co.za" });
+    const enter = (code: string) => h.call("POST", "/api/auth/verify", { email: "owner@example.co.za", code });
+    const tries = async () => (await env.DB.prepare("SELECT failed_attempts AS n FROM sign_in_code ORDER BY rowid DESC LIMIT 1").first<{ n: number }>())!.n;
+
+    await ask();
+    const right = h.lastCodeSentTo("owner@example.co.za");
+    const wrong = right === "000000" ? "111111" : "000000";
+    const answers = await Promise.all(Array.from({ length: 12 }, () => enter(wrong)));
+    expect(answers.map((a) => a.status)).toEqual(Array(12).fill(401));
+    expect(await tries()).toBe(5);
+    expect((await enter(right)).status).toBe(401);
+
+    await ask();
+    const next = h.lastCodeSentTo("owner@example.co.za");
+    const together = await Promise.all([enter(next), enter(next), enter(next)]);
+    expect(together.map((a) => a.status).sort()).toEqual([200, 401, 401]);
+
+    // Four codes so far, two of them for the first login: one more fits in the hour, however fast they are asked for.
+    const sent = h.deps.calls.sentEmails.length;
+    await Promise.all(Array.from({ length: 6 }, ask));
+    expect(h.deps.calls.sentEmails.length).toBe(sent + 1);
+  });
+
   it("gives the same answer for an unknown address, a person without a code and a wrong code", async () => {
     const h = harness();
     const owner = await h.setupOwner("owner@example.co.za");

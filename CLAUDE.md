@@ -21,13 +21,18 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - Fees, names and message wording come from `loadSettings` in `src/worker/settings.ts`, read each time. Leave real amounts out of the code and tests.
 - Who may do what is guarded in the worker with `requireOwner` and `requireRole`, never only by hiding a button (ADR 0013).
 - Every screen has its own address and starts with `Page` (ADR 0014). Add it to the lists in `src/web/main.tsx`, link to it with `Link`, and add it to `test/browser/screens.test.ts`.
+- Never put a name, phone number, email or anything typed in an address: pass it as `find` or `note` (ADR 0018). A screen with somebody's name as its title gets a `tab` too.
+- Write to the log only with `logProblem`, and never what an error says.
+- Put `PrivateNumberNote` under every box for a sentence or more.
+- The app loads nothing from another website. `src/web/public/_headers` blocks it, so a part that needs one changes that file too.
 - Colours are set once, at the top of `src/web/styles.css`. Read data with `useLoad`, confirm with `say("Saved")`, and word errors with `explain`, all in `src/web/ui.tsx`.
 - On screen, write in sentence case with the words of the agreed screens: "New job", "Billing contact", "Planner", "People".
 - Bigin is only read (ADR 0015). Never add a call that writes to it, and never edit a contact that has a row in `contact_bigin`, except in `src/worker/bigin-copy.ts`.
 - A job that is still copied from Bigin is read-only (ADR 0016). `unlessFromBigin` in `src/worker/app.ts` guards every route under `/jobs/:id`, `/visits/:id`, `/my/visits/:id` and `/parts-orders/:id`. A route that changes a job from another address needs that guard too. A visit from Bigin has no start time, and may be with somebody who has no login here.
 - `app_user` holds one row that isn't a person, "Bigin copy". Leave out `is_system` rows wherever people are listed or counted.
 - A phone number may be one that isn't valid, kept as typed. Check with `isSaPhone` before calling, messaging or matching, and show it with `PhoneLine`.
-- A new route goes in the lists in `test/server/businesses.test.ts`, which fails until it is there.
+- A new route goes in the lists in `test/server/businesses.test.ts`, which fails until it is there. `test/server/access.test.ts` then takes it for an office route, unless you add it to another list there.
+- When a table, an outside service or a role changes, change `docs/privacy.md` too.
 - D1 accepts at most 100 bound values in a query. For a list of ids, use `selectByIds` in `src/worker/by-ids.ts`.
 
 ## Agent skills
