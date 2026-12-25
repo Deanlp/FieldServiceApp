@@ -17,6 +17,7 @@ async function setup() {
         serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         leadChannel: "Repeat",
         warranty,
+        feeBeforeVisit: false,
         appliance: { type: "Oven" },
         reportedFault: "Not heating",
       })
@@ -54,7 +55,6 @@ describe("ordering parts for a Job", () => {
     });
 
     expect(res.status).toBe(201);
-    expect(res.body.statusChanged).toBe(false);
     expect(res.body.orders).toEqual([
       { id: expect.any(String), jobId: job.id, supplier: "SMEG SA", supplierRef: "PO-5521", partNumber: "810930075", description: "Ignitor", quantity: 2, orderDate: "2026-11-02", expectedDate: "2026-11-06", arrivedAt: null },
       { id: expect.any(String), jobId: job.id, supplier: "SMEG SA", supplierRef: "PO-5521", partNumber: "818650277", description: "Thermocouple", quantity: 1, orderDate: "2026-11-02", expectedDate: "2026-11-06", arrivedAt: null },
@@ -95,29 +95,27 @@ describe("ordering parts for a Job", () => {
     expect((await call("GET", "/api/jobs")).body[0].partsNeeded).toBe(false);
   });
 
-  it("can move the Job to Awaiting parts as it orders, from an earlier status", async () => {
+  it("moves the Job to Waiting for parts", async () => {
     const { call, newJob, order } = await setup();
     const job = await newJob();
 
-    const res = await order(job.id, { moveToAwaitingParts: true });
+    await order(job.id);
 
-    expect(res.body.statusChanged).toBe(true);
-    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("Awaiting parts");
+    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("Waiting for parts");
     const timeline = (await call("GET", `/api/jobs/${job.id}/timeline`)).body;
-    expect(timeline.at(-1)).toMatchObject({ kind: "status", from: "New", to: "Awaiting parts", note: "Parts ordered from SMEG SA" });
+    expect(timeline.at(-1)).toMatchObject({ kind: "status", from: "To book", to: "Waiting for parts", note: "Parts ordered" });
     expect(timeline.some((e: { note: string | null }) => e.note === "Parts ordered from SMEG SA: 2 × 810930075 Ignitor (expected Fri 6 Nov)")).toBe(true);
   });
 
-  it("still saves the order when the Job can't move to Awaiting parts from its status", async () => {
-    const { call, newJob, order } = await setup();
+  it("doesn't call off a Visit that is still planned", async () => {
+    const { call, newJob, order, techOne } = await setup();
     const job = await newJob();
-    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Ready to invoice" });
+    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-09", startTime: "08:00" });
 
-    const res = await order(job.id, { moveToAwaitingParts: true });
+    const res = await order(job.id);
 
     expect(res.status).toBe(201);
-    expect(res.body.statusChanged).toBe(false);
-    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("Ready to invoice");
+    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("In progress");
   });
 
   it.each([
@@ -138,20 +136,20 @@ describe("ordering parts for a Job", () => {
     expect(res.body.error).toBe(error);
   });
 
-  it("refuses orders on a closed or cancelled Job", async () => {
+  it("refuses orders on a closed Job", async () => {
     const { call, newJob, order } = await setup();
     const job = await newJob();
-    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Cancelled" });
+    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Closed", reason: "Cancelled" });
 
     expect((await order(job.id)).body.error).toBe("job_not_open");
   });
 });
 
 describe("parts arriving", () => {
-  it("marks lines arrived one by one, and tells the Office when all the parts are in", async () => {
+  it("marks lines arrived one by one, and moves the Job to To book with the last one", async () => {
     const { h, call, newJob, order } = await setup();
     const job = await newJob();
-    const orders = (await order(job.id, { moveToAwaitingParts: true, parts: [
+    const orders = (await order(job.id, { parts: [
       { partNumber: "A", description: "Ignitor", quantity: 1 },
       { partNumber: "B", description: "Thermocouple", quantity: 1 },
     ] })).body.orders;
@@ -160,13 +158,33 @@ describe("parts arriving", () => {
     const first = await call("PATCH", `/api/parts-orders/${orders[0].id}`, { arrived: true });
     expect(first.body.order.arrivedAt).toBe(Date.parse("2026-11-02T09:00:00Z"));
     expect(first.body.partsIn).toBe(false);
-    expect((await call("GET", `/api/jobs/${job.id}`)).body.partsIn).toBe(false);
+    expect((await call("GET", `/api/jobs/${job.id}`)).body).toMatchObject({ status: "Waiting for parts", partsIn: false });
 
     const second = await call("PATCH", `/api/parts-orders/${orders[1].id}`, { arrived: true });
     expect(second.body.partsIn).toBe(true);
-    expect((await call("GET", `/api/jobs/${job.id}`)).body).toMatchObject({ status: "Awaiting parts", partsIn: true });
+    expect((await call("GET", `/api/jobs/${job.id}`)).body).toMatchObject({ status: "To book", partsIn: true });
     const timeline = (await call("GET", `/api/jobs/${job.id}/timeline`)).body;
-    expect(timeline.at(-1).note).toBe("Parts arrived: 1 × B Thermocouple. All parts are in.");
+    expect(timeline.slice(-2)).toMatchObject([
+      { kind: "parts", note: "Parts arrived: 1 × B Thermocouple." },
+      { kind: "status", from: "Waiting for parts", to: "To book", note: "All parts are in" },
+    ]);
+
+    await call("PATCH", `/api/parts-orders/${orders[1].id}`, { arrived: false });
+    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("Waiting for parts");
+    await call("DELETE", `/api/parts-orders/${orders[1].id}`);
+    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("To book");
+  });
+
+  it("keeps the Job waiting while a needed part isn't ordered yet", async () => {
+    const { call, newJob, order, finishedWithNeeds } = await setup();
+    const job = await newJob();
+    await finishedWithNeeds(job.id, [{ partNumber: "A", description: "Ignitor", quantity: 1 }, { partNumber: "B", description: "Seal", quantity: 1 }]);
+    const { needed } = (await call("GET", `/api/jobs/${job.id}/parts-orders`)).body;
+    const [line] = (await order(job.id, { parts: [{ partNumber: "A", description: "Ignitor", quantity: 1, visitPartId: needed[0].id }] })).body.orders;
+
+    await call("PATCH", `/api/parts-orders/${line.id}`, { arrived: true });
+
+    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("Waiting for parts");
   });
 
   it("can take an arrival back, and move an expected date when the supplier slips", async () => {
@@ -200,17 +218,18 @@ describe("parts arriving", () => {
   });
 });
 
-describe("the Awaiting parts list", () => {
+describe("the list of Jobs waiting for parts", () => {
   it("lists Jobs waiting on parts with what is outstanding, earliest first, overdue flagged", async () => {
-    const { h, call, newJob, order } = await setup();
+    const { h, call, newJob, order, techOne } = await setup();
     const late = await newJob();
     const soon = await newJob();
     const noDate = await newJob();
     const notWaiting = await newJob();
-    await order(late.id, { moveToAwaitingParts: true, supplier: "Spares Co", expectedDate: "2026-11-02", parts: [{ partNumber: "L1", description: "Pump", quantity: 1 }] });
-    await order(soon.id, { moveToAwaitingParts: true, expectedDate: "2026-11-10" });
-    await order(noDate.id, { moveToAwaitingParts: true, expectedDate: undefined });
-    await order(notWaiting.id); // ordered, but the Job isn't in Awaiting parts
+    await order(late.id, { supplier: "Spares Co", expectedDate: "2026-11-02", parts: [{ partNumber: "L1", description: "Pump", quantity: 1 }] });
+    await order(soon.id, { expectedDate: "2026-11-10" });
+    await order(noDate.id, { expectedDate: undefined });
+    await order(notWaiting.id); // ordered, but its Visit is already booked
+    await call("POST", `/api/jobs/${notWaiting.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-09", startTime: "08:00" });
     h.deps.clock.advanceMinutes(24 * 60); // 3 Nov: the 2 Nov arrival is now overdue
 
     const res = await call("GET", "/api/parts/awaiting");
@@ -239,23 +258,21 @@ describe("the Awaiting parts list", () => {
     const { call, newJob, finishedWithNeeds } = await setup();
     const job = await newJob();
     await finishedWithNeeds(job.id, [{ partNumber: "DG-22", description: "Oven door glass", quantity: 1 }]);
-    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Awaiting parts" });
+    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Waiting for parts" });
 
     const [row] = (await call("GET", "/api/parts/awaiting")).body;
 
     expect(row).toMatchObject({ jobId: job.id, ordered: false, partsIn: false, outstanding: [], needed: [{ partNumber: "DG-22", description: "Oven door glass", quantity: 1 }] });
   });
 
-  it("flags a Job whose parts are all in, ready for the return Visit, and drops it once rescheduled", async () => {
-    const { call, newJob, order, techOne } = await setup();
+  it("drops a Job once its parts are all in", async () => {
+    const { call, newJob, order } = await setup();
     const job = await newJob();
-    const [line] = (await order(job.id, { moveToAwaitingParts: true })).body.orders;
+    const [line] = (await order(job.id)).body.orders;
+    expect((await call("GET", "/api/parts/awaiting")).body).toHaveLength(1);
+
     await call("PATCH", `/api/parts-orders/${line.id}`, { arrived: true });
 
-    const [row] = (await call("GET", "/api/parts/awaiting")).body;
-    expect(row).toMatchObject({ jobId: job.id, partsIn: true, arrivedCount: 1, outstanding: [], overdue: false });
-
-    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-09", startTime: "08:00" });
     expect((await call("GET", "/api/parts/awaiting")).body).toEqual([]);
   });
 });

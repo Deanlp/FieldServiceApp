@@ -18,7 +18,7 @@ async function setup(features: Partial<Features> = {}) {
   const get = (path: string) => h.call("GET", path, undefined, cookie);
   await each((i) => env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, is_partner, created_at, updated_at) VALUES (?, 'happy-appliances', 'organisation', ?, 1, 0, 0)").bind(`c${nr(i)}`, `Made-up ${nr(i)}`));
   await each((i) => env.DB.prepare("INSERT INTO contact_phone (contact_id, position, e164, national) VALUES (?, 0, ?, ?)").bind(`c${nr(i)}`, `+27215550${nr(i)}`, `0215550${nr(i)}`));
-  const job = (i: number, status = "Awaiting parts") =>
+  const job = (i: number, status = "Waiting for parts") =>
     env.DB.prepare(
       `INSERT INTO job (id, business_id, number, status, customer_id, payer_id, service_line, service_suburb, lead_channel, warranty, appliance_type, reported_fault, created_at, created_by)
        VALUES (?, 'happy-appliances', ?, ?, ?, ?, '14 Kettle Lane', 'Milkwood', 'Other', 1, 'Oven', 'Not heating', 0, ?)`,
@@ -67,7 +67,7 @@ describe(`lists of ${N}`, () => {
 
   it("warranty jobs, each with its own visit", async () => {
     const { get, job, visit } = await setup({ warranty: true });
-    await each((i) => job(i, "Ready to claim"));
+    await each((i) => job(i, "To submit to SMEG"));
     await each((i) => visit(i, `j${nr(i)}`));
     const res = await get("/api/warranty");
     expect(res.status).toBe(200);

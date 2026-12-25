@@ -1,8 +1,9 @@
 import { Hono } from "hono";
-import { checkTransition, isFinal, nextStatuses } from "../domain/job-lifecycle";
+import { applyEvent, isOpen, jobLabels, type ClosingReason, type JobEvent, type JobState, type JobStatus } from "../domain/job-lifecycle";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
+import { capeTownDate } from "./my";
 import { canonicalPicklistValue } from "./picklists";
 import { calculateAfterResponse, joinAddress, queueJobLookups } from "./travel";
 
@@ -29,8 +30,14 @@ export interface Job {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
-  outcome: string | null;
-  nextStatuses: string[];
+  /** What shows beside the status: "Waiting for fee", "In the workshop". */
+  labels: string[];
+  feeBeforeVisit: boolean;
+  feePaidAt: number | null;
+  /** Known before the Job closes when the visit report or the check already settled it. */
+  closingReason: ClosingReason | null;
+  /** Set only while the Job is closed. */
+  closedOn: string | null;
   /** The Technician said parts are still needed and none has been ordered for them yet. */
   partsNeeded: boolean;
   /** Parts have been ordered and every one has arrived. */
@@ -45,7 +52,7 @@ export interface JobTransition {
   jobId: string;
   from: string | null;
   to: string;
-  outcome: string | null;
+  closingReason: ClosingReason | null;
   at: number;
   byUserId: string;
 }
@@ -78,12 +85,19 @@ const JOB_SELECT = `
   JOIN contact pa ON pa.id = j.payer_id
   LEFT JOIN contact pt ON pt.id = j.partner_id`;
 
-type JobRow = Record<string, unknown> & {
-  id: string; number: number; status: string; customer_id: string; customer_name: string; payer_id: string; payer_name: string;
+/** The columns that `toState` reads. */
+const STATE_COLUMNS = "status, warranty, fee_before_visit, fee_paid_at, in_workshop, outcome";
+type StateRow = { status: JobStatus; warranty: number; fee_before_visit: number; fee_paid_at: number | null; in_workshop: number; outcome: ClosingReason | null };
+const toState = (r: StateRow): JobState => ({
+  status: r.status, warranty: r.warranty === 1, feeBeforeVisit: r.fee_before_visit === 1, feePaid: r.fee_paid_at !== null, inWorkshop: r.in_workshop === 1, reason: r.outcome,
+});
+
+type JobRow = Record<string, unknown> & StateRow & {
+  id: string; number: number; customer_id: string; customer_name: string; payer_id: string; payer_name: string;
   partner_id: string | null; partner_name: string | null; service_line: string; service_suburb: string; lead_channel: LeadChannel;
-  partner_reference: string | null; payer_reference: string | null; warranty: number; appliance_type: string; brand: string | null;
+  partner_reference: string | null; payer_reference: string | null; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
-  outcome: string | null; parts_needed: number; parts_in: number; travel_km: number; visits_missing_km: number; created_at: number;
+  closed_on: string | null; parts_needed: number; parts_in: number; travel_km: number; visits_missing_km: number; created_at: number;
 };
 
 const toJob = (r: JobRow): Job => ({
@@ -101,8 +115,11 @@ const toJob = (r: JobRow): Job => ({
   appliance: { type: r.appliance_type, brand: r.brand, model: r.model, serialNumber: r.serial_number, purchaseDate: r.purchase_date },
   reportedFault: r.reported_fault,
   faultCategory: r.fault_category,
-  outcome: r.outcome,
-  nextStatuses: nextStatuses(r.status, r.warranty === 1),
+  labels: jobLabels(toState(r)),
+  feeBeforeVisit: r.fee_before_visit === 1,
+  feePaidAt: r.fee_paid_at,
+  closingReason: r.outcome,
+  closedOn: r.closed_on,
   partsNeeded: r.parts_needed === 1,
   partsIn: r.parts_in === 1,
   travel: { totalKm: Math.round(r.travel_km * 10) / 10, visitsMissingKm: r.visits_missing_km },
@@ -151,6 +168,10 @@ export function jobRoutes() {
     const reportedFault = text(b.reportedFault) ?? fail("reported_fault_required");
     const purchaseDate = isoDate(a.purchaseDate);
 
+    const warranty = b.warranty === true;
+    // Unless told otherwise, the client pays first: a partner job or a Warranty Job is booked straight away.
+    const feeBeforeVisit = typeof b.feeBeforeVisit === "boolean" ? b.feeBeforeVisit : !warranty && partnerId === null;
+
     const id = crypto.randomUUID();
     const now = c.var.deps.clock.now();
     await db.batch([
@@ -158,15 +179,15 @@ export function jobRoutes() {
       .prepare(
         `INSERT INTO job (id, business_id, number, status, customer_id, payer_id, partner_id, service_line, service_suburb, lead_channel,
            partner_reference, payer_reference, warranty, appliance_type, brand, model, serial_number, purchase_date,
-           reported_fault, fault_category, created_at, created_by)
-         VALUES (?, :business, (SELECT COALESCE(MAX(number), 1000) + 1 FROM job WHERE business_id = :business), 'New', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           reported_fault, fault_category, fee_before_visit, created_at, created_by)
+         VALUES (?, :business, (SELECT COALESCE(MAX(number), 1000) + 1 FROM job WHERE business_id = :business), 'To book', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id, customer.id, payer.id, partnerId, line, suburb, leadChannel, text(b.partnerReference), text(b.payerReference),
-        b.warranty === true ? 1 : 0, type, brand, upper(a.model), upper(a.serialNumber), purchaseDate, reportedFault, faultCategory,
-        now, c.var.user.id,
+        warranty ? 1 : 0, type, brand, upper(a.model), upper(a.serialNumber), purchaseDate, reportedFault, faultCategory,
+        feeBeforeVisit ? 1 : 0, now, c.var.user.id,
       ),
-      db.prepare("INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status) VALUES (?, ?, ?, ?, NULL, 'New')").bind(
+      db.prepare("INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status) VALUES (?, ?, ?, ?, NULL, 'To book')").bind(
         crypto.randomUUID(), id, now, c.var.user.id,
       ),
     ]);
@@ -182,18 +203,18 @@ export function jobRoutes() {
       where.push(`j.status IN (${statuses.map(() => "?").join(",")})`);
       binds.push(...statuses);
     }
-    if (open) where.push("j.status NOT IN ('Closed', 'Cancelled')");
+    if (open) where.push("j.status != 'Closed'");
     const { results } = await c.var.db.prepare(
-      `SELECT j.id, j.number, j.status, j.warranty, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name,
+      `SELECT j.id, j.number, j.status, j.warranty, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name,
               EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed
        FROM job j JOIN contact cu ON cu.id = j.customer_id
        WHERE ${where.join(" AND ")} ORDER BY j.number DESC LIMIT 200`,
     )
       .bind(...binds)
-      .all<{ id: string; number: number; status: string; warranty: number; appliance_type: string; reported_fault: string; service_suburb: string; created_at: number; customer_name: string; parts_needed: number }>();
+      .all<StateRow & { id: string; number: number; appliance_type: string; reported_fault: string; service_suburb: string; created_at: number; customer_name: string; parts_needed: number }>();
     return c.json(
       results.map((j) => ({
-        id: j.id, number: j.number, status: j.status, warranty: j.warranty === 1, applianceType: j.appliance_type,
+        id: j.id, number: j.number, status: j.status, labels: jobLabels(toState(j)), warranty: j.warranty === 1, applianceType: j.appliance_type,
         reportedFault: j.reported_fault, serviceSuburb: j.service_suburb, customerName: j.customer_name, partsNeeded: j.parts_needed === 1, createdAt: j.created_at,
       })),
     );
@@ -204,13 +225,13 @@ export function jobRoutes() {
     return job ? c.json(job) : c.json({ error: "not_found" }, 404);
   });
 
-  /** Corrects where the repair is. With travel km switched on, Visits' km are worked out again (unless typed in, or the Job is claimed). */
+  /** Corrects where the repair is. With travel km switched on, Visits' km are worked out again (unless typed in). */
   r.patch("/:id/service-address", async (c) => {
     const db = c.var.db;
     const id = c.req.param("id");
     const current = await db.prepare("SELECT status, service_line, service_suburb FROM job WHERE id = ? AND business_id = :business").bind(id).first<{ status: string; service_line: string; service_suburb: string }>();
     if (!current) return c.json({ error: "not_found" }, 404);
-    if (current.status === "Closed" || current.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
+    if (!isOpen(current.status)) return c.json({ error: "job_not_open" }, 400);
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { line?: unknown; suburb?: unknown };
     const line = text(b.line) ?? "";
     const suburb = text(b.suburb) ?? "";
@@ -226,11 +247,23 @@ export function jobRoutes() {
     return c.json(body);
   });
 
+  const saved = async (c: Ctx, id: string, res: EventOutcome) =>
+    res.ok ? c.json(await loadJob(c.var.db, id)) : c.json({ error: res.error }, res.error === "not_found" ? 404 : res.error === "conflict" ? 409 : 400);
+
+  /** The Office moves a Job by hand, to any status. */
   r.post("/:id/transition", async (c) => {
-    const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; outcome?: unknown; note?: unknown };
-    const res = await transitionJob(c, c.req.param("id"), typeof b.to === "string" ? b.to : "", { outcome: b.outcome, note: text(b.note) });
-    if (!res.ok) return c.json({ error: res.error }, res.error === "not_found" ? 404 : res.error === "conflict" ? 409 : 400);
-    return c.json(await loadJob(c.var.db, c.req.param("id")));
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; reason?: unknown; note?: unknown };
+    const id = c.req.param("id");
+    return saved(c, id, await applyJobEvent(c, id, { type: "movedByHand", to: b.to, reason: b.reason }, text(b.note)));
+  });
+
+  /** Something the Office did that isn't saved anywhere else, such as sending the quote. The lifecycle says where the Job goes. */
+  r.post("/:id/step", async (c) => {
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as { step?: unknown; reason?: unknown; note?: unknown };
+    const id = c.req.param("id");
+    const event = await officeStep(c.var.db, id, b.step, b.reason);
+    if (!event) return c.json({ error: "unknown_step" }, 400);
+    return saved(c, id, await applyJobEvent(c, id, event, text(b.note)));
   });
 
   r.get("/:id/timeline", async (c) => {
@@ -244,8 +277,8 @@ export function jobRoutes() {
     return c.json(
       results.map((e) =>
         e.kind === "status"
-          ? { kind: e.kind, at: e.at, by: e.by_name, from: e.from_status, to: e.to_status, outcome: e.outcome, note: e.note }
-          : { kind: e.kind, at: e.at, by: e.by_name, from: null, to: null, outcome: null, note: e.note },
+          ? { kind: e.kind, at: e.at, by: e.by_name, from: e.from_status, to: e.to_status, closingReason: e.outcome, note: e.note }
+          : { kind: e.kind, at: e.at, by: e.by_name, from: null, to: null, closingReason: null, note: e.note },
       ),
     );
   });
@@ -276,39 +309,105 @@ export async function jobsForContact(db: BusinessDb, contactId: string) {
 }
 
 export type Ctx = import("hono").Context<AppContext>;
-export type TransitionResult =
+export type EventOutcome =
   | { ok: true }
-  | { ok: false; error: "not_found" | "transition_not_allowed" | "outcome_required" | "conflict" | "serial_and_purchase_date_required" };
+  | { ok: false; error: "not_found" | "move_not_allowed" | "reason_required" | "conflict" | "serial_and_purchase_date_required" };
 
-/** The one place a Job's status changes: checks the move, records it on the timeline, and notifies listeners. */
-export async function transitionJob(c: Ctx, id: string, to: string, extra: { outcome?: unknown; note?: string | null } = {}): Promise<TransitionResult> {
+async function officeStep(db: BusinessDb, jobId: string, step: unknown, reason: unknown): Promise<JobEvent | null> {
+  switch (step) {
+    case "feePaid":
+    case "feeNotPaid":
+    case "takenToWorkshop":
+    case "workshopDone":
+    case "quoteSent":
+    case "claimed":
+      return { type: step };
+    case "checked":
+      return { type: step, reason };
+    case "approved": {
+      const waiting = await db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = ?1 AND v.business_id = :business AND vp.kind = 'needed' AND vp.part_order_id IS NULL)
+             OR EXISTS (SELECT 1 FROM part_order WHERE job_id = ?1 AND business_id = :business AND arrived_at IS NULL) AS parts`,
+        )
+        .bind(jobId)
+        .first<{ parts: number }>();
+      return { type: step, partsToOrder: waiting?.parts === 1 };
+    }
+    default:
+      return null;
+  }
+}
+
+/** How each event reads on the timeline. A booked Visit writes its own line. */
+function describeEvent(event: JobEvent): string | null {
+  switch (event.type) {
+    case "feePaid": return "Fee marked as paid";
+    case "feeNotPaid": return "Fee marked as not paid";
+    case "visitBooked": return null;
+    case "visitSaved": return `Visit report: ${event.result.toLowerCase()}`;
+    case "takenToWorkshop": return "Taken to the workshop";
+    case "workshopDone": return "Workshop repair done";
+    case "quoteSent": return "Quote sent";
+    case "approved": return "Quote approved";
+    case "partsOrdered": return "Parts ordered";
+    case "partsArrived": return "All parts are in";
+    case "partsMissing": return "A part is outstanding again";
+    case "checked": return "Report checked";
+    case "claimed": return "In the monthly claim";
+    case "movedByHand": return "Moved by hand";
+  }
+}
+
+/** The one place a Job's status and labels change: asks the lifecycle, saves the answer, records it on the timeline, and notifies listeners. */
+export async function applyJobEvent(c: Ctx, id: string, event: JobEvent, note: string | null = null, tries = 3): Promise<EventOutcome> {
   const db = c.var.db;
-  const current = await db
-    .prepare("SELECT status, warranty, serial_number, purchase_date FROM job WHERE id = ? AND business_id = :business")
+  const row = await db
+    .prepare(`SELECT ${STATE_COLUMNS}, closed_on, serial_number, purchase_date FROM job WHERE id = ? AND business_id = :business`)
     .bind(id)
-    .first<{ status: string; warranty: number; serial_number: string | null; purchase_date: string | null }>();
-  if (!current) return { ok: false, error: "not_found" };
-  const check = checkTransition(current.status, to, current.warranty === 1, extra.outcome);
-  if (!check.ok) return check;
-  // SMEG rejects a claim without these, so a Warranty Job can't be ready to claim without them.
+    .first<StateRow & { closed_on: string | null; serial_number: string | null; purchase_date: string | null }>();
+  if (!row) return { ok: false, error: "not_found" };
+  const was = toState(row);
+  const res = applyEvent(was, event);
+  if (!res.ok) return res;
+  const next = res.job;
+  const moved = next.status !== was.status;
+  // SMEG rejects a claim without these, so a Warranty Job can't wait for the claim without them.
   // Only the warranty section can fill them in later, so don't ask for them while it is off.
-  if (c.var.deps.features.warranty && to === "Ready to claim" && (!current.serial_number || !current.purchase_date)) return { ok: false, error: "serial_and_purchase_date_required" };
+  if (c.var.deps.features.warranty && moved && next.status === "To submit to SMEG" && (!row.serial_number || !row.purchase_date)) return { ok: false, error: "serial_and_purchase_date_required" };
+  if (!moved && (Object.keys(next) as (keyof JobState)[]).every((k) => next[k] === was[k])) return { ok: true };
 
   const now = c.var.deps.clock.now();
-  // Guard on the current status so two people moving the same Job at once can't both win.
+  const closed = !isOpen(next.status);
+  const line = [describeEvent(event), note].filter(Boolean).join(". ") || null;
+  // Guard on what was read, so two people moving the same Job at once can't both win.
   const [update] = await db.batch([
-    db.prepare("UPDATE job SET status = ?, outcome = ? WHERE id = ? AND status = ? AND business_id = :business").bind(to, isFinal(to) ? check.outcome : null, id, current.status),
     db
       .prepare(
-        `INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, outcome, note)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
+        `UPDATE job SET status = ?, outcome = ?, closed_on = ?, in_workshop = ?, fee_paid_at = ?
+         WHERE id = ? AND status = ? AND in_workshop = ? AND fee_paid_at IS ? AND business_id = :business`,
       )
-      .bind(crypto.randomUUID(), id, now, c.var.user.id, current.status, to, check.outcome, extra.note ?? null),
+      .bind(
+        next.status, next.reason, closed ? (moved ? capeTownDate(now) : row.closed_on) : null, next.inWorkshop ? 1 : 0, next.feePaid ? (row.fee_paid_at ?? now) : null,
+        id, row.status, row.in_workshop, row.fee_paid_at,
+      ),
+    db
+      .prepare(
+        `INSERT INTO job_event (id, job_id, at, by_user, kind, from_status, to_status, outcome, note)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
+      )
+      .bind(crypto.randomUUID(), id, now, c.var.user.id, moved ? "status" : "step", was.status, next.status, moved && closed ? next.reason : null, line),
   ]);
-  if ((update?.meta.changes ?? 0) === 0) return { ok: false, error: "conflict" };
+  if ((update?.meta.changes ?? 0) === 0) {
+    // Somebody else changed the Job in between. A hand move was meant for the status they saw; anything else still happened, so ask again.
+    if (event.type === "movedByHand" || tries <= 1) return { ok: false, error: "conflict" };
+    return applyJobEvent(c, id, event, note, tries - 1);
+  }
 
-  const transition: JobTransition = { jobId: id, from: current.status, to, outcome: check.outcome, at: now, byUserId: c.var.user.id };
-  for (const listener of c.var.jobListeners) await listener(transition, { db });
+  if (moved) {
+    const transition: JobTransition = { jobId: id, from: was.status, to: next.status, closingReason: closed ? next.reason : null, at: now, byUserId: c.var.user.id };
+    for (const listener of c.var.jobListeners) await listener(transition, { db });
+  }
   return { ok: true };
 }
 

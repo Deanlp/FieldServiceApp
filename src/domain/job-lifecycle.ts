@@ -1,98 +1,117 @@
 /**
- * The Job status lifecycle as data. To add a status, add it to JOB_STATUSES
- * and add its moves to TRANSITIONS; the transition logic doesn't change.
- * (Provisional: the owner will add more steps.)
+ * The seven statuses of a Job and what moves it from one to the next (ADR 0011).
+ * Pure: routes ask `applyEvent` what should happen and save the answer (see `applyJobEvent` in src/worker/jobs.ts).
  */
 
-export const JOB_STATUSES = [
-  "New",
-  "Scheduled",
-  "Awaiting quote approval",
-  "Awaiting parts",
-  "Ready to invoice",
-  "Ready to claim",
-  "Invoiced",
-  "Claimed",
-  "Closed",
-  "Cancelled",
-] as const;
+export const JOB_STATUSES = ["To book", "In progress", "To check", "Waiting for approval", "Waiting for parts", "To submit to SMEG", "Closed"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
-export const CLOSING_OUTCOMES = ["Repaired", "Beyond economic repair", "Quote declined"] as const;
-export type Outcome = (typeof CLOSING_OUTCOMES)[number] | "Cancelled";
+export const CLOSING_REASONS = ["Repaired", "Client declined", "Can't be repaired", "Cancelled"] as const;
+export type ClosingReason = (typeof CLOSING_REASONS)[number];
 
-const FINAL: readonly JobStatus[] = ["Closed", "Cancelled"];
+export const VISIT_RESULTS = ["Finished", "Parts needed", "Taken to the workshop", "Nobody home", "Can't be repaired"] as const;
+export type VisitResult = (typeof VISIT_RESULTS)[number];
 
-type Applies = "any" | "private" | "warranty";
-interface Transition {
-  from: JobStatus;
-  to: JobStatus;
-  for?: Applies;
-  /** Outcomes allowed when `to` is Closed. */
-  outcomes?: readonly Outcome[];
+/** Everything about a Job that its status depends on. */
+export interface JobState {
+  status: JobStatus;
+  warranty: boolean;
+  feeBeforeVisit: boolean;
+  feePaid: boolean;
+  inWorkshop: boolean;
+  /** The closing reason. Known before the Job closes when the Technician or the check already settled it. */
+  reason: ClosingReason | null;
 }
 
-const EARLY_CLOSE: readonly Outcome[] = ["Beyond economic repair", "Quote declined"];
+export type JobEvent =
+  | { type: "feePaid" }
+  | { type: "feeNotPaid" }
+  | { type: "visitBooked" }
+  | { type: "visitSaved"; result: VisitResult }
+  | { type: "takenToWorkshop" }
+  | { type: "workshopDone" }
+  | { type: "quoteSent" }
+  | { type: "approved"; partsToOrder: boolean }
+  | { type: "partsOrdered" }
+  | { type: "partsArrived" }
+  | { type: "partsMissing" }
+  | { type: "checked"; reason?: unknown }
+  | { type: "claimed" }
+  | { type: "movedByHand"; to: unknown; reason?: unknown };
 
-const TRANSITIONS: Transition[] = [
-  { from: "New", to: "Scheduled" },
-  { from: "New", to: "Awaiting quote approval", for: "private" },
-  { from: "New", to: "Awaiting parts" },
-  { from: "New", to: "Ready to invoice", for: "private" },
-  { from: "New", to: "Ready to claim", for: "warranty" },
+export type EventResult = { ok: true; job: JobState } | { ok: false; error: "move_not_allowed" | "reason_required" };
 
-  { from: "Scheduled", to: "New" },
-  { from: "Scheduled", to: "Awaiting quote approval", for: "private" },
-  { from: "Scheduled", to: "Awaiting parts" },
-  { from: "Scheduled", to: "Ready to invoice", for: "private" },
-  { from: "Scheduled", to: "Ready to claim", for: "warranty" },
+export const isOpen = (status: string) => status !== "Closed";
+export const isStatus = (v: unknown): v is JobStatus => JOB_STATUSES.includes(v as JobStatus);
+const isReason = (v: unknown): v is ClosingReason => CLOSING_REASONS.includes(v as ClosingReason);
 
-  { from: "Awaiting quote approval", to: "Awaiting parts", for: "private" },
-  { from: "Awaiting quote approval", to: "Scheduled", for: "private" },
-  { from: "Awaiting quote approval", to: "Ready to invoice", for: "private" },
-
-  { from: "Awaiting parts", to: "Scheduled" },
-
-  { from: "Ready to invoice", to: "Invoiced", for: "private" },
-  { from: "Ready to invoice", to: "Scheduled", for: "private" },
-
-  { from: "Ready to claim", to: "Claimed", for: "warranty" },
-  { from: "Ready to claim", to: "Scheduled", for: "warranty" },
-
-  { from: "Invoiced", to: "Closed", for: "private", outcomes: CLOSING_OUTCOMES },
-  { from: "Claimed", to: "Closed", for: "warranty", outcomes: CLOSING_OUTCOMES },
-  { from: "Claimed", to: "Ready to claim", for: "warranty" },
-
-  // Any other open status can close early without a repair.
-  ...(["New", "Scheduled", "Awaiting quote approval", "Awaiting parts", "Ready to invoice", "Ready to claim"] as const).map(
-    (from): Transition => ({ from, to: "Closed", outcomes: EARLY_CLOSE }),
-  ),
-];
-
-const applies = (t: Transition, warranty: boolean) => !t.for || t.for === "any" || t.for === (warranty ? "warranty" : "private");
-
-export const isFinal = (s: string) => FINAL.includes(s as JobStatus);
-
-/** Statuses the Job can move to next, in a stable order. */
-export function nextStatuses(from: string, warranty: boolean): JobStatus[] {
-  if (isFinal(from)) return [];
-  const targets = new Set(TRANSITIONS.filter((t) => t.from === from && applies(t, warranty)).map((t) => t.to));
-  targets.add("Cancelled");
-  return JOB_STATUSES.filter((s) => targets.has(s));
+/** What shows beside the status. */
+export function jobLabels(job: Pick<JobState, "status" | "feeBeforeVisit" | "feePaid" | "inWorkshop">): string[] {
+  const labels = [];
+  if (waitsForFee(job)) labels.push("Waiting for fee");
+  if (job.inWorkshop && isOpen(job.status)) labels.push("In the workshop");
+  return labels;
 }
+export const waitsForFee = (job: Pick<JobState, "status" | "feeBeforeVisit" | "feePaid">) => job.status === "To book" && job.feeBeforeVisit && !job.feePaid;
 
-export type TransitionCheck =
-  | { ok: true; outcome: Outcome | null }
-  | { ok: false; error: "transition_not_allowed" | "outcome_required" };
+/** What happens to a Job. An event that doesn't concern its status leaves it as it is; one that makes no sense there is refused. */
+export function applyEvent(job: JobState, event: JobEvent): EventResult {
+  const { status } = job;
+  const to = (next: JobStatus, more: Partial<JobState> = {}): EventResult => ({ ok: true, job: { ...job, status: next, ...more } });
+  const stay = (more: Partial<JobState> = {}) => to(status, more);
+  const close = (reason: ClosingReason) => to("Closed", { reason, inWorkshop: false });
+  const refuse: EventResult = { ok: false, error: "move_not_allowed" };
+  /** Nothing is holding the repair up any more: it goes on in the workshop, or somebody has to go back. */
+  const carryOn = job.inWorkshop ? "In progress" : "To book";
 
-export function checkTransition(from: string, to: string, warranty: boolean, outcome: unknown): TransitionCheck {
-  if (isFinal(from) || !JOB_STATUSES.includes(to as JobStatus)) return { ok: false, error: "transition_not_allowed" };
-  if (to === "Cancelled") return { ok: true, outcome: "Cancelled" };
-  const candidates = TRANSITIONS.filter((t) => t.from === from && t.to === to && applies(t, warranty));
-  if (candidates.length === 0) return { ok: false, error: "transition_not_allowed" };
-  if (to !== "Closed") return { ok: true, outcome: null };
+  switch (event.type) {
+    case "movedByHand": {
+      if (!isStatus(event.to) || event.to === status) return refuse;
+      if (event.to === "Closed") return isReason(event.reason) ? close(event.reason) : { ok: false, error: "reason_required" };
+      return to(event.to, { reason: null });
+    }
+    // A report that comes in after the office closed the Job is kept, and moves nothing.
+    case "visitSaved":
+      if (!isOpen(status)) return stay();
+      if (event.result === "Nobody home") return to("To book", { reason: null });
+      if (event.result === "Taken to the workshop") return to("In progress", { reason: null, inWorkshop: true });
+      if (event.result === "Finished") return to("To check", { reason: "Repaired", inWorkshop: false });
+      return to("To check", { reason: event.result === "Can't be repaired" ? event.result : null });
+  }
+  if (!isOpen(status)) return refuse;
 
-  if (!CLOSING_OUTCOMES.includes(outcome as (typeof CLOSING_OUTCOMES)[number])) return { ok: false, error: "outcome_required" };
-  const allowed = candidates.some((t) => t.outcomes?.includes(outcome as Outcome));
-  return allowed ? { ok: true, outcome: outcome as Outcome } : { ok: false, error: "transition_not_allowed" };
+  switch (event.type) {
+    case "feePaid":
+      return stay({ feePaid: true });
+    case "feeNotPaid":
+      return stay({ feePaid: false });
+    case "visitBooked":
+      return to("In progress", { reason: null });
+    case "takenToWorkshop":
+      if (status === "To submit to SMEG" || job.inWorkshop) return refuse;
+      return to(status === "Waiting for approval" || status === "Waiting for parts" ? status : "In progress", { inWorkshop: true });
+    case "workshopDone":
+      if (!job.inWorkshop) return refuse;
+      return to(status === "In progress" ? "To book" : status, { inWorkshop: false });
+    case "quoteSent":
+      return status === "To check" || (status === "In progress" && job.inWorkshop) ? to("Waiting for approval", { reason: null }) : refuse;
+    case "approved":
+      return status === "Waiting for approval" ? to(event.partsToOrder ? "Waiting for parts" : carryOn) : refuse;
+    case "partsOrdered":
+      // Parts ordered while a Visit is still planned don't call it off.
+      if (status === "To book" || status === "To check" || status === "Waiting for approval" || (status === "In progress" && job.inWorkshop)) return to("Waiting for parts", { reason: null });
+      return stay();
+    case "partsArrived":
+      return status === "Waiting for parts" ? to(carryOn) : stay();
+    case "partsMissing":
+      return status === "To book" || (status === "In progress" && job.inWorkshop) ? to("Waiting for parts") : stay();
+    case "checked": {
+      if (status !== "To check") return refuse;
+      const reason = event.reason ?? job.reason;
+      if (!isReason(reason)) return { ok: false, error: "reason_required" };
+      return job.warranty ? to("To submit to SMEG", { reason, inWorkshop: false }) : close(reason);
+    }
+    case "claimed":
+      return status === "To submit to SMEG" ? close(job.reason ?? "Repaired") : refuse;
+  }
 }

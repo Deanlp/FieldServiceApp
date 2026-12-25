@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
-import { recordJobNote, type Ctx } from "./jobs";
+import { applyJobEvent, recordJobNote, type Ctx } from "./jobs";
 import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
 import { itemsById } from "./ledger";
 import { canonicalPicklistValue } from "./picklists";
@@ -196,6 +196,8 @@ export function myRoutes() {
     const slot = `${describeSlot(visit.date, visit.start_time)} Visit`;
     await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} finished the Visit (${slot})`);
     if (typeof km === "number") await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} entered travel km: ${km.toFixed(1)} km (${slot})`);
+    // The form can't say "nobody home" or "taken to the workshop" yet (#47).
+    await applyJobEvent(c as unknown as Ctx, visit.job_id, { type: "visitSaved", result: needed.length > 0 ? "Parts needed" : "Finished" });
     return c.json(await statusState(db, visit.id, "Done", now));
   });
 

@@ -1,10 +1,11 @@
 import { Hono } from "hono";
+import { isOpen, waitsForFee, type JobStatus } from "../domain/job-lifecycle";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { closeOutsFor } from "./close-out";
-import { recordJobNote, transitionJob } from "./jobs";
+import { applyJobEvent, recordJobNote } from "./jobs";
 import { calculateAfterResponse, InvalidKm, isFrozen, KM_SET_BY_JOIN, KM_SET_BY_NAME, parseKm, queueVisitLookup, toTravel, type TravelRow, type VisitTravel } from "./travel";
 
 export interface Visit {
@@ -118,7 +119,7 @@ async function loadVisit(db: BusinessDb, id: string) {
 }
 
 const jobStatus = (db: BusinessDb, id: string) =>
-  db.prepare("SELECT status FROM job WHERE id = ? AND business_id = :business").bind(id).first<{ status: string }>();
+  db.prepare("SELECT status, fee_before_visit, fee_paid_at FROM job WHERE id = ? AND business_id = :business").bind(id).first<{ status: JobStatus; fee_before_visit: number; fee_paid_at: number | null }>();
 
 /** Routes under /jobs/:id/visits. */
 export function jobVisitRoutes() {
@@ -139,13 +140,15 @@ export function jobVisitRoutes() {
     const jobId = c.req.param("jobId");
     const job = await jobStatus(db, jobId);
     if (!job) return c.json({ error: "not_found" }, 404);
-    if (job.status === "Closed" || job.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
+    if (!isOpen(job.status)) return c.json({ error: "job_not_open" }, 400);
 
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const tech = await technician(db, b.technicianId);
     const date = validDate(b.date);
     const start = validTime(b.startTime);
     const duration = validDuration(b.durationMinutes);
+    // The client pays first. The Office can still book it, once it has seen that the fee isn't paid.
+    if (b.withoutFee !== true && waitsForFee({ status: job.status, feeBeforeVisit: job.fee_before_visit === 1, feePaid: job.fee_paid_at !== null })) return c.json({ error: "fee_not_paid" }, 400);
 
     const id = crypto.randomUUID();
     const warnings = await overlaps(db, tech.id, date, start, duration, id);
@@ -154,7 +157,7 @@ export function jobVisitRoutes() {
       .bind(id, jobId, tech.id, date, start, duration, c.var.deps.clock.now(), c.var.user.id)
       .run();
     await recordJobNote(c, jobId, "visit", `Visit booked: ${describe(date, start, tech.name)}`);
-    if (job.status === "New" || job.status === "Awaiting parts") await transitionJob(c, jobId, "Scheduled");
+    await applyJobEvent(c, jobId, { type: "visitBooked" });
 
     // Travel km is looked up after the response, so booking never waits on the maps service.
     const queued = c.var.deps.features.travelKm ? await queueVisitLookup(db, id, c.var.deps.clock.now()) : [];

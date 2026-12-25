@@ -123,8 +123,8 @@ describe("while they are off", () => {
 
   it("a Warranty Job can be finished without the details only the warranty section asks for", async () => {
     const { call, job } = await setup();
-    const res = await call("POST", `/api/jobs/${job.id}/transition`, { to: "Ready to claim" });
+    const res = await call("POST", `/api/jobs/${job.id}/transition`, { to: "To submit to SMEG" });
     expect(res.status).toBe(200);
-    expect(res.body.status).toBe("Ready to claim");
+    expect(res.body.status).toBe("To submit to SMEG");
   });
 });

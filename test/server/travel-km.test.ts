@@ -209,13 +209,13 @@ describe("when the service address changes", () => {
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 44, source: "office" });
   });
 
-  it("doesn't touch the km of a Job already claimed", async () => {
+  it("doesn't touch the km of a closed Job", async () => {
     const { h, call, newJob, book, reachSite, techCookie, travelOf } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
     await reachSite(visit.id);
     await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here }, techCookie);
-    for (const to of ["Ready to claim", "Claimed"]) expect((await call("POST", `/api/jobs/${j.id}/transition`, { to })).status).toBe(200);
+    for (const step of ["checked", "claimed"]) expect((await call("POST", `/api/jobs/${j.id}/step`, { step })).status).toBe(200);
 
     await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "7 Harbour Steps", suburb: "Seaview" });
     expect(h.deps.calls.distanceLookups).toHaveLength(1);
@@ -242,7 +242,7 @@ describe("Technician override at close-out", () => {
     expect(res.status).toBe(200);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 31, outboundKm: null, returnKm: null, source: "technician", setBy: "TechOne" });
     const timeline = (await call("GET", `/api/jobs/${j.id}/timeline`)).body;
-    expect(timeline.at(-1)).toMatchObject({ kind: "visit", by: "TechOne", note: "TechOne entered travel km: 31.0 km (Tue 3 Nov 08:00 Visit)" });
+    expect(timeline).toContainEqual(expect.objectContaining({ kind: "visit", by: "TechOne", note: "TechOne entered travel km: 31.0 km (Tue 3 Nov 08:00 Visit)" }));
   });
 
   it("leaves the calculated km alone when the Technician doesn't send one", async () => {

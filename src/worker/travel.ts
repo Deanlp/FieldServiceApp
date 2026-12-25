@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { isOpen } from "../domain/job-lifecycle";
 import { OutsideSystemError, type Distance } from "./adapters";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
@@ -13,10 +14,8 @@ import type { BusinessDb } from "./business";
 
 export const BASE_ADDRESS_KEY = "base_address";
 export const MAX_KM = 2000;
-/** Once a Job has been claimed (or is finished), its km are evidence: nothing recalculates them automatically. */
-const FROZEN_JOB_STATUSES = ["Claimed", "Closed", "Cancelled"];
-const FROZEN = FROZEN_JOB_STATUSES.map((s) => `'${s}'`).join(", ");
-export const isFrozen = (jobStatus: string) => FROZEN_JOB_STATUSES.includes(jobStatus);
+/** Once a Job is closed, its km are evidence: nothing recalculates them automatically. */
+export const isFrozen = (jobStatus: string) => !isOpen(jobStatus);
 
 export type KmSource = "calculated" | "office" | "technician";
 
@@ -135,7 +134,7 @@ async function queueLookups(db: BusinessDb, where: string, binds: unknown[], now
       `UPDATE visit SET outbound_km = NULL, return_km = NULL, round_trip_km = NULL, km_source = NULL, km_set_by = NULL, km_set_at = NULL,
          km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = ?
        WHERE business_id = :business AND (km_source IS NULL OR km_source = 'calculated')
-         AND job_id NOT IN (SELECT id FROM job WHERE status IN (${FROZEN})) AND ${where}
+         AND job_id NOT IN (SELECT id FROM job WHERE status = 'Closed') AND ${where}
        RETURNING id`,
     )
     .bind(now, ...binds)

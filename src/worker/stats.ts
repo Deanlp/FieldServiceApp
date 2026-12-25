@@ -63,10 +63,10 @@ async function compute(db: BusinessDb, from: string, to: string, model: string |
   const startMs = Date.parse(`${from}T00:00:00+02:00`);
   const endMs = Date.parse(`${to}T00:00:00+02:00`) + DAY;
   const inRange = "j.business_id = :business AND j.created_at >= ?1 AND j.created_at < ?2";
-  const repaired = `${inRange} AND j.status != 'Cancelled'`;
+  const repaired = `${inRange} AND j.outcome IS NOT 'Cancelled'`;
 
   const [totals, types, brands, models, faults, uncategorised, channels, partners, months] = await db.batch([
-    db.prepare(`SELECT COUNT(*) AS jobs, COALESCE(SUM(j.status = 'Cancelled'), 0) AS cancelled FROM job j WHERE ${inRange}`).bind(startMs, endMs),
+    db.prepare(`SELECT COUNT(*) AS jobs, COALESCE(SUM(j.outcome IS 'Cancelled'), 0) AS cancelled FROM job j WHERE ${inRange}`).bind(startMs, endMs),
     db.prepare(`SELECT j.appliance_type AS label, COUNT(*) AS jobs FROM job j WHERE ${repaired} GROUP BY j.appliance_type ORDER BY jobs DESC, label COLLATE NOCASE`).bind(startMs, endMs),
     db.prepare(`SELECT COALESCE(j.brand, '${NOT_RECORDED}') AS label, COUNT(*) AS jobs FROM job j WHERE ${repaired} GROUP BY label ORDER BY jobs DESC, label COLLATE NOCASE`).bind(startMs, endMs),
     db
@@ -86,13 +86,13 @@ async function compute(db: BusinessDb, from: string, to: string, model: string |
       .bind(startMs, endMs, model),
     db
       .prepare(
-        `SELECT j.lead_channel AS label, COUNT(*) AS jobs, COALESCE(SUM(j.status = 'Cancelled'), 0) AS cancelled FROM job j
+        `SELECT j.lead_channel AS label, COUNT(*) AS jobs, COALESCE(SUM(j.outcome IS 'Cancelled'), 0) AS cancelled FROM job j
          WHERE ${inRange} GROUP BY label ORDER BY jobs DESC, label COLLATE NOCASE`,
       )
       .bind(startMs, endMs),
     db
       .prepare(
-        `SELECT j.partner_id AS partnerId, c.name AS label, COUNT(*) AS jobs, COALESCE(SUM(j.status = 'Cancelled'), 0) AS cancelled
+        `SELECT j.partner_id AS partnerId, c.name AS label, COUNT(*) AS jobs, COALESCE(SUM(j.outcome IS 'Cancelled'), 0) AS cancelled
          FROM job j JOIN contact c ON c.id = j.partner_id WHERE ${inRange} GROUP BY j.partner_id ORDER BY jobs DESC, label COLLATE NOCASE`,
       )
       .bind(startMs, endMs),

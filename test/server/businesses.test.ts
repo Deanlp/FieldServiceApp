@@ -34,7 +34,7 @@ async function fill(h: Harness, owner: string, word: string) {
     appliance: { type: "Oven", brand: "SMEG", serialNumber: `${word}-1`, purchaseDate: "2026-01-01" }, reportedFault: `${word} oven is cold`,
   });
   const job = await newJob();
-  await call("POST", `/jobs/${(await newJob()).id}/transition`, { to: "Ready to claim" }); // shows in the warranty overview
+  await call("POST", `/jobs/${(await newJob()).id}/transition`, { to: "To submit to SMEG" }); // shows in the warranty overview
   const book = async (startTime: string) => (await call("POST", `/jobs/${job.id}/visits`, { technicianId: tech.id, date: TODAY, startTime })).visit;
   const [done, onSite, onTheWay, planned] = [await book("08:00"), await book("10:00"), await book("12:00"), await book("14:00")];
   const tap = (visit: { id: string }, to: string) => call("POST", `/my/visits/${visit.id}/status`, { to, location: here }, techCookie);
@@ -52,7 +52,7 @@ async function fill(h: Harness, owner: string, word: string) {
   await tap(onTheWay, "On my way");
   const needed = (await call("GET", `/jobs/${job.id}/parts-orders`)).needed as { id: string }[];
   const { orders } = await call("POST", `/jobs/${job.id}/parts-orders`, {
-    supplier: `${word} Supplier`, parts: [{ partNumber: "000111", description: `${word} seal`, quantity: 1, visitPartId: needed[0]!.id }], moveToAwaitingParts: true,
+    supplier: `${word} Supplier`, parts: [{ partNumber: "000111", description: `${word} seal`, quantity: 1, visitPartId: needed[0]!.id }],
   });
   return {
     word, owner, techCookie, jobNumber: job.number as number,
@@ -96,7 +96,8 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /jobs/:id/warranty": (id) => ["office", `/jobs/${id.job}/warranty`],
   "PATCH /jobs/:id/warranty": (id) => ["office", `/jobs/${id.job}/warranty`, { sparesReturned: true }],
   "PATCH /jobs/:id/service-address": (id) => ["office", `/jobs/${id.job}/service-address`, { line: "Changed", suburb: "Changed" }],
-  "POST /jobs/:id/transition": (id) => ["office", `/jobs/${id.job}/transition`, { to: "Cancelled" }],
+  "POST /jobs/:id/transition": (id) => ["office", `/jobs/${id.job}/transition`, { to: "Closed", reason: "Cancelled" }],
+  "POST /jobs/:id/step": (id) => ["office", `/jobs/${id.job}/step`, { step: "takenToWorkshop" }],
   "GET /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`],
   "POST /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`, { technicianId: id.tech, date: TODAY, startTime: "16:00" }],
   "GET /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`],
@@ -119,7 +120,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
 /** Routes that answer with a list, a search or a sum: they hold the business's own records and none of the other's. */
 const LISTS: Record<string, [who: Who, path: string][]> = {
   "GET /contacts": [["office", "/contacts?q=082"], ["office", "/contacts?q=same@home"], ["office", "/contacts?q=Person"], ["office", "/contacts?partners=true"]],
-  "GET /jobs": [["office", "/jobs"], ["office", "/jobs?open=true"], ["office", "/jobs?status=Awaiting%20parts"]],
+  "GET /jobs": [["office", "/jobs"], ["office", "/jobs?open=true"], ["office", "/jobs?status=Waiting%20for%20parts"]],
   "GET /parts/awaiting": [["office", "/parts/awaiting"]],
   "GET /schedule": [["office", `/schedule?from=${TODAY}&to=${TODAY}`]],
   "GET /technicians": [["office", "/technicians"]],

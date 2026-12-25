@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
+import { isOpen } from "../domain/job-lifecycle";
 import { api, ApiError } from "./api";
 import { dayLabel, todayInCapeTown } from "./Schedule";
 
@@ -38,7 +39,7 @@ interface JobParts {
   needed: Needed[];
   partsIn: boolean;
 }
-interface AwaitingRow {
+interface WaitingRow {
   jobId: string;
   jobNumber: number;
   customerName: string;
@@ -58,12 +59,12 @@ const ERRORS: Record<string, string> = {
   invalid_part: "Each part needs a part number, a description and a quantity of 1 or more.",
   invalid_date: "That date isn't valid.",
   invalid_expected_date: "The expected date can't be before the order date.",
-  job_not_open: "This Job is closed or cancelled.",
+  job_not_open: "This Job is closed.",
 };
 const partText = (p: { quantity: number; partNumber: string; description: string }) => `${p.quantity} × ${p.partNumber} ${p.description}`;
 
 /** Parts ordered for one Job, with ordering, arrival and the "parts in" banner. */
-export function JobPartsSection({ jobId, status, canMoveToAwaitingParts, onChanged }: { jobId: string; status: string; canMoveToAwaitingParts: boolean; onChanged: () => void }) {
+export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; status: string; onChanged: () => void }) {
   const [data, setData] = useState<JobParts | null>(null);
   const [ordering, setOrdering] = useState(false);
   const load = () => api<JobParts>("GET", `/jobs/${jobId}/parts-orders`).then(setData);
@@ -73,7 +74,7 @@ export function JobPartsSection({ jobId, status, canMoveToAwaitingParts, onChang
   if (!data) return null;
 
   const today = todayInCapeTown();
-  const open = status !== "Closed" && status !== "Cancelled";
+  const open = isOpen(status);
 
   async function patch(id: string, body: object) {
     await api("PATCH", `/parts-orders/${id}`, body);
@@ -84,7 +85,7 @@ export function JobPartsSection({ jobId, status, canMoveToAwaitingParts, onChang
   return (
     <section className="stack">
       <h3>Parts</h3>
-      {data.partsIn && status === "Awaiting parts" && <div className="banner">✔ All parts are in. Book the return Visit.</div>}
+      {data.partsIn && data.needed.length === 0 && status === "To book" && <div className="banner">✔ All parts are in. Book the return Visit.</div>}
       {data.orders.length === 0 && data.needed.length === 0 && <p className="muted">Nothing ordered.</p>}
       {data.needed.length > 0 && (
         <div className="warning">
@@ -142,7 +143,6 @@ export function JobPartsSection({ jobId, status, canMoveToAwaitingParts, onChang
           <OrderForm
             jobId={jobId}
             needed={data.needed}
-            offerMove={canMoveToAwaitingParts && status !== "Awaiting parts"}
             onCancel={() => setOrdering(false)}
             onOrdered={async () => {
               setOrdering(false);
@@ -157,7 +157,7 @@ export function JobPartsSection({ jobId, status, canMoveToAwaitingParts, onChang
   );
 }
 
-function OrderForm({ jobId, needed, offerMove, onCancel, onOrdered }: { jobId: string; needed: Needed[]; offerMove: boolean; onCancel: () => void; onOrdered: () => void }) {
+function OrderForm({ jobId, needed, onCancel, onOrdered }: { jobId: string; needed: Needed[]; onCancel: () => void; onOrdered: () => void }) {
   const [supplier, setSupplier] = useState("");
   const [supplierRef, setSupplierRef] = useState("");
   const [orderDate, setOrderDate] = useState(todayInCapeTown());
@@ -165,7 +165,6 @@ function OrderForm({ jobId, needed, offerMove, onCancel, onOrdered }: { jobId: s
   const [parts, setParts] = useState<PartLine[]>(
     needed.length ? needed.map((n) => ({ partNumber: n.partNumber, description: n.description, quantity: n.quantity, visitPartId: n.id })) : [{ partNumber: "", description: "", quantity: 1 }],
   );
-  const [move, setMove] = useState(offerMove);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -180,7 +179,6 @@ function OrderForm({ jobId, needed, offerMove, onCancel, onOrdered }: { jobId: s
         orderDate,
         expectedDate: expectedDate || null,
         parts: parts.filter((p) => p.partNumber || p.description),
-        moveToAwaitingParts: move,
       });
       onOrdered();
     } catch (err) {
@@ -226,12 +224,6 @@ function OrderForm({ jobId, needed, offerMove, onCancel, onOrdered }: { jobId: s
         ))}
         <button type="button" className="link" onClick={() => setParts([...parts, { partNumber: "", description: "", quantity: 1 }])}>+ Add a part</button>
       </fieldset>
-      {offerMove && (
-        <label className="checkbox">
-          <input type="checkbox" checked={move} onChange={(e) => setMove(e.target.checked)} />
-          Move this Job to Awaiting parts
-        </label>
-      )}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="row">
         <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
@@ -274,10 +266,10 @@ function ItemListPanel() {
 }
 
 /** Every Job waiting on parts, most urgent first. */
-export function AwaitingParts({ onOpenJob }: { onOpenJob: (jobId: string) => void }) {
-  const [rows, setRows] = useState<AwaitingRow[] | null>(null);
+export function WaitingForParts({ onOpenJob }: { onOpenJob: (jobId: string) => void }) {
+  const [rows, setRows] = useState<WaitingRow[] | null>(null);
   useEffect(() => {
-    api<AwaitingRow[]>("GET", "/parts/awaiting").then(setRows);
+    api<WaitingRow[]>("GET", "/parts/awaiting").then(setRows);
   }, []);
   if (!rows) return <p className="muted">Loading…</p>;
   if (rows.length === 0)

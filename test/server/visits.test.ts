@@ -7,15 +7,17 @@ async function setup() {
   const call = (method: string, path: string, body?: unknown) => h.call(method, path, body, cookie);
   const tech = async (name: string) => (await call("POST", "/api/users", { name, email: `${name.toLowerCase()}@example.co.za`, role: "technician" })).body;
   const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
-  const newJob = async () =>
+  const newJob = async (more: Record<string, unknown> = {}) =>
     (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
         serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         leadChannel: "Repeat",
         warranty: false,
+        feeBeforeVisit: false,
         appliance: { type: "Oven" },
         reportedFault: "Not heating",
+        ...more,
       })
     ).body;
   const schedule = (jobId: string, body: Record<string, unknown>) => call("POST", `/api/jobs/${jobId}/visits`, body);
@@ -23,7 +25,7 @@ async function setup() {
 }
 
 describe("scheduling a Visit", () => {
-  it("books a Technician, date and time slot, and moves a New Job to Scheduled", async () => {
+  it("books a Technician, date and time slot, and moves the Job to In progress", async () => {
     const { call, tech, newJob, schedule } = await setup();
     const techOne = await tech("TechOne");
     const job = await newJob();
@@ -40,7 +42,20 @@ describe("scheduling a Visit", () => {
       status: "Scheduled",
     });
     expect(res.body.warnings).toEqual([]);
-    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("Scheduled");
+    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("In progress");
+  });
+
+  it("asks first when the client hasn't paid the fee, and then books it anyway", async () => {
+    const { call, tech, newJob, schedule } = await setup();
+    const techOne = await tech("TechOne");
+    const slot = { technicianId: techOne.id, date: "2026-12-03", startTime: "08:00" };
+    const [paid, unpaid] = [await newJob({ feeBeforeVisit: true }), await newJob({ feeBeforeVisit: true })];
+
+    expect((await schedule(paid.id, slot)).body).toEqual({ error: "fee_not_paid" });
+    await call("POST", `/api/jobs/${paid.id}/step`, { step: "feePaid" });
+    expect((await schedule(paid.id, slot)).status).toBe(201);
+    expect((await schedule(unpaid.id, { ...slot, withoutFee: true })).status).toBe(201);
+    expect((await call("GET", `/api/jobs/${unpaid.id}`)).body).toMatchObject({ status: "In progress", labels: [], feePaidAt: null });
   });
 
   it("adds a follow-up Visit to the same Job and lists Visits in order", async () => {
@@ -55,15 +70,15 @@ describe("scheduling a Visit", () => {
     expect(visits.map((v: { date: string }) => v.date)).toEqual(["2026-12-03", "2026-12-10"]);
   });
 
-  it("brings a Job waiting on parts back to Scheduled when the return Visit is booked", async () => {
+  it("brings a Job waiting for parts back to In progress when the return Visit is booked", async () => {
     const { call, tech, newJob, schedule } = await setup();
     const techOne = await tech("TechOne");
     const job = await newJob();
-    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Awaiting parts" });
+    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Waiting for parts" });
 
     await schedule(job.id, { technicianId: techOne.id, date: "2026-12-03", startTime: "08:00" });
 
-    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("Scheduled");
+    expect((await call("GET", `/api/jobs/${job.id}`)).body.status).toBe("In progress");
   });
 
   it("warns, but still books, when the Technician already has an overlapping Visit", async () => {
@@ -101,11 +116,11 @@ describe("scheduling a Visit", () => {
     expect(res.body.error).toBe(error);
   });
 
-  it("refuses Visits on a closed or cancelled Job", async () => {
+  it("refuses Visits on a closed Job", async () => {
     const { call, tech, newJob, schedule } = await setup();
     const techOne = await tech("TechOne");
     const job = await newJob();
-    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Cancelled" });
+    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Closed", reason: "Cancelled" });
 
     const res = await schedule(job.id, { technicianId: techOne.id, date: "2026-12-03", startTime: "08:00" });
 

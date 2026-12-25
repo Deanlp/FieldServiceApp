@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { isOpen } from "../domain/job-lifecycle";
 import { CLAIM_DEADLINE_DAYS, claimReadiness, countdown, EXCHANGE_RETURN_DAYS, lastVisitDate, type ClaimJob, type Countdown } from "../domain/warranty-claim";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
@@ -84,7 +85,7 @@ async function statesFor(db: BusinessDb, rows: Row[], today: string): Promise<Wa
       carriedForward: false,
     };
     const intervention = lastVisitDate(claimJob);
-    const open = r.status !== "Closed" && r.status !== "Cancelled";
+    const open = isOpen(r.status);
     return {
       jobId: r.id,
       jobNumber: r.number,
@@ -102,7 +103,7 @@ async function statesFor(db: BusinessDb, rows: Row[], today: string): Promise<Wa
       countdowns: {
         exchangeUnit:
           intervention && open && claimJob.exchange && !claimJob.unitReturned ? countdown(intervention, EXCHANGE_RETURN_DAYS, EXCHANGE_SOON_DAYS, today) : null,
-        claimDeadline: intervention && open && r.status !== "Claimed" ? countdown(intervention, CLAIM_DEADLINE_DAYS, CLAIM_SOON_DAYS, today) : null,
+        claimDeadline: intervention && open ? countdown(intervention, CLAIM_DEADLINE_DAYS, CLAIM_SOON_DAYS, today) : null,
       },
       notClaimableBecause: claimReadiness(claimJob, today),
     };
@@ -146,7 +147,7 @@ export function jobWarrantyRoutes() {
     const problem = await notWarranty(db, id);
     if (problem) return c.json({ error: problem }, problem === "not_found" ? 404 : 400);
     const before = (await stateOf(db, id, today(c)))!;
-    if (before.status === "Closed" || before.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
+    if (!isOpen(before.status)) return c.json({ error: "job_not_open" }, 400);
 
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const ssc = flag(b.sscClosedConfirmed, "invalid_flag");
@@ -180,8 +181,8 @@ export function jobWarrantyRoutes() {
         throw new Invalid("invalid_purchase_date");
       }
     }
-    // A Job already ready to claim must keep what got it there.
-    if (before.status === "Ready to claim" && (serial === null || purchaseDate === null)) throw new Invalid("serial_and_purchase_date_required");
+    // A Job already waiting for the claim must keep what got it there.
+    if (before.status === "To submit to SMEG" && (serial === null || purchaseDate === null)) throw new Invalid("serial_and_purchase_date_required");
 
     const sets: [string, unknown][] = [];
     const notes: string[] = [];
@@ -232,10 +233,10 @@ export function warrantyRoutes() {
   r.get("/", async (c) => {
     const db = c.var.db;
     const today = capeTownDate(c.var.deps.clock.now());
-    const { results } = await db.prepare(`${SELECT} AND j.status NOT IN ('Closed', 'Cancelled') ORDER BY j.number`).all<Row>();
+    const { results } = await db.prepare(`${SELECT} AND j.status != 'Closed' ORDER BY j.number`).all<Row>();
     const states = await statesFor(db, results, today);
 
-    const ready = states.filter((s) => s.status === "Ready to claim");
+    const ready = states.filter((s) => s.status === "To submit to SMEG");
     const soonest = (s: WarrantyState) =>
       Math.min(...[s.countdowns.exchangeUnit, s.countdowns.claimDeadline].filter((x): x is Countdown => x !== null).map((x) => x.daysLeft));
     const withDeadline = states.filter((s) => s.countdowns.exchangeUnit || s.countdowns.claimDeadline);
