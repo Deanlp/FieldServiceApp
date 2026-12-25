@@ -14,8 +14,10 @@ export interface Features {
   stats: boolean;
   /** Searching the Zoho Books item list for parts, and copying that list every night. */
   itemSearch: boolean;
-  /** Sending new and changed Contacts to Bigin and Zoho Books. */
+  /** Sending new and changed Contacts to Zoho Books. */
   contactPush: boolean;
+  /** Copying contacts and companies from Bigin until the switch (ADR 0015). Stays off until the privacy check (#44) is done and the owner says so. */
+  biginCopy: boolean;
 }
 
 export const FEATURES: Features = {
@@ -25,4 +27,5 @@ export const FEATURES: Features = {
   stats: false,
   itemSearch: false,
   contactPush: false,
+  biginCopy: false,
 };

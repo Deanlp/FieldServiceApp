@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FEATURES } from "../domain/features";
 import { km, parseKmInput } from "./Travel";
 import { jobRef } from "../domain/job-number";
+import { PhoneLine } from "./Contacts";
 import { api } from "./api";
 import { ItemSearch } from "./ItemSearch";
 import { Link, navigate, setQuery, useAddress } from "./router";
@@ -62,10 +63,6 @@ const addDays = (iso: string, n: number) => {
 const endTime = (start: string, mins: number) => {
   const m = Number(start.slice(0, 2)) * 60 + Number(start.slice(3)) + mins;
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-};
-const displayPhone = (e164: string) => {
-  const n = `0${e164.slice(3)}`;
-  return `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`;
 };
 
 /**
@@ -307,7 +304,7 @@ export function VisitView({ id, finishing = false }: { id: string; finishing?: b
                 <a className="big-link" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">{address}</a>
               </dd>
               <dt>Phone</dt>
-              <dd>{v.customer.phones.map((p) => <a key={p} className="big-link" href={`tel:${p}`}>{displayPhone(p)}</a>)}</dd>
+              <dd>{v.customer.phones.length ? v.customer.phones.map((p) => <PhoneLine key={p} phone={p} />) : "No number"}</dd>
             </dl>
           </section>
           <section>

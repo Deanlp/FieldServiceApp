@@ -314,7 +314,7 @@ export function myRoutes() {
     if (!v) return c.json({ error: "not_found" }, 404);
 
     const [phones, past] = await db.batch([
-      db.prepare("SELECT e164 FROM contact_phone WHERE contact_id = ? ORDER BY position").bind(v.customer_id),
+      db.prepare("SELECT COALESCE(e164, as_typed) AS phone FROM contact_phone WHERE contact_id = ? ORDER BY position").bind(v.customer_id),
       db
         .prepare(
           `SELECT pv.id, pv.date, pv.start_time, pv.status, u.name AS technician_name
@@ -335,7 +335,7 @@ export function myRoutes() {
       nextStatus: state.nextStatus,
       canUndo: state.canUndo,
       jobNumber: v.number,
-      customer: { name: v.customer_name, phones: (phones!.results as { e164: string }[]).map((p) => p.e164) },
+      customer: { name: v.customer_name, phones: (phones!.results as { phone: string }[]).map((p) => p.phone) },
       address: { line: v.service_line, suburb: v.service_suburb },
       appliance: { type: v.appliance_type, brand: v.brand, model: v.model, serialNumber: v.serial_number, purchaseDate: v.purchase_date },
       reportedFault: v.reported_fault,

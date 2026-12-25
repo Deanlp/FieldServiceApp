@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
-import { api } from "./api";
+import { isSaPhone } from "../domain/phone";
+import { api, ApiError } from "./api";
 import { ContactJobs } from "./Jobs";
 import { Link, navigate, setQuery, useAddress } from "./router";
-import { ErrorText, explain, Page, say, useLoad } from "./ui";
+import { ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
 
 export interface Address {
   line: string;
@@ -16,7 +17,13 @@ export interface Contact {
   phones: string[];
   email: string | null;
   addresses: Address[];
+  notes: string | null;
+  company: { id: string; name: string } | null;
+  /** A copy of a Bigin record, which is changed in Bigin until the switch. */
+  fromBigin: boolean;
 }
+/** What a person fills in on the form. */
+type Details = Pick<Contact, "kind" | "name" | "phones" | "email" | "addresses">;
 export interface SyncStatus {
   status: "pending" | "ok" | "failed";
   externalId: string | null;
@@ -25,8 +32,7 @@ export interface SyncStatus {
   nextAttemptAt: number | null;
   syncedAt: number | null;
 }
-type Syncs = { zohoBooks: SyncStatus | null; bigin: SyncStatus | null };
-type ContactWithSync = Contact & { sync?: Syncs };
+type OpenContact = Contact & { people: Contact[]; sync?: { zohoBooks: SyncStatus | null } };
 interface Warning {
   field: "phone" | "email";
   value: string;
@@ -34,11 +40,16 @@ interface Warning {
   contactName: string;
 }
 
-/** "+27821234567" -> "082 123 4567" */
-export const displayPhone = (e164: string) => {
-  const n = `0${e164.slice(3)}`;
+/** "+27821234567" -> "082 123 4567". A number that isn't valid shows as it was typed. */
+export const displayPhone = (phone: string) => {
+  if (!isSaPhone(phone)) return phone;
+  const n = `0${phone.slice(3)}`;
   return `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`;
 };
+
+/** A number to call, or one that somebody has to look at first. */
+export const PhoneLine = ({ phone }: { phone: string }) =>
+  isSaPhone(phone) ? <a href={`tel:${phone}`} className="big-link">{displayPhone(phone)}</a> : <p>{phone} <Pill tone="warn">Check this number</Pill></p>;
 
 /** Find a contact, at /people. With `forJob`, at /jobs/new: who is the new job for? */
 export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
@@ -91,7 +102,7 @@ export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
               <Link className="item" to={`/people/${c.id}${forJob ? "/new-job" : ""}`}>
                 <strong>{c.name}</strong>
                 <span>{c.phones.map(displayPhone).join(", ")}</span>
-                {c.addresses[0]?.suburb && <span className="muted small">{c.addresses[0].suburb}</span>}
+                {(c.company || c.addresses[0]?.suburb) && <span className="muted small">{c.company?.name ?? c.addresses[0]!.suburb}</span>}
               </Link>
             </li>
           ))}
@@ -105,12 +116,12 @@ export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
 
 /** One contact, at /people/:id. */
 export function ContactView({ id }: { id: string }) {
-  const { data: contact, setData: setContact, reload, waiting } = useLoad<ContactWithSync>(`/contacts/${id}`, "Couldn't load the contact.");
+  const { data: contact, setData: setContact, reload, waiting } = useLoad<OpenContact>(`/contacts/${id}`, "Couldn't load the contact.");
   const [editing, setEditing] = useState(false);
   const warnings = (useAddress().note as { duplicates?: Warning[] } | undefined)?.duplicates ?? [];
 
   // Pushes run just after a save: look again shortly while one is still on its way.
-  const sending = contact?.sync?.zohoBooks?.status === "pending" || contact?.sync?.bigin?.status === "pending";
+  const sending = contact?.sync?.zohoBooks?.status === "pending";
   useEffect(() => {
     if (!sending) return;
     const t = setTimeout(reload, 3000);
@@ -125,10 +136,10 @@ export function ContactView({ id }: { id: string }) {
         initial={contact}
         onCancel={() => setEditing(false)}
         onSaved={(c, duplicates) => {
-          setContact(c);
+          setContact({ ...c, people: contact.people });
           setEditing(false);
           navigate(`/people/${id}`, { replace: true, note: { duplicates } });
-          void reload(); // picks up the Bigin and Zoho Books pushes the edit started
+          void reload(); // picks up the push to Zoho Books that the edit started
         }}
       />
     );
@@ -136,7 +147,7 @@ export function ContactView({ id }: { id: string }) {
   return (
     <Page
       title={contact.name}
-      sub={contact.kind === "person" ? "Person" : "Organisation"}
+      sub={contact.kind === "organisation" ? "Company" : contact.company ? <Link to={`/people/${contact.company.id}`}>{contact.company.name}</Link> : "Person"}
       back={back}
       action={<Link className="button" to={`/people/${id}/new-job`}>New job</Link>}
     >
@@ -146,18 +157,31 @@ export function ContactView({ id }: { id: string }) {
           <h2>Details</h2>
           <dl>
             <dt>Phone</dt>
-            <dd>{contact.phones.map((p) => <a key={p} href={`tel:${p}`} className="big-link">{displayPhone(p)}</a>)}</dd>
+            <dd>{contact.phones.length ? contact.phones.map((p) => <PhoneLine key={p} phone={p} />) : "Not set"}</dd>
             <dt>Email</dt>
             <dd>{contact.email ? <a href={`mailto:${contact.email}`}>{contact.email}</a> : "Not set"}</dd>
             <dt>Address</dt>
-            <dd>{contact.addresses.filter((a) => a.line || a.suburb).map((a, i) => <div key={i}>{[a.line, a.suburb].filter(Boolean).join(", ")}</div>)}</dd>
+            <dd>{contact.addresses.length ? contact.addresses.map((a, i) => <div key={i}>{[a.line, a.suburb].filter(Boolean).join(", ")}</div>) : "Not set"}</dd>
+            {contact.notes && <><dt>Notes</dt><dd className="notes">{contact.notes}</dd></>}
           </dl>
-          <button className="secondary" onClick={() => setEditing(true)}>Edit</button>
+          {contact.fromBigin ? <p className="note">Change this in Bigin. The change shows here within 30 minutes.</p> : <button className="secondary" onClick={() => setEditing(true)}>Edit</button>}
         </section>
-        <section>
-          <h2>Jobs</h2>
-          <ContactJobs contactId={contact.id} />
-        </section>
+        <div className="stack">
+          {contact.people.length > 0 && (
+            <section>
+              <h2>People</h2>
+              <ul className="list">
+                {contact.people.map((p) => (
+                  <li key={p.id}><Link className="item" to={`/people/${p.id}`}><strong>{p.name}</strong><span>{p.phones.map(displayPhone).join(", ")}</span></Link></li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section>
+            <h2>Jobs</h2>
+            <ContactJobs contactId={contact.id} />
+          </section>
+        </div>
       </div>
       {FEATURES.contactPush && (
         <div className="card stack small">
@@ -167,15 +191,7 @@ export function ContactView({ id }: { id: string }) {
             label="Zoho Books"
             notYet="Not in Zoho Books yet. It is sent automatically when a Quote or invoice needs it."
             status={contact.sync?.zohoBooks ?? null}
-            onChange={(zohoBooks) => setContact({ ...contact, sync: { ...contact.sync!, zohoBooks } })}
-          />
-          <SyncLine
-            contactId={contact.id}
-            system="bigin"
-            label="Bigin"
-            notYet="Not sent to Bigin yet."
-            status={contact.sync?.bigin ?? null}
-            onChange={(bigin) => setContact({ ...contact, sync: { ...contact.sync!, bigin } })}
+            onChange={(zohoBooks) => setContact({ ...contact, sync: { zohoBooks } })}
           />
         </div>
       )}
@@ -190,7 +206,7 @@ const when = (ms: number) =>
 function SyncLine({
   contactId, system, label, notYet, status, onChange,
 }: {
-  contactId: string; system: "zoho-books" | "bigin"; label: string; notYet: string; status: SyncStatus | null; onChange: (s: SyncStatus) => void;
+  contactId: string; system: "zoho-books"; label: string; notYet: string; status: SyncStatus | null; onChange: (s: SyncStatus) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -222,8 +238,7 @@ function SyncLine({
         </div>
       )}
       <ErrorText>{error}</ErrorText>
-      {/* Bigin gets every change by itself, so it only needs a button to retry. */}
-      {(system === "zoho-books" || status?.status !== "ok") && status?.status !== "pending" && (
+      {status?.status !== "pending" && (
         <button className="secondary" disabled={busy} onClick={push}>
           {busy ? "Sending…" : !status ? `Send to ${label} now` : status.status === "failed" ? "Retry now" : "Send again"}
         </button>
@@ -248,12 +263,13 @@ function WarningList({ warnings }: { warnings: Warning[] }) {
 }
 
 const ERRORS: Record<string, string> = {
-  invalid_phone: "One of the phone numbers isn't a valid South African number.",
+  invalid_phone: "One of the phone numbers isn't a valid South African number. Check it, or save it as it is.",
   invalid_email: "That email address doesn't look right.",
-  kind_name_and_phone_required: "Enter a name and at least one phone number.",
+  kind_and_name_required: "Enter a name.",
+  change_in_bigin: "This contact comes from Bigin. Change it there.",
 };
 
-const EMPTY: Omit<Contact, "id"> = { kind: "person", name: "", phones: [], email: null, addresses: [{ line: "", suburb: "" }] };
+const EMPTY: Details = { kind: "person", name: "", phones: [], email: null, addresses: [{ line: "", suburb: "" }] };
 
 /** Edits a contact, or adds one at /people/new. With ?job=yes it goes on to that contact's new job. */
 export function ContactForm({
@@ -267,7 +283,7 @@ export function ContactForm({
 }) {
   const { query } = useAddress();
   const forJob = query.get("job") === "yes";
-  const initial: Omit<Contact, "id"> & { id?: string } = given ?? { ...EMPTY, phones: query.get("phone") ? [query.get("phone")!] : [] };
+  const initial: Details & { id?: string } = given ?? { ...EMPTY, phones: query.get("phone") ? [query.get("phone")!] : [] };
   const [kind, setKind] = useState(initial.kind);
   const [name, setName] = useState(initial.name);
   const [phones, setPhones] = useState(initial.phones.length ? initial.phones.map((p) => (p.startsWith("+27") ? displayPhone(p) : p)) : [""]);
@@ -276,15 +292,17 @@ export function ContactForm({
   const [suburb, setSuburb] = useState(initial.addresses[0]?.suburb ?? "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [oddNumber, setOddNumber] = useState(false);
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
+  async function save(e?: FormEvent) {
+    e?.preventDefault();
     setBusy(true);
     setError(null);
     const body = {
       kind,
       name,
       phones: phones.filter((p) => p.trim()),
+      keepNumbers: !e, // "Save it as it is"
       email: email || null,
       addresses: [{ line, suburb }, ...initial.addresses.slice(1)],
     };
@@ -297,6 +315,7 @@ export function ContactForm({
       else navigate(`/people/${res.contact.id}${forJob && !res.warnings.length ? "/new-job" : ""}`, { replace: true, note: { duplicates: res.warnings } });
     } catch (err) {
       setError(explain(err, "Couldn't save the contact.", ERRORS));
+      setOddNumber(err instanceof ApiError && err.code === "invalid_phone");
     } finally {
       setBusy(false);
     }
@@ -307,7 +326,7 @@ export function ContactForm({
     <form onSubmit={save} className="stack form">
       <div className="chips" role="group" aria-label="Kind of contact">
         <button type="button" aria-pressed={kind === "person"} onClick={() => setKind("person")}>Person</button>
-        <button type="button" aria-pressed={kind === "organisation"} onClick={() => setKind("organisation")}>Organisation</button>
+        <button type="button" aria-pressed={kind === "organisation"} onClick={() => setKind("organisation")}>Company</button>
       </div>
       <label>
         Name
@@ -316,7 +335,7 @@ export function ContactForm({
       {phones.map((p, i) => (
         <label key={i}>
           {i === 0 ? "Phone" : `Phone ${i + 1}`}
-          <input type="tel" inputMode="tel" required={i === 0} value={p} onChange={(e) => setPhones(phones.map((x, j) => (j === i ? e.target.value : x)))} />
+          <input type="tel" inputMode="tel" value={p} onChange={(e) => setPhones(phones.map((x, j) => (j === i ? e.target.value : x)))} />
         </label>
       ))}
       <button type="button" className="link" onClick={() => setPhones([...phones, ""])}>+ Another phone number</button>
@@ -333,6 +352,7 @@ export function ContactForm({
         <input value={suburb} onChange={(e) => setSuburb(e.target.value)} />
       </label>
       <ErrorText>{error}</ErrorText>
+      {error && oddNumber && <button type="button" className="secondary" disabled={busy} onClick={() => save()}>Save it as it is</button>}
       <div className="row">
         <button type="button" className="secondary" onClick={onCancel ?? (() => navigate(forJob ? "/jobs/new" : "/people", { replace: true }))}>Cancel</button>
         <button disabled={busy}>{busy ? "Saving…" : "Save"}</button>

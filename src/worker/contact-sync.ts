@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { isSaPhone } from "../domain/phone";
 import { afterResponse, nextAttemptAt } from "./background";
 import { OutsideSystemError } from "./adapters";
 import type { AppContext, Deps } from "./app";
@@ -6,16 +7,12 @@ import { hasOutsideAccounts, type BusinessDb } from "./business";
 import { loadContacts, type Contact } from "./contacts";
 
 /**
- * One-way Contact pushes to outside systems, switched off since ADR 0006 (`contactPush`), with a visible status
- * and automatic retries. The app is the master: nothing is read back.
- *
- * - Bigin gets every new or changed Contact.
- * - Zoho Books gets a Contact only once a Quote or invoice needs it (or the
- *   Office sends it); after that, every change.
+ * One-way Contact pushes to Zoho Books, switched off since ADR 0009 (`contactPush`), with a visible status
+ * and automatic retries. The app is the master: nothing is read back. Zoho Books gets a Contact only once a
+ * Quote or invoice needs it (or the Office sends it); after that, every change. Nothing goes to Bigin (ADR 0015).
  */
 
-export type SyncSystem = "zoho_books" | "bigin";
-export const SYSTEMS: SyncSystem[] = ["zoho_books", "bigin"];
+export type SyncSystem = "zoho_books";
 
 export interface SyncStatus {
   status: "pending" | "ok" | "failed";
@@ -26,10 +23,9 @@ export interface SyncStatus {
   syncedAt: number | null;
 }
 
-/** As shown on a Contact: one entry per system, null if never sent there. */
+/** As shown on a Contact: null if never sent there. */
 export interface SyncStatuses {
   zohoBooks: SyncStatus | null;
-  bigin: SyncStatus | null;
 }
 
 type SyncRow = {
@@ -37,7 +33,6 @@ type SyncRow = {
   system: SyncSystem;
   external_id: string | null;
   external_person_id: string | null;
-  external_module: string | null;
   status: SyncStatus["status"];
   attempts: number;
   last_error: string | null;
@@ -50,7 +45,6 @@ type SyncRow = {
 interface Link {
   externalId: string;
   externalPersonId: string | null;
-  externalModule: string | null;
 }
 
 const toStatus = (r: SyncRow): SyncStatus => ({
@@ -62,46 +56,29 @@ const toStatus = (r: SyncRow): SyncStatus => ({
   syncedAt: r.synced_at,
 });
 
-/** Pushes one Contact to one system: update if linked, else link to a match, else create. */
-async function pushTo(system: SyncSystem, deps: Deps, c: Contact, link: Link | null): Promise<Link> {
-  if (system === "zoho_books") {
-    const contact = { appId: c.id, kind: c.kind, name: c.name, email: c.email, phones: c.phones, address: c.addresses[0] ?? null };
-    let ref;
-    if (link) {
-      ref = await deps.ledger.updateContact({ contactId: link.externalId, personId: link.externalPersonId }, contact);
-    } else {
-      const existing = await deps.ledger.findContact({ phones: c.phones, email: c.email });
-      ref = existing ? await deps.ledger.updateContact({ contactId: existing, personId: null }, contact) : await deps.ledger.createContact(contact);
-    }
-    return { externalId: ref.contactId, externalPersonId: ref.personId, externalModule: null };
-  }
-
-  const contact = { appId: c.id, kind: c.kind, name: c.name, email: c.email, phones: c.phones, suburb: c.addresses[0]?.suburb || null };
-  const module = c.kind === "person" ? "Contacts" : "Accounts";
-  let id;
-  if (link && link.externalModule === module) {
-    id = await deps.crm.updateContact(link.externalId, contact);
+/** Pushes one Contact to Zoho Books: update if linked, else link to a match, else create. */
+async function pushTo(deps: Deps, c: Contact, link: Link | null): Promise<Link> {
+  const phones = c.phones.filter(isSaPhone);
+  const contact = { appId: c.id, kind: c.kind, name: c.name, email: c.email, phones, address: c.addresses[0] ?? null };
+  let ref;
+  if (link) {
+    ref = await deps.ledger.updateContact({ contactId: link.externalId, personId: link.externalPersonId }, contact);
   } else {
-    // Never linked, or the Contact changed between person and organisation: Bigin keeps those in different modules.
-    const existing = await deps.crm.findContact(c.kind, { phones: c.phones, email: c.email });
-    id = existing ? await deps.crm.updateContact(existing, contact) : await deps.crm.createContact(contact);
+    const existing = await deps.ledger.findContact({ phones, email: c.email });
+    ref = existing ? await deps.ledger.updateContact({ contactId: existing, personId: null }, contact) : await deps.ledger.createContact(contact);
   }
-  return { externalId: id, externalPersonId: null, externalModule: module };
+  return { externalId: ref.contactId, externalPersonId: ref.personId };
 }
 
-const systemName: Record<SyncSystem, string> = { zoho_books: "Zoho Books", bigin: "Bigin" };
+const systemName: Record<SyncSystem, string> = { zoho_books: "Zoho Books" };
 
 async function syncRow(db: BusinessDb, contactId: string, system: SyncSystem) {
   return db.prepare("SELECT * FROM contact_sync WHERE contact_id = ? AND system = ?").bind(contactId, system).first<SyncRow>();
 }
 
 export async function syncStatuses(db: BusinessDb, contactId: string): Promise<SyncStatuses> {
-  const { results } = await db.prepare("SELECT * FROM contact_sync WHERE contact_id = ?").bind(contactId).all<SyncRow>();
-  const of = (s: SyncSystem) => {
-    const r = results.find((x) => x.system === s);
-    return r ? toStatus(r) : null;
-  };
-  return { zohoBooks: of("zoho_books"), bigin: of("bigin") };
+  const row = await syncRow(db, contactId, "zoho_books");
+  return { zohoBooks: row && toStatus(row) };
 }
 
 /**
@@ -113,17 +90,17 @@ export async function pushContact(db: BusinessDb, deps: Deps, system: SyncSystem
   const [contact] = await loadContacts(db, [contactId]);
   if (!contact) return null;
   const row = await syncRow(db, contactId, system);
-  const link = row?.external_id ? { externalId: row.external_id, externalPersonId: row.external_person_id, externalModule: row.external_module } : null;
+  const link = row?.external_id ? { externalId: row.external_id, externalPersonId: row.external_person_id } : null;
   try {
-    const l = await pushTo(system, deps, contact, link);
+    const l = await pushTo(deps, contact, link);
     await db
       .prepare(
-        `INSERT INTO contact_sync (contact_id, system, external_id, external_person_id, external_module, status, attempts, last_error, last_attempt_at, next_attempt_at, synced_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'ok', 0, NULL, ?6, NULL, ?6)
-         ON CONFLICT (contact_id, system) DO UPDATE SET external_id = ?3, external_person_id = ?4, external_module = ?5, status = 'ok', attempts = 0,
-           last_error = NULL, last_attempt_at = ?6, next_attempt_at = NULL, synced_at = ?6`,
+        `INSERT INTO contact_sync (contact_id, system, external_id, external_person_id, status, attempts, last_error, last_attempt_at, next_attempt_at, synced_at)
+         VALUES (?1, ?2, ?3, ?4, 'ok', 0, NULL, ?5, NULL, ?5)
+         ON CONFLICT (contact_id, system) DO UPDATE SET external_id = ?3, external_person_id = ?4, status = 'ok', attempts = 0,
+           last_error = NULL, last_attempt_at = ?5, next_attempt_at = NULL, synced_at = ?5`,
       )
-      .bind(contactId, system, l.externalId, l.externalPersonId, l.externalModule, now)
+      .bind(contactId, system, l.externalId, l.externalPersonId, now)
       .run();
   } catch (e) {
     const known = e instanceof OutsideSystemError;
@@ -145,36 +122,24 @@ export async function pushContact(db: BusinessDb, deps: Deps, system: SyncSystem
 }
 
 /**
- * After a Contact is created or edited: queue it for Bigin (always) and for
- * Zoho Books (only if it is already there), then push after the response.
+ * After a Contact is edited: queue it for Zoho Books if it is already there, then push after the response.
  * Does nothing while Contact pushes are switched off.
  */
 export async function contactSaved(c: Context<AppContext>, contactId: string) {
   const db = c.var.db;
   if (!c.var.deps.features.contactPush || !hasOutsideAccounts(db)) return;
   const now = c.var.deps.clock.now();
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO contact_sync (contact_id, system, status, next_attempt_at) VALUES (?1, 'bigin', 'pending', ?2)
-         ON CONFLICT (contact_id, system) DO UPDATE SET status = 'pending', next_attempt_at = ?2`,
-      )
-      .bind(contactId, now),
-    db.prepare("UPDATE contact_sync SET status = 'pending', next_attempt_at = ? WHERE contact_id = ? AND system = 'zoho_books'").bind(now, contactId),
-  ]);
-  const { results } = await db.prepare("SELECT system FROM contact_sync WHERE contact_id = ?").bind(contactId).all<{ system: SyncSystem }>();
+  const { meta } = await db.prepare("UPDATE contact_sync SET status = 'pending', next_attempt_at = ? WHERE contact_id = ? AND system = 'zoho_books'").bind(now, contactId).run();
   const deps = c.var.deps;
-  await afterResponse(c, async () => {
-    for (const r of results) await pushContact(db, deps, r.system, contactId, now);
-  });
+  if (meta.changes > 0) await afterResponse(c, () => pushContact(db, deps, "zoho_books", contactId, now));
 }
 
-/** Retries pushes that are due, in any system. Run on a schedule. */
+/** Retries pushes that are due. Run on a schedule. */
 export async function retryDuePushes(db: BusinessDb, deps: Deps, now: number, limit = 20) {
   const { results } = await db
     .prepare(
       `SELECT s.contact_id, s.system FROM contact_sync s JOIN contact c ON c.id = s.contact_id
-       WHERE c.business_id = :business AND s.status != 'ok' AND s.next_attempt_at IS NOT NULL AND s.next_attempt_at <= ? ORDER BY s.next_attempt_at LIMIT ?`,
+       WHERE c.business_id = :business AND s.system = 'zoho_books' AND s.status != 'ok' AND s.next_attempt_at IS NOT NULL AND s.next_attempt_at <= ? ORDER BY s.next_attempt_at LIMIT ?`,
     )
     .bind(now, limit)
     .all<{ contact_id: string; system: SyncSystem }>();

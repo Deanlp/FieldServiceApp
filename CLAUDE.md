@@ -18,6 +18,8 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - Every screen has its own address and starts with `Page` (ADR 0014). Add it to the lists in `src/web/main.tsx`, link to it with `Link`, and add it to `test/browser/screens.test.ts`.
 - Colours are set once, at the top of `src/web/styles.css`. Read data with `useLoad`, confirm with `say("Saved")`, and word errors with `explain`, all in `src/web/ui.tsx`.
 - On screen, write in sentence case with the words of the agreed screens: "New job", "Billing contact", "Planner", "People".
+- Bigin is only read (ADR 0015). Never add a call that writes to it, and never edit a contact that has a row in `contact_bigin`, except in `src/worker/bigin-copy.ts`.
+- A phone number may be one that isn't valid, kept as typed. Check with `isSaPhone` before calling, messaging or matching, and show it with `PhoneLine`.
 - A new route goes in the lists in `test/server/businesses.test.ts`, which fails until it is there.
 - D1 accepts at most 100 bound values in a query. For a list of ids, use `selectByIds` in `src/worker/by-ids.ts`.
 

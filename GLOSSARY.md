@@ -69,7 +69,7 @@ A company that uses the app, with its own people, contacts, jobs, pick-lists and
 _Avoid_: Tenant, account, organisation
 
 **Contact**:
-Any person or organisation the business deals with. A **Contact** can play the role of **Customer** or **Payer** on a **Job**. A **Partner** is not a **Contact**. On screen, an organisation is a "Company". A person can belong to a company, or stand alone.
+Any person or organisation the business deals with. A **Contact** can play the role of **Customer** or **Payer** on a **Job**. A **Partner** is not a **Contact**. On screen, an organisation is a "Company". A person can belong to a company, or stand alone. One that was copied from Bigin is changed in Bigin until the switch (ADR 0015).
 _Avoid_: Client, account
 
 **Customer**:

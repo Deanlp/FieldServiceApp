@@ -146,6 +146,7 @@ main section.next button.link, main section.next > p .muted { color: var(--fg); 
 dl { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 10px 16px; align-items: baseline; }
 dt { color: var(--muted); }
 dd { overflow-wrap: anywhere; }
+.pair { display: contents; }
 .card { border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
 .notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 .note, .warning { background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 12px; display: grid; gap: 6px; justify-items: start; }
@@ -153,8 +154,12 @@ dd { overflow-wrap: anywhere; }
 .note.bad { background: var(--hot-bg); color: var(--hot); gap: 12px; }
 .note a { color: inherit; }
 .note ul { margin: 0; padding-left: 20px; }
+.card ul { margin: 0; padding-left: 20px; overflow-wrap: anywhere; }
+details.card { padding: 0 16px; }
+details.card > summary { border-top: 0; padding: 8px 0; }
+details.card[open] { padding-bottom: 16px; }
 summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; font-size: 18px; cursor: pointer; border-top: 1px solid var(--border); padding-top: 8px; }
-summary::before { content: "›"; width: 20px; color: var(--muted); }
+summary::before { content: "›"; flex: none; width: 20px; color: var(--muted); }
 details[open] > summary::before { transform: rotate(90deg); transform-origin: 4px 60%; }
 .timeline { list-style: none; margin: 8px 0 0; padding: 0 0 0 14px; border-left: 2px solid var(--border); display: grid; gap: 12px; }
 

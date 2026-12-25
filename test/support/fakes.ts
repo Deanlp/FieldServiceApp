@@ -1,4 +1,5 @@
-import { CrmError, DistanceError, LedgerError, type Adapters, type CrmContact, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
+import { CrmError, DistanceError, LedgerError, type Adapters, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
+import type { BiginModule, BiginRecord } from "../../src/domain/bigin-record";
 import { FEATURES, type Features } from "../../src/domain/features";
 import type { Deps } from "../../src/worker/app";
 
@@ -41,23 +42,29 @@ export function fakeAdapters(features: Partial<Features> = {}) {
   };
   const failures: LedgerError[] = [];
 
-  // Bigin: an in-memory CRM, the same way. Records are keyed by id; `module` says where each lives.
-  type CrmCall = { op: "find" | "create" | "update"; recordId?: string; contact?: CrmContact };
+  // Bigin: records as its API gives them, a page at a time and the newest change first. `crmCalls` records every page asked for.
+  type CrmCall = { module: BiginModule; since: number | null; token: string | null };
   const crmCalls: CrmCall[] = [];
-  const crmRecords = new Map<string, CrmContact & { module: "Contacts" | "Accounts" }>();
+  const crmRecords: Record<BiginModule, Map<string, BiginRecord>> = { Accounts: new Map(), Contacts: new Map() };
   const crmFailures: CrmError[] = [];
-  const moduleOf = (kind: CrmContact["kind"]) => (kind === "person" ? "Contacts" : "Accounts");
   let nextCrmId = 1;
+  const iso = (ms: number) => new Date(ms).toISOString();
   const bigin = {
-    records: crmRecords,
+    pageSize: 200,
+    /** Null: the way to the next page never runs out. */
+    tokenDays: 1 as number | null,
     failNext(count = 1, { retryable = true, message = "Bigin: Internal server error (INTERNAL_ERROR)" } = {}) {
       crmFailures.push(...Array.from({ length: count }, () => new CrmError(message, retryable)));
     },
-    /** Puts a record straight into Bigin, as if someone had created it there. */
-    seed(contact: CrmContact) {
-      const id = `b${nextCrmId++}`;
-      crmRecords.set(id, { ...contact, module: moduleOf(contact.kind) });
+    /** Somebody adds a record in Bigin. */
+    add(module: BiginModule, fields: Record<string, unknown>) {
+      const id = `b${String(nextCrmId++).padStart(5, "0")}`;
+      crmRecords[module].set(id, { id, Modified_Time: iso(now), ...fields });
       return id;
+    },
+    /** Somebody changes a record in Bigin. */
+    change(module: BiginModule, id: string, fields: Record<string, unknown>) {
+      crmRecords[module].set(id, { ...crmRecords[module].get(id)!, Modified_Time: iso(now), ...fields });
     },
   };
   const crmMaybeFail = () => {
@@ -114,33 +121,18 @@ export function fakeAdapters(features: Partial<Features> = {}) {
       },
     },
     crm: {
-      async findContact(kind, { phones, email }) {
-        crmCalls.push({ op: "find" });
+      ready: true,
+      async page(module, { since, token }) {
+        crmCalls.push({ module, since, token });
         crmMaybeFail();
-        for (const [id, r] of crmRecords) {
-          if (r.module !== moduleOf(kind)) continue;
-          if (r.phones.some((p) => phones.includes(p)) || (email && r.email === email)) return id;
-        }
-        return null;
-      },
-      async createContact(contact) {
-        crmCalls.push({ op: "create", contact });
-        crmMaybeFail();
-        // Upsert on the app's id, like the real adapter.
-        for (const [id, r] of crmRecords) {
-          if (r.appId === contact.appId && r.module === moduleOf(contact.kind)) {
-            crmRecords.set(id, { ...contact, module: r.module });
-            return id;
-          }
-        }
-        return bigin.seed(contact);
-      },
-      async updateContact(recordId, contact) {
-        crmCalls.push({ op: "update", recordId, contact });
-        crmMaybeFail();
-        if (!crmRecords.has(recordId)) return bigin.seed(contact); // deleted in Bigin: created again
-        crmRecords.set(recordId, { ...contact, module: moduleOf(contact.kind) });
-        return recordId;
+        const time = (r: BiginRecord) => Date.parse(String(r.Modified_Time));
+        const all = [...crmRecords[module].values()].filter((r) => since === null || time(r) >= since).sort((x, y) => time(y) - time(x) || x.id.localeCompare(y.id));
+        const from = Number(token ?? 0);
+        const to = from + bigin.pageSize;
+        return {
+          records: all.slice(from, to),
+          next: to < all.length ? { token: String(to), expiresAt: bigin.tokenDays === null ? null : now + bigin.tokenDays * 86_400_000 } : null,
+        };
       },
     },
     distance: {
