@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
-import { isSaPhone } from "../domain/phone";
+import { displayPhone, isPhone } from "../domain/phone";
 import { api, ApiError } from "./api";
 import { ContactJobs } from "./Jobs";
 import { Link, navigate, setQuery, useAddress } from "./router";
@@ -40,16 +40,9 @@ interface Warning {
   contactName: string;
 }
 
-/** "+27821234567" -> "082 123 4567". A number that isn't valid shows as it was typed. */
-export const displayPhone = (phone: string) => {
-  if (!isSaPhone(phone)) return phone;
-  const n = `0${phone.slice(3)}`;
-  return `${n.slice(0, 3)} ${n.slice(3, 6)} ${n.slice(6)}`;
-};
-
 /** A number to call, or one that somebody has to look at first. */
 export const PhoneLine = ({ phone }: { phone: string }) =>
-  isSaPhone(phone) ? <a href={`tel:${phone}`} className="big-link">{displayPhone(phone)}</a> : <p>{phone} <Pill tone="warn">Check this number</Pill></p>;
+  isPhone(phone) ? <a href={`tel:${phone}`} className="big-link">{displayPhone(phone)}</a> : <p>{phone} <Pill tone="warn">Check this number</Pill></p>;
 
 /** Find a contact, at /people. With `forJob`, at /jobs/new: who is the new job for? */
 export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
@@ -263,7 +256,7 @@ function WarningList({ warnings }: { warnings: Warning[] }) {
 }
 
 const ERRORS: Record<string, string> = {
-  invalid_phone: "One of the phone numbers isn't a valid South African number. Check it, or save it as it is.",
+  invalid_phone: "One of the phone numbers isn't valid. Check it, or save it as it is. A number from another country starts with + and the country code.",
   invalid_email: "That email address doesn't look right.",
   kind_and_name_required: "Enter a name.",
   change_in_bigin: "This contact comes from Bigin. Change it there.",
@@ -286,7 +279,7 @@ export function ContactForm({
   const initial: Details & { id?: string } = given ?? { ...EMPTY, phones: query.get("phone") ? [query.get("phone")!] : [] };
   const [kind, setKind] = useState(initial.kind);
   const [name, setName] = useState(initial.name);
-  const [phones, setPhones] = useState(initial.phones.length ? initial.phones.map((p) => (p.startsWith("+27") ? displayPhone(p) : p)) : [""]);
+  const [phones, setPhones] = useState(initial.phones.length ? initial.phones.map(displayPhone) : [""]);
   const [email, setEmail] = useState(initial.email ?? "");
   const [line, setLine] = useState(initial.addresses[0]?.line ?? "");
   const [suburb, setSuburb] = useState(initial.addresses[0]?.suburb ?? "");

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { isSaPhone, nationalForm, normaliseSaPhone, searchDigits } from "../domain/phone";
+import { isPhone, isSaPhone, nationalForm, normalisePhone, searchDigits } from "../domain/phone";
 import type { AppContext } from "./app";
 import { normaliseEmail, requireRole } from "./auth";
 import type { BusinessDb } from "./business";
@@ -53,7 +53,7 @@ function parseInput(raw: unknown): ContactInput {
   const phones: string[] = [];
   for (const p of phonesIn) {
     // A number from another country, or an old one, is saved once somebody has said that it is meant to be like that.
-    const phone = normaliseSaPhone(p) ?? (b.keepNumbers === true && p.length <= 50 ? p.trim() : null);
+    const phone = normalisePhone(p) ?? (b.keepNumbers === true && p.length <= 50 ? p.trim() : null);
     if (!phone) throw new InvalidInput({ error: "invalid_phone", value: p });
     if (!phones.includes(phone)) phones.push(phone);
   }
@@ -98,7 +98,7 @@ export async function loadContacts(db: BusinessDb, ids: string[]): Promise<Conta
 
 async function duplicateWarnings(db: BusinessDb, input: ContactInput, selfId: string): Promise<DuplicateWarning[]> {
   const warnings: DuplicateWarning[] = [];
-  for (const phone of input.phones.filter(isSaPhone)) {
+  for (const phone of input.phones.filter(isPhone)) {
     const other = await db
       .prepare("SELECT c.id, c.name FROM contact_phone p JOIN contact c ON c.id = p.contact_id WHERE p.e164 = ? AND c.id != ? AND c.business_id = :business LIMIT 1")
       .bind(phone, selfId)
@@ -117,8 +117,8 @@ async function duplicateWarnings(db: BusinessDb, input: ContactInput, selfId: st
 
 /** How a number is kept: a valid one in +27 form, any other as it was typed. Both can be searched by their digits. */
 export function phoneRow(phone: string): { e164: string | null; asTyped: string | null; national: string } {
-  const e164 = normaliseSaPhone(phone);
-  return e164 ? { e164, asTyped: null, national: nationalForm(e164) } : { e164: null, asTyped: phone, national: searchDigits(phone) };
+  const e164 = normalisePhone(phone);
+  return e164 ? { e164, asTyped: null, national: isSaPhone(e164) ? nationalForm(e164) : searchDigits(e164) } : { e164: null, asTyped: phone, national: searchDigits(phone) };
 }
 
 function writeStatements(db: BusinessDb, id: string, input: ContactInput): D1PreparedStatement[] {

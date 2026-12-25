@@ -42,7 +42,7 @@ describe("creating a contact", () => {
     expect(res.body.contact).toMatchObject({ kind: "organisation", phones: ["+27215550101"], email: null });
   });
 
-  it.each(["123", "082 123 456", "+44 20 7946 0958", "abc"])("rejects %s as an SA phone number", async (phone) => {
+  it.each(["123", "082 123 456", "44 20 7946 0958", "+44 20", "abc"])("rejects %s as a phone number", async (phone) => {
     const { create } = await office();
 
     const res = await create({ ...person, phones: [phone] });
@@ -58,14 +58,23 @@ describe("creating a contact", () => {
     expect([res.status, res.body.contact.phones]).toEqual([201, []]);
   });
 
-  it("keeps a number that isn't a South African one as it was typed, once somebody says so, and finds it", async () => {
+  it("takes a number from another country with its code, finds it, and knows it again however it is typed", async () => {
+    const { create, search } = await office();
+    const { contact } = (await create({ ...person, phones: ["+44 (0)20 7946 0958"] })).body;
+    expect(contact.phones).toEqual(["+442079460958"]);
+    for (const q of ["7946 0958", "+44 20 7946", "0044 20 7946"]) expect([q, (await search(q)).map((c: any) => c.id)]).toEqual([q, [contact.id]]);
+    const { warnings } = (await create({ kind: "person", name: "Other", phones: ["0044 20 7946 0958"] })).body;
+    expect(warnings).toEqual([expect.objectContaining({ field: "phone", value: "+442079460958", contactId: contact.id })]);
+  });
+
+  it("keeps a number that isn't valid as it was typed, once somebody says so, and finds it", async () => {
     const { h, cookie, create, search } = await office();
-    const phones = ["+44 20 7946 0958", "082 123 4567"];
+    const phones = ["20 7946 0958", "082 123 4567"];
     const { contact } = (await create({ ...person, phones, keepNumbers: true })).body;
-    expect(contact.phones).toEqual(["+44 20 7946 0958", "+27821234567"]);
+    expect(contact.phones).toEqual(["20 7946 0958", "+27821234567"]);
     expect((await search("7946 0958")).map((c: any) => c.id)).toEqual([contact.id]);
     // It is asked again at the next change, and never counts as somebody else's number.
-    expect((await h.call("PATCH", `/api/contacts/${contact.id}`, { ...person, phones }, cookie)).body).toEqual({ error: "invalid_phone", value: "+44 20 7946 0958" });
+    expect((await h.call("PATCH", `/api/contacts/${contact.id}`, { ...person, phones }, cookie)).body).toEqual({ error: "invalid_phone", value: "20 7946 0958" });
     expect((await create({ kind: "person", name: "Other", phones: [phones[0]], keepNumbers: true })).body.warnings).toEqual([]);
     expect((await create({ ...person, phones: ["1".repeat(51)], keepNumbers: true })).body.error).toBe("invalid_phone");
   });

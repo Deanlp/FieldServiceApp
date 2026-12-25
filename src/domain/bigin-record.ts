@@ -1,4 +1,4 @@
-import { normaliseSaPhone } from "./phone";
+import { normalisePhone } from "./phone";
 
 /** Bigin's two modules that hold contacts. Its screens call Accounts "Companies". */
 export type ContactModule = "Accounts" | "Contacts";
@@ -47,9 +47,9 @@ export const line = (v: unknown) => plain(v).replace(/\s+/g, " ").replace(/^[\s,
 /** One field may hold two numbers, "082 123 4567 / 021 555 0101". They are split only when every part is a valid number. */
 function numbersIn(text: string): string[] {
   if (!text) return [];
-  const whole = normaliseSaPhone(text);
+  const whole = normalisePhone(text);
   if (whole) return [whole];
-  const parts = text.split(/[/,;&|]|\bor\b/i).map((p) => normaliseSaPhone(p.trim()));
+  const parts = text.split(/[/,;&|]|\bor\b/i).map((p) => normalisePhone(p.trim()));
   return parts.every((p) => p !== null) ? (parts as string[]) : [text];
 }
 

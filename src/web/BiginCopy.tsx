@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
-import { displayPhone } from "./Contacts";
+import { displayPhone } from "../domain/phone";
 import { Link } from "./router";
 import { dayLabel } from "./Schedule";
 import { ErrorText, explain, Page, useLoad } from "./ui";
@@ -151,7 +151,7 @@ export function BiginCopy() {
             rows={report.shared}
             line={(r) => (
               <>
-                {r.value.startsWith("+27") ? displayPhone(r.value) : r.value}:{" "}
+                {displayPhone(r.value)}:{" "}
                 {r.people.map((p, i) => <span key={i}>{i > 0 && ", "}{p.contactId ? <Link to={`/people/${p.contactId}`}>{p.name}</Link> : p.name}</span>)}
                 {r.more > 0 && ` and ${r.more} more`}
               </>

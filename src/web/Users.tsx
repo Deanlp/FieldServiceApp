@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { displayPhone } from "./Contacts";
+import { displayPhone } from "../domain/phone";
 import { api, roleName, type User } from "./api";
 import { ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
 

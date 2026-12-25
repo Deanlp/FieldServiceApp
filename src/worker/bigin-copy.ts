@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { copiedContact, type BiginModule, type BiginRecord, type ContactModule, type CopiedContact } from "../domain/bigin-record";
-import { isSaPhone } from "../domain/phone";
+import { isPhone } from "../domain/phone";
 import { OutsideSystemError, type BiginPage, type Crm } from "./adapters";
 import type { AppContext, Clock } from "./app";
 import { requireOwner } from "./auth";
@@ -251,7 +251,7 @@ async function planContacts(db: BusinessDb, trial: boolean, module: ContactModul
       r.name = r.email ?? r.phones[0] ?? "No name";
       note("no_name", "");
     }
-    const wrong = r.phones.filter((p) => !isSaPhone(p));
+    const wrong = r.phones.filter((p) => !isPhone(p));
     if (wrong.length > 0) note("check_number", wrong.join(", "));
 
     const hash = await sha256Hex(JSON.stringify(r));
@@ -284,7 +284,7 @@ async function planContacts(db: BusinessDb, trial: boolean, module: ContactModul
 
 function rememberSeen(db: BusinessDb, module: ContactModule, read: CopiedContact[]): D1PreparedStatement[] {
   const rows = read.flatMap(({ biginId, name, phones, email }) =>
-    [`id:${biginId}`, ...phones.filter(isSaPhone).map((p) => `phone:${p}`), ...(email ? [`email:${email}`] : [])].map((key) => ({ key, biginId, name })),
+    [`id:${biginId}`, ...phones.filter(isPhone).map((p) => `phone:${p}`), ...(email ? [`email:${email}`] : [])].map((key) => ({ key, biginId, name })),
   );
   return [...inGroups(rows)].map((group) =>
     db

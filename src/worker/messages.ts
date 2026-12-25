@@ -3,7 +3,7 @@ import { technicianWords } from "../domain/bigin-job";
 import { clientMessage, greetingName, MAX_MESSAGE, recipients, suggestedMessage, type MessageJob, type Role } from "../domain/client-messages";
 import type { ClosingReason, JobStatus } from "../domain/job-lifecycle";
 import { MESSAGE_KINDS, messageKind, type MessageKey } from "../domain/message-wording";
-import { isSaPhone } from "../domain/phone";
+import { isPhone } from "../domain/phone";
 import { numberToMessage } from "../domain/whatsapp";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
@@ -127,7 +127,7 @@ async function note(c: Ctx, jobId: string, keys: readonly MessageKey[]) {
   if (text.length > MAX_MESSAGE) return c.json({ error: "text_too_long" }, 400);
   const to = (await loadFacts(db, jobId)).people.find((p) => p.role === b.to);
   if (!to) return c.json({ error: "unknown_recipient" }, 400);
-  if (to.phone === null || !isSaPhone(to.phone)) return c.json({ error: "check_number" }, 400);
+  if (to.phone === null || !isPhone(to.phone)) return c.json({ error: "check_number" }, 400);
   await db
     .prepare("INSERT INTO client_message (id, business_id, job_id, kind, contact_id, to_name, to_phone, text, opened_at, opened_by) VALUES (?, :business, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(crypto.randomUUID(), jobId, kind.key, to.id, to.name, to.phone, text, c.var.deps.clock.now(), c.var.user.id)
