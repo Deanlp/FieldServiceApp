@@ -246,6 +246,13 @@ describe("changing a Job", () => {
     expect(JSON.stringify(results)).not.toMatch(/4417|5528|6639/);
   });
 
+  it("doesn't say that it changed a Job that somebody closed in the same moment", async () => {
+    const { job, patch, history, post } = await made();
+    const [changed, closed] = await Promise.all([patch({ reportedFault: "Trips the power" }), post(`/api/jobs/${job.id}/transition`, { to: "Closed", reason: "Repaired" })]);
+    expect(closed.status).toBe(200);
+    expect(await history()).toHaveLength(changed.status === 200 ? 1 : 0);
+  });
+
   it("refuses a closed Job, one that isn't there, and a Technician", async () => {
     const { h, cookie, job, patch, post } = await made();
     await h.call("POST", "/api/users", { name: "Tech", email: "tech@example.co.za", role: "technician" }, cookie);

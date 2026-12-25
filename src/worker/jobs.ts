@@ -402,7 +402,7 @@ export function jobRoutes() {
 
     const [update] = await db.batch([
       db.prepare(`UPDATE job SET ${names.map((n) => `${n} = ?`).join(", ")} WHERE id = ? AND status != 'Closed' AND business_id = :business`).bind(...Object.values(columns), id),
-      ...(lines.length ? [jobNote(c, id, "edit", lines.join("\n"))] : []),
+      ...(lines.length ? [jobNote(c, id, "edit", lines.join("\n"), "changes() > 0")] : []),
     ]);
     if ((update?.meta.changes ?? 0) === 0) return c.json({ error: "conflict" }, 409);
     // With travel km switched on, the Visits' km are worked out again, unless somebody typed them in.
@@ -605,10 +605,11 @@ export async function applyJobEvent(c: Ctx, id: string, event: JobEvent, note: s
   return { ok: true };
 }
 
-const jobNote = (c: Ctx, jobId: string, kind: string, note: string) =>
+/** With `when`, the note is written only if the change just before it in the same batch went through. */
+const jobNote = (c: Ctx, jobId: string, kind: string, note: string, when: "changes() > 0" | "1" = "1") =>
   c.var.db
     .prepare(
-      "INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, note, kind) SELECT ?, ?, ?, ?, status, status, ?, ? FROM job WHERE id = ? AND business_id = :business",
+      `INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, note, kind) SELECT ?, ?, ?, ?, status, status, ?, ? FROM job WHERE id = ? AND ${when} AND business_id = :business`,
     )
     .bind(crypto.randomUUID(), jobId, c.var.deps.clock.now(), c.var.user.id, note, kind, jobId);
 
