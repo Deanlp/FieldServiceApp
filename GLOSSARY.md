@@ -4,14 +4,16 @@ The job-management app for Happy Home Appliance Repairs (Pty) Ltd, a SMEG-author
 
 ## Language
 
+Code uses the bold names below. Where a screen uses another word, the entry says which.
+
 ### Work
 
 **Job**:
-One repair of one appliance for one **Customer**, from booking until it is completed and handed to the ledger for invoicing or claiming. Every **Job** is either a **Warranty Job** or a **Private Job**.
+One repair of one appliance for one **Customer**, at one address, from the first contact until it is closed. Every **Job** is either a **Warranty Job** or a **Private Job**.
 _Avoid_: Ticket, work order, case
 
 **Warranty Job**:
-A **Job** covered by SMEG's manufacturer warranty, paid by SMEG through the monthly **Warranty Claim** rather than by invoice.
+A **Job** covered by SMEG's manufacturer warranty, paid by SMEG through the monthly **Warranty Claim** rather than by invoice. When finished, it waits in one status until it is in the claim (ADR 0008).
 _Avoid_: Guarantee job, in-warranty
 
 **Private Job**:
@@ -19,25 +21,47 @@ A **Job** not covered by SMEG warranty, invoiced to its **Payer**.
 _Avoid_: Out-of-warranty job, COD job, cash job
 
 **Visit**:
-A single trip by a **Technician** to the **Customer** as part of a **Job**. A **Job** has one or more **Visits** (e.g. diagnosis, then a return visit to fit parts).
+A single trip by a **Technician** to the **Customer** as part of a **Job**. A **Job** has one or more **Visits** (e.g. diagnosis, then a return visit to fit parts). It has a day and a place in the driving order, and no time (ADR 0007).
 _Avoid_: Call-out, appointment, booking
 
 **Quote**:
-The priced proposal for a **Private Job**, which the **Payer** must approve before parts are ordered. Held in the ledger as an estimate.
+The priced proposal for a **Private Job**, which the **Payer** must approve before parts are ordered. Made by hand in Zoho Books (ADR 0009).
 _Avoid_: Estimate, proposal
+
+**Fee before the visit**:
+The assessment fee that has to be paid before the first **Visit** is booked. Only for a **Job** that the client pays for: partner jobs and **Warranty Jobs** are booked straight away.
+_Avoid_: Call-out fee, deposit
+
+**To-do**:
+Something one person has to do, with an optional date and an optional **Job**.
+_Avoid_: Task, reminder
+
+**Gate code**:
+What the **Technician** needs to get in at the address. Wiped when the **Job** closes, and never put in a **Client message**.
+_Avoid_: Access code, security code
+
+### Photos
+
+**Rating plate photo**:
+The photo of the label with the appliance's model and serial number. It has its own place at the top of a **Job**.
+_Avoid_: Serial photo, sticker photo
+
+**Release form photo**:
+The photo of the signed release form that some **Partners** ask for. It has its own place at the top of a **Job**, shown only for those partners.
+_Avoid_: Sign-off, job card
 
 ### People and organisations
 
 **Contact**:
-Any person or organisation the business deals with. A **Contact** can play the role of **Customer**, **Payer** or **Partner** on a **Job**.
+Any person or organisation the business deals with. A **Contact** can play the role of **Customer**, **Payer** or **Partner** on a **Job**. On screen, an organisation is a "Company". A person can belong to a company, or stand alone.
 _Avoid_: Client, account
 
 **Customer**:
-The person at the address where the appliance is, who we deal with on site. Often the owner, but may be a tenant.
+The person at the address where the appliance is, who we deal with on site. Often the owner, but may be a tenant. On screen: "At the address".
 _Avoid_: Client, end user, occupant
 
 **Payer**:
-The **Contact** invoiced for a **Private Job**. Defaults to the **Customer**, but may be a property owner, a managing agent, or the **Job's** own **Partner**.
+The **Contact** who gets the quote and the invoice. On screen: "Billing contact". Defaults to the **Customer**, but may be a property owner, a managing agent, or the **Job's** own **Partner**.
 _Avoid_: Bill-to, account holder, debtor
 
 **Partner**:
@@ -49,7 +73,7 @@ A Happy Home employee who carries out **Visits**.
 _Avoid_: Tech, engineer, field agent
 
 **Office**:
-The Happy Home staff (owner and admin) who create **Jobs**, schedule **Visits**, and manage **Partners** from a desktop.
+The Happy Home staff (owner and admin) who create **Jobs**, schedule **Visits**, and deal with **Partners**, mostly from a desktop.
 _Avoid_: Dispatcher, back office
 
 ### Leads and references
@@ -63,21 +87,17 @@ The **Payer's** own number for the **Job** (work order or PO number), quoted on 
 _Avoid_: PO, order number
 
 **Partner Reference**:
-The **Partner's** own number for the **Job** (e.g. a Hirsch's ticket or SMEG intervention number), quoted in **Partner Updates**.
+The **Partner's** own number for the **Job** (e.g. a Hirsch's ticket or SMEG intervention number).
 _Avoid_: Partner ticket, external ID
 
 ### Money
 
 **Warranty Claim**:
-The monthly cover sheet sent to SMEG listing the completed, payable **Warranty Jobs** in a **Claim Period**.
+The monthly claim to SMEG for the finished **Warranty Jobs**. Made outside the app.
 _Avoid_: SMEG invoice, claim form, coversheet
-
-**Claim Period**:
-The window a **Warranty Claim** covers: the 6th of the previous month to the 5th of the current month.
-_Avoid_: Claim month, billing cycle
 
 ### Communication
 
-**Partner Update**:
-A progress message about a **Job** sent to its **Partner**. Drafted by the app when the **Job** changes status, and always reviewed and sent by the **Office**.
-_Avoid_: Partner notification, status report
+**Client message**:
+A ready-written message about a **Job** that a person checks and sends from their own WhatsApp. There are seven, from "Job received" to "Job finished" (#41).
+_Avoid_: Notification, template

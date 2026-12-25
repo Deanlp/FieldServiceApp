@@ -1,5 +1,7 @@
 # The app is the master for Contacts; Bigin and Zoho Books receive one-way pushes
 
+> Partly superseded by ADR 0006 on 25 December 2026. Bigin does not stay, and nothing is pushed to Bigin or Zoho Books. The app is still the master for **Contacts** after the switch.
+
 **Contacts** are created and edited only in the app. The app pushes each new or changed **Contact** one way to Bigin, which stays in use for leads and marketing, and to Zoho Books when a **Quote** or invoice needs it. Neither system's edits are pulled back. Bigin stops tracking **Jobs**: that moves to the app.
 
 ## Considered Options
