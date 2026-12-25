@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { afterResponse, nextAttemptAt } from "./background";
 import { OutsideSystemError } from "./adapters";
 import type { AppContext, Deps } from "./app";
+import { hasOutsideAccounts, type BusinessDb } from "./business";
 import { loadContacts, type Contact } from "./contacts";
 
 /**
@@ -90,11 +91,11 @@ async function pushTo(system: SyncSystem, deps: Deps, c: Contact, link: Link | n
 
 const systemName: Record<SyncSystem, string> = { zoho_books: "Zoho Books", bigin: "Bigin" };
 
-async function syncRow(db: D1Database, contactId: string, system: SyncSystem) {
+async function syncRow(db: BusinessDb, contactId: string, system: SyncSystem) {
   return db.prepare("SELECT * FROM contact_sync WHERE contact_id = ? AND system = ?").bind(contactId, system).first<SyncRow>();
 }
 
-export async function syncStatuses(db: D1Database, contactId: string): Promise<SyncStatuses> {
+export async function syncStatuses(db: BusinessDb, contactId: string): Promise<SyncStatuses> {
   const { results } = await db.prepare("SELECT * FROM contact_sync WHERE contact_id = ?").bind(contactId).all<SyncRow>();
   const of = (s: SyncSystem) => {
     const r = results.find((x) => x.system === s);
@@ -108,7 +109,7 @@ export async function syncStatuses(db: D1Database, contactId: string): Promise<S
  * the failure is recorded on the Contact and a retry scheduled when worth it.
  * Quotes and invoices call this for Zoho Books before they need the Payer there.
  */
-export async function pushContact(db: D1Database, deps: Deps, system: SyncSystem, contactId: string, now: number): Promise<SyncStatus | null> {
+export async function pushContact(db: BusinessDb, deps: Deps, system: SyncSystem, contactId: string, now: number): Promise<SyncStatus | null> {
   const [contact] = await loadContacts(db, [contactId]);
   if (!contact) return null;
   const row = await syncRow(db, contactId, system);
@@ -149,8 +150,8 @@ export async function pushContact(db: D1Database, deps: Deps, system: SyncSystem
  * Does nothing while Contact pushes are switched off.
  */
 export async function contactSaved(c: Context<AppContext>, contactId: string) {
-  if (!c.var.deps.features.contactPush) return;
-  const db = c.env.DB;
+  const db = c.var.db;
+  if (!c.var.deps.features.contactPush || !hasOutsideAccounts(db)) return;
   const now = c.var.deps.clock.now();
   await db.batch([
     db
@@ -169,9 +170,12 @@ export async function contactSaved(c: Context<AppContext>, contactId: string) {
 }
 
 /** Retries pushes that are due, in any system. Run on a schedule. */
-export async function retryDuePushes(db: D1Database, deps: Deps, now: number, limit = 20) {
+export async function retryDuePushes(db: BusinessDb, deps: Deps, now: number, limit = 20) {
   const { results } = await db
-    .prepare("SELECT contact_id, system FROM contact_sync WHERE status != 'ok' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ? ORDER BY next_attempt_at LIMIT ?")
+    .prepare(
+      `SELECT s.contact_id, s.system FROM contact_sync s JOIN contact c ON c.id = s.contact_id
+       WHERE c.business_id = :business AND s.status != 'ok' AND s.next_attempt_at IS NOT NULL AND s.next_attempt_at <= ? ORDER BY s.next_attempt_at LIMIT ?`,
+    )
     .bind(now, limit)
     .all<{ contact_id: string; system: SyncSystem }>();
   for (const r of results) await pushContact(db, deps, r.system, r.contact_id, now);

@@ -5,13 +5,13 @@ import { harness } from "../support/auth";
 import { fakeAdapters } from "../support/fakes";
 
 describe("health", () => {
-  it("reports the app name stored in the database", async () => {
+  it("answers when it can read the database", async () => {
     const app = createApp(fakeAdapters());
 
     const res = await app.fetch(new Request("https://app.test/api/health"), env);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, appName: "Happy Home Field Service" });
+    expect(await res.json()).toEqual({ ok: true });
   });
 });
 

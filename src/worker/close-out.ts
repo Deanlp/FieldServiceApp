@@ -1,3 +1,4 @@
+import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import type { Stamp } from "./visits";
 
@@ -22,16 +23,16 @@ export interface CloseOut {
  * What was recorded on each Visit: work notes, parts used and needed, and photo ids.
  * Prices are included only when `withPrices` is set (Office views).
  */
-export async function closeOutsFor(db: D1Database, visitIds: string[], { withPrices = false } = {}): Promise<Map<string, CloseOut>> {
+export async function closeOutsFor(db: BusinessDb, visitIds: string[], { withPrices = false } = {}): Promise<Map<string, CloseOut>> {
   const out = new Map<string, CloseOut>(visitIds.map((id) => [id, { workNotes: null, partsUsed: [], partsNeeded: [], photos: [] }]));
   if (visitIds.length === 0) return out;
   type PartRow = { visit_id: string; kind: "used" | "needed"; part_number: string; description: string; quantity: number; item_id: string | null; unit_price: number | null };
   const [notes, parts, photos] = await selectByIds<[{ id: string; work_notes: string | null }[], PartRow[], { id: string; visit_id: string }[]]>(
     db,
     visitIds,
-    "SELECT id, work_notes FROM visit WHERE id IN (:ids)",
-    "SELECT visit_id, kind, part_number, description, quantity, item_id, unit_price FROM visit_part WHERE visit_id IN (:ids) ORDER BY kind, position",
-    "SELECT id, visit_id FROM visit_photo WHERE visit_id IN (:ids) ORDER BY created_at, rowid",
+    "SELECT id, work_notes FROM visit WHERE id IN (:ids) AND business_id = :business",
+    "SELECT visit_id, kind, part_number, description, quantity, item_id, unit_price FROM visit_part WHERE visit_id IN (:ids) AND business_id = :business ORDER BY kind, position",
+    "SELECT id, visit_id FROM visit_photo WHERE visit_id IN (:ids) AND business_id = :business ORDER BY created_at, rowid",
   );
   for (const n of notes) out.get(n.id)!.workNotes = n.work_notes;
   for (const p of parts) {

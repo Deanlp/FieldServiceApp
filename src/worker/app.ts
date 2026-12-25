@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import type { Features } from "../domain/features";
 import type { Adapters } from "./adapters";
 import { authRoutes, requireUser, type User } from "./auth";
+import { hasOutsideAccounts, type BusinessDb } from "./business";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
 import { jobRoutes, type JobTransitionListener } from "./jobs";
@@ -24,7 +25,7 @@ export interface Clock {
 /** Everything the API depends on from outside: adapters for other systems, the clock, and which parts are switched on. */
 export type Deps = Adapters & { clock: Clock; features: Features };
 
-export type AppContext = { Bindings: Env; Variables: { deps: Deps; user: User; jobListeners: JobTransitionListener[] } };
+export type AppContext = { Bindings: Env; Variables: { deps: Deps; user: User; db: BusinessDb; jobListeners: JobTransitionListener[] } };
 
 /** The routes of each part that can be switched off. `/*` covers the path itself too. */
 const FEATURE_ROUTES: Record<keyof Features, string[]> = {
@@ -38,6 +39,7 @@ const FEATURE_ROUTES: Record<keyof Features, string[]> = {
 };
 
 const notFound: MiddlewareHandler<AppContext> = async (c) => c.json({ error: "not_found" }, 404);
+const withOutsideAccounts: MiddlewareHandler<AppContext> = async (c, next) => (hasOutsideAccounts(c.var.db) ? next() : c.json({ error: "not_found" }, 404));
 
 /** Builds the API. Dependencies are passed in so tests can use recording fakes and a fixed clock. */
 export function createApp(deps: Deps) {
@@ -53,10 +55,8 @@ export function createApp(deps: Deps) {
   });
 
   app.get("/health", async (c) => {
-    const row = await c.env.DB.prepare("SELECT value FROM app_setting WHERE key = 'app_name'").first<{
-      value: string;
-    }>();
-    return c.json({ ok: true, appName: row?.value ?? null });
+    await c.env.DB.prepare("SELECT 1 FROM business LIMIT 1").first();
+    return c.json({ ok: true });
   });
 
   app.route("/", authRoutes());
@@ -67,6 +67,7 @@ export function createApp(deps: Deps) {
   // First, so that a part that is off answers the same to everyone, whatever their role.
   for (const [feature, paths] of Object.entries(FEATURE_ROUTES)) {
     if (!deps.features[feature as keyof Features]) for (const path of paths) app.use(path, notFound);
+    else if (feature === "contactPush" || feature === "itemSearch") for (const path of paths) app.use(path, withOutsideAccounts);
   }
   app.route("/users", userRoutes());
   app.route("/my", myRoutes());

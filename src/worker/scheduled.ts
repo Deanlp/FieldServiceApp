@@ -1,4 +1,5 @@
 import type { Deps } from "./app";
+import { allBusinesses, hasOutsideAccounts } from "./business";
 import type { Env } from "./env";
 import { retryDuePushes } from "./contact-sync";
 import { refreshItemList } from "./ledger";
@@ -17,7 +18,9 @@ export async function runScheduled(cron: string, env: Env, deps: Deps) {
   const { features, clock } = deps;
   const now = clock.now();
   if (cron === NIGHTLY) await deleteOldSignIns(env.DB, now);
-  if (features.contactPush) await retryDuePushes(env.DB, deps, now);
-  if (features.travelKm) await retryDueKm(env.DB, deps.distance, now);
-  if (features.itemSearch && cron === NIGHTLY) await refreshItemList(env.DB, deps.ledger, now);
+  for (const db of await allBusinesses(env.DB)) {
+    if (features.contactPush && hasOutsideAccounts(db)) await retryDuePushes(db, deps, now);
+    if (features.travelKm) await retryDueKm(db, deps.distance, now);
+    if (features.itemSearch && hasOutsideAccounts(db) && cron === NIGHTLY) await refreshItemList(db, deps.ledger, now);
+  }
 }

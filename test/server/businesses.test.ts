@@ -1,0 +1,298 @@
+import { env } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import type { Features } from "../../src/domain/features";
+import { allBusinesses, businessDb, FIRST_BUSINESS } from "../../src/worker/business";
+import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
+import { harness } from "../support/auth";
+
+/** Two businesses in one database: neither may ever see or change anything of the other (#33, ADR 0010). */
+
+const ON: Features = { liveMap: true, warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true };
+const OTHER = "other-business";
+const here = { lat: -34.5, lng: 18.5, accuracyMeters: 12 };
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+const TODAY = "2026-11-02";
+
+type Harness = ReturnType<typeof harness>;
+
+/** Fills one business with a record of every kind, each with the business's own word in it. */
+async function fill(h: Harness, owner: string, word: string) {
+  const call = async (method: string, path: string, body?: unknown, cookie = owner) => {
+    const res = await h.call(method, `/api${path}`, body, cookie);
+    if (res.status >= 300) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(res.body)}`);
+    return res.body;
+  };
+  const low = word.toLowerCase();
+  await call("PUT", "/settings", { baseAddress: `1 ${word} Street` });
+  await call("POST", "/picklists/fault-category", { value: `${word} fault` });
+  const tech = await call("POST", "/users", { name: `${word} Tech`, email: `tech@${low}.example`, role: "technician" });
+  const techCookie = await h.signIn(`tech@${low}.example`);
+  const { contact } = await call("POST", "/contacts", { kind: "person", name: `${word} Person`, phones: ["082 123 4567"], email: "same@home.example", addresses: [{ line: `2 ${word} Lane`, suburb: "Milkwood" }] });
+  const { contact: partner } = await call("POST", "/contacts", { kind: "organisation", name: `${word} Partner`, phones: ["021 555 0100"], isPartner: true });
+  const newJob = () => call("POST", "/jobs", {
+    customerId: contact.id, partnerId: partner.id, leadChannel: "Partner", warranty: true, serviceAddress: { line: `2 ${word} Lane`, suburb: "Milkwood" },
+    appliance: { type: "Oven", brand: "SMEG", serialNumber: `${word}-1`, purchaseDate: "2026-01-01" }, reportedFault: `${word} oven is cold`,
+  });
+  const job = await newJob();
+  await call("POST", `/jobs/${(await newJob()).id}/transition`, { to: "Ready to claim" }); // shows in the warranty overview
+  const book = async (startTime: string) => (await call("POST", `/jobs/${job.id}/visits`, { technicianId: tech.id, date: TODAY, startTime })).visit;
+  const [done, onSite, onTheWay, planned] = [await book("08:00"), await book("10:00"), await book("12:00"), await book("14:00")];
+  const tap = (visit: { id: string }, to: string) => call("POST", `/my/visits/${visit.id}/status`, { to, location: here }, techCookie);
+  const upload = async (visit: { id: string }) => {
+    const res = await h.callRaw("POST", `/api/my/visits/${visit.id}/photos`, JPEG, { "content-type": "image/jpeg" }, techCookie);
+    return (await res.json<{ id: string }>()).id;
+  };
+  await tap(done, "On my way");
+  await tap(done, "On site");
+  const photo = await upload(done);
+  await call("POST", `/my/visits/${done.id}/close-out`, { workNotes: `${word} notes`, partsNeeded: [{ partNumber: "000111", description: `${word} seal`, quantity: 1 }, { partNumber: "000112", description: `${word} hinge`, quantity: 1 }] }, techCookie);
+  await tap(onSite, "On my way");
+  await tap(onSite, "On site");
+  const openPhoto = await upload(onSite);
+  await tap(onTheWay, "On my way");
+  const needed = (await call("GET", `/jobs/${job.id}/parts-orders`)).needed as { id: string }[];
+  const { orders } = await call("POST", `/jobs/${job.id}/parts-orders`, {
+    supplier: `${word} Supplier`, parts: [{ partNumber: "000111", description: `${word} seal`, quantity: 1, visitPartId: needed[0]!.id }], moveToAwaitingParts: true,
+  });
+  return {
+    word, owner, techCookie, jobNumber: job.number as number,
+    ids: { contact: contact.id, partner: partner.id, tech: tech.id, job: job.id, done: done.id, onSite: onSite.id, onTheWay: onTheWay.id, planned: planned.id, photo, openPhoto, order: orders[0].id, needed: needed[1]!.id } as Record<string, string>,
+  };
+}
+
+async function setup(features: Partial<Features> = ON) {
+  const h = harness(features);
+  h.deps.zoho.items = [{ itemId: "i1", sku: "000111", name: "First seal", description: null, rate: 10, unit: "pcs" }];
+  const firstOwner = await h.setupOwner("owner@first.example");
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO business (id, name, message_name, created_at) VALUES (?, 'Second', 'Second', 9e15)").bind(OTHER),
+    env.DB.prepare("INSERT INTO picklist_item (business_id, list, value, position) VALUES (?1, 'appliance_type', 'Oven', 1), (?1, 'brand', 'SMEG', 1)").bind(OTHER),
+    env.DB.prepare("INSERT INTO app_user (id, business_id, name, email, role, is_owner, created_at) VALUES ('second-owner', ?, 'Second Owner', 'owner@second.example', 'office', 1, 0)").bind(OTHER),
+  ]);
+  const secondOwner = await h.signIn("owner@second.example");
+  const first = await fill(h, firstOwner, "First");
+  const second = await fill(h, secondOwner, "Second");
+  await h.call("POST", "/api/items/refresh", undefined, firstOwner);
+  return { h, first, second };
+}
+
+/** Everything in the database, to show that a refused request changed nothing. */
+async function everything() {
+  const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").all<{ name: string }>();
+  const out: Record<string, unknown[]> = {};
+  for (const { name } of results) out[name] = (await env.DB.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all()).results;
+  return out;
+}
+
+type Who = "office" | "technician";
+/** Routes that name a record: asked for with the other business's id, they answer 404. */
+const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: string, body?: object]> = {
+  "GET /contacts/:id": (id) => ["office", `/contacts/${id.contact}`],
+  "GET /contacts/:id/jobs": (id) => ["office", `/contacts/${id.contact}/jobs`],
+  "PATCH /contacts/:id": (id) => ["office", `/contacts/${id.contact}`, { kind: "person", name: "Changed", phones: ["082 123 4567"] }],
+  "POST /contacts/:id/sync/:system": (id) => ["office", `/contacts/${id.contact}/sync/bigin`],
+  "GET /jobs/:id": (id) => ["office", `/jobs/${id.job}`],
+  "GET /jobs/:id/timeline": (id) => ["office", `/jobs/${id.job}/timeline`],
+  "GET /jobs/:id/warranty": (id) => ["office", `/jobs/${id.job}/warranty`],
+  "PATCH /jobs/:id/warranty": (id) => ["office", `/jobs/${id.job}/warranty`, { sparesReturned: true }],
+  "PATCH /jobs/:id/service-address": (id) => ["office", `/jobs/${id.job}/service-address`, { line: "Changed", suburb: "Changed" }],
+  "POST /jobs/:id/transition": (id) => ["office", `/jobs/${id.job}/transition`, { to: "Cancelled" }],
+  "GET /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`],
+  "POST /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`, { technicianId: id.tech, date: TODAY, startTime: "16:00" }],
+  "GET /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`],
+  "POST /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1 }] }],
+  "PATCH /parts-orders/:id": (id) => ["office", `/parts-orders/${id.order}`, { arrived: true }],
+  "DELETE /parts-orders/:id": (id) => ["office", `/parts-orders/${id.order}`],
+  "PATCH /visits/:id": (id) => ["office", `/visits/${id.planned}`, { startTime: "15:00" }],
+  "PATCH /visits/:id/km": (id) => ["office", `/visits/${id.done}/km`, { roundTripKm: 5 }],
+  "POST /users/:id/deactivate": (id) => ["office", `/users/${id.tech}/deactivate`],
+  "GET /photos/:id": (id) => ["office", `/photos/${id.photo}`],
+  "GET /my/visits/:id": (id) => ["technician", `/my/visits/${id.planned}`],
+  "POST /my/visits/:id/status": (id) => ["technician", `/my/visits/${id.planned}/status`, { to: "On my way" }],
+  "POST /my/visits/:id/undo": (id) => ["technician", `/my/visits/${id.onTheWay}/undo`],
+  "POST /my/visits/:id/position": (id) => ["technician", `/my/visits/${id.onTheWay}/position`, here],
+  "POST /my/visits/:id/close-out": (id) => ["technician", `/my/visits/${id.onSite}/close-out`, { workNotes: "Changed" }],
+  "POST /my/visits/:id/photos": (id) => ["technician", `/my/visits/${id.onSite}/photos`],
+  "DELETE /my/visits/:id/photos/:photoId": (id) => ["technician", `/my/visits/${id.onSite}/photos/${id.openPhoto}`],
+};
+
+/** Routes that answer with a list, a search or a sum: they hold the business's own records and none of the other's. */
+const LISTS: Record<string, [who: Who, path: string][]> = {
+  "GET /contacts": [["office", "/contacts?q=082"], ["office", "/contacts?q=same@home"], ["office", "/contacts?q=Person"], ["office", "/contacts?partners=true"]],
+  "GET /jobs": [["office", "/jobs"], ["office", "/jobs?open=true"], ["office", "/jobs?status=Awaiting%20parts"]],
+  "GET /parts/awaiting": [["office", "/parts/awaiting"]],
+  "GET /schedule": [["office", `/schedule?from=${TODAY}&to=${TODAY}`]],
+  "GET /technicians": [["office", "/technicians"]],
+  "GET /users": [["office", "/users"]],
+  "GET /picklists": [["office", "/picklists"]],
+  "GET /settings": [["office", "/settings"]],
+  "GET /live": [["office", "/live"]],
+  "GET /warranty": [["office", "/warranty"]],
+  "GET /stats": [["office", `/stats?from=${TODAY}&to=${TODAY}`]],
+  "GET /stats/csv/:report": [["office", `/stats/csv/partners?from=${TODAY}&to=${TODAY}`]],
+  "GET /my/visits": [["technician", `/my/visits?date=${TODAY}`]],
+  "GET /my/fault-categories": [["technician", "/my/fault-categories"]],
+};
+
+/** Checked in a test of their own below, or with nothing of a business in them. */
+const OTHERWISE = [
+  "GET /health", "GET /me", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
+  "POST /contacts", "POST /jobs", "POST /users", "POST /picklists/:list", "PUT /settings", "GET /items", "GET /items/status", "POST /items/refresh",
+];
+
+describe("two businesses in one app", () => {
+  it("this test knows every route, so a new one has to be added here", () => {
+    const routes = harness(ON).app.routes.filter((r) => r.method !== "ALL").map((r) => `${r.method} ${r.path.replace("/api", "")}`);
+    expect([...new Set(routes)].sort()).toEqual([...Object.keys(BY_ID), ...Object.keys(LISTS), ...OTHERWISE].sort());
+  });
+
+  it("answer 404 for each other's records, whatever the route, and change nothing", async () => {
+    const { h, first, second } = await setup();
+    const before = await everything();
+    for (const [me, them] of [[first, second], [second, first]] as const) {
+      for (const [route, make] of Object.entries(BY_ID)) {
+        const [who, path, body] = make(them.ids);
+        const isPhoto = route === "POST /my/visits/:id/photos";
+        const cookie = who === "office" ? me.owner : me.techCookie;
+        const res = await h.callRaw(route.split(" ")[0]!, `/api${path}`, isPhoto ? JPEG : body && JSON.stringify(body), { "content-type": isPhoto ? "image/jpeg" : "application/json" }, cookie);
+        expect([me.word, route, res.status]).toEqual([me.word, route, 404]);
+      }
+      expect((await h.call("GET", `/api/photos/${them.ids.photo}`, undefined, me.techCookie)).status).toBe(404);
+    }
+    expect(await everything()).toEqual(before);
+  });
+
+  it("the same routes do answer for a business's own records", async () => {
+    const { h, second } = await setup();
+    for (const route of Object.keys(BY_ID).filter((r) => r.startsWith("GET"))) {
+      const [who, path] = BY_ID[route]!(second.ids);
+      const res = await h.callRaw("GET", `/api${path}`, undefined, {}, who === "office" ? second.owner : second.techCookie);
+      expect([route, res.status]).toEqual([route, 200]);
+    }
+  });
+
+  it("never show each other's records in a list, search or total", async () => {
+    const { h, first, second } = await setup();
+    for (const [me, them] of [[first, second], [second, first]] as const) {
+      for (const [who, path] of Object.values(LISTS).flat()) {
+        const res = await h.callRaw("GET", `/api${path}`, undefined, {}, who === "office" ? me.owner : me.techCookie);
+        const text = await res.text();
+        expect([path, res.status, text.includes(me.word), text.includes(them.word)]).toEqual([path, 200, true, false]);
+        for (const id of Object.values(them.ids)) expect(text).not.toContain(id);
+      }
+      const { totals } = (await h.call("GET", `/api/stats?from=${TODAY}&to=${TODAY}`, undefined, me.owner)).body;
+      expect(totals).toEqual({ jobs: 2, cancelled: 0 });
+    }
+  });
+
+  it("give each other no warnings about the same phone number or email", async () => {
+    const { h, first, second } = await setup();
+    const save = async (cookie: string) => (await h.call("POST", "/api/contacts", { kind: "person", name: "New", phones: ["082 123 4567"], email: "same@home.example" }, cookie)).body.warnings;
+    expect((await save(first.owner)).map((w: any) => w.contactName)).toEqual(["First Person", "First Person"]);
+    expect((await save(second.owner)).map((w: any) => w.contactName)).toEqual(["Second Person", "Second Person"]);
+  });
+
+  it("each count their own job numbers", async () => {
+    const { first, second } = await setup();
+    expect([first.jobNumber, second.jobNumber]).toEqual([1001, 1001]);
+  });
+
+  it("can't link a new record to one of the other's", async () => {
+    const { h, first, second } = await setup();
+    const job = { customerId: first.ids.contact, leadChannel: "Repeat", serviceAddress: { line: "1", suburb: "" }, appliance: { type: "Oven" }, reportedFault: "x", warranty: false };
+    const post = async (path: string, body: object) => (await h.call("POST", `/api${path}`, body, first.owner)).body.error;
+    expect(await post("/jobs", { ...job, customerId: second.ids.contact })).toBe("customer_not_found");
+    expect(await post("/jobs", { ...job, payerId: second.ids.contact })).toBe("payer_not_found");
+    expect(await post("/jobs", { ...job, leadChannel: "Partner", partnerId: second.ids.partner })).toBe("partner_required");
+    expect(await post("/jobs", { ...job, faultCategory: "Second fault" })).toBe("unknown_fault_category");
+    expect(await post(`/jobs/${first.ids.job}/visits`, { technicianId: second.ids.tech, date: TODAY, startTime: "16:00" })).toBe("technician_required");
+    expect(await post(`/jobs/${first.ids.job}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1, visitPartId: second.ids.needed }] })).toBe("unknown_needed_part");
+  });
+
+  it("take the business from the sign-in, never from what the browser sends", async () => {
+    const { h, first } = await setup();
+    const mine = { businessId: OTHER, business_id: OTHER };
+    const { contact } = (await h.call("POST", "/api/contacts?business_id=other-business", { kind: "person", name: "New", phones: ["083 000 0000"], ...mine }, first.owner, { "x-business-id": OTHER })).body;
+    const user = (await h.call("POST", "/api/users", { name: "New", email: "new@first.example", role: "office", ...mine }, first.owner)).body;
+    const business = async (table: string, id: string) => (await env.DB.prepare(`SELECT business_id FROM ${table} WHERE id = ?`).bind(id).first<{ business_id: string }>())!.business_id;
+    expect([await business("contact", contact.id), await business("app_user", user.id)]).toEqual([FIRST_BUSINESS, FIRST_BUSINESS]);
+  });
+
+  it("an email address is one login, so the other business can't use it again", async () => {
+    const { h, second } = await setup();
+    expect((await h.call("POST", "/api/users", { name: "New", email: "tech@first.example", role: "technician" }, second.owner)).body).toEqual({ error: "email_taken" });
+  });
+
+  it("only the first uses the Zoho Books and Bigin accounts", async () => {
+    const { h, second } = await setup();
+    const sent = () => JSON.stringify([h.deps.calls.crm, h.deps.calls.ledger]);
+    expect(sent()).toContain("First Person");
+    expect((await h.call("POST", `/api/contacts/${second.ids.contact}/sync/bigin`, undefined, second.owner)).status).toBe(404);
+    for (const [method, path] of [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"]] as const) {
+      expect((await h.call(method, `/api${path}`, undefined, second.owner)).status).toBe(404);
+    }
+    await env.DB.prepare("INSERT INTO contact_sync (contact_id, system, status, next_attempt_at) VALUES (?, 'bigin', 'pending', 0)").bind(second.ids.contact).run();
+    await h.scheduled(EVERY_15_MINUTES);
+    await h.scheduled(NIGHTLY);
+    expect(sent()).not.toContain("Second");
+  });
+
+  it("travel km is worked out from each one's own base address, on schedule too", async () => {
+    const { h, first, second } = await setup();
+    h.deps.calls.distanceLookups.length = 0;
+    await env.DB.prepare("UPDATE visit SET km_source = NULL, km_next_attempt_at = 0 WHERE id IN (?, ?)").bind(first.ids.planned, second.ids.planned).run();
+    await h.scheduled(EVERY_15_MINUTES);
+    expect(h.deps.calls.distanceLookups).toEqual([
+      { base: "1 First Street", address: "2 First Lane, Milkwood, South Africa" },
+      { base: "1 Second Street", address: "2 Second Lane, Milkwood, South Africa" },
+    ]);
+  });
+});
+
+describe("the database itself", () => {
+  it("refuses a record without a business", async () => {
+    const { results } = await env.DB.prepare(
+      "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
+    ).all<{ name: string; required: number }>();
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "contact", "job", "ledger_item", "part_order", "picklist_item", "visit", "visit_part", "visit_photo"]);
+    expect(results.every((r) => r.required === 1)).toBe(true);
+    await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
+    await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
+  });
+
+  it("refuses a link from one business to the other", async () => {
+    const { first, second } = await setup();
+    const link = (sql: string, ...values: unknown[]) => expect(env.DB.prepare(sql).bind(...values).run()).rejects.toThrow(/FOREIGN KEY/);
+    await link("UPDATE job SET payer_id = ? WHERE id = ?", second.ids.contact, first.ids.job);
+    await link("UPDATE visit SET technician_id = ? WHERE id = ?", second.ids.tech, first.ids.planned);
+    await link("UPDATE visit SET job_id = ? WHERE id = ?", second.ids.job, first.ids.planned);
+    await link("UPDATE part_order SET job_id = ? WHERE id = ?", second.ids.job, first.ids.order);
+    await link("UPDATE visit_part SET part_order_id = ? WHERE id = ?", second.ids.order, first.ids.needed);
+    await link("UPDATE visit_photo SET visit_id = ? WHERE id = ?", second.ids.done, first.ids.photo);
+  });
+});
+
+describe("businessDb", () => {
+  const db = businessDb(env.DB, FIRST_BUSINESS);
+
+  it("fills in the business after a query's own values, numbered or not", async () => {
+    expect(await db.prepare("SELECT :business AS b, ? AS x, '?:business' AS t, ? AS y").bind("one", "two").first()).toEqual({ b: FIRST_BUSINESS, x: "one", t: "?:business", y: "two" });
+    expect(await db.prepare("SELECT ?2 AS y, ?1 AS x, ?1 AS again, :business AS b").bind("one", "two").first()).toEqual({ y: "two", x: "one", again: "one", b: FIRST_BUSINESS });
+    expect(await db.prepare("SELECT :business AS b").first()).toEqual({ b: FIRST_BUSINESS });
+    const [a, b] = await db.batch([db.prepare("SELECT :business AS b"), db.prepare("SELECT ? AS x, :business AS b").bind(1)]);
+    expect([a!.results, b!.results]).toEqual([[{ b: FIRST_BUSINESS }], [{ x: 1, b: FIRST_BUSINESS }]]);
+  });
+
+  it("refuses a query that forgets the business, or has the wrong number of values", () => {
+    for (const sql of ["SELECT * FROM job", "UPDATE contact SET name = 'x'", "DELETE FROM visit WHERE id = ?", "INSERT INTO app_user (id) VALUES (?)", "SELECT 1 FROM visit_stamp s join visit v ON v.id = s.visit_id"]) {
+      expect(() => db.prepare(sql)).toThrow(/without :business/);
+    }
+    expect(() => db.prepare("SELECT ? AS x, :business AS b").bind()).toThrow(/needs 1 values/);
+    expect(() => businessDb(env.DB, "")).toThrow();
+  });
+
+  it("lists the businesses, first one first", async () => {
+    await env.DB.prepare("INSERT INTO business (id, name, message_name, created_at) VALUES (?, 'Second', 'Second', 9e15)").bind(OTHER).run();
+    expect((await allBusinesses(env.DB)).map((b) => b.businessId)).toEqual([FIRST_BUSINESS, OTHER]);
+  });
+});

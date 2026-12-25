@@ -111,7 +111,7 @@ describe("while they are off", () => {
     const { h, contact, visit, outsideCalls } = await setup();
     await env.DB.batch([
       env.DB.prepare("INSERT INTO contact_sync (contact_id, system, status, next_attempt_at) VALUES (?, 'bigin', 'pending', 0), (?, 'zoho_books', 'failed', 0)").bind(contact.id, contact.id),
-      env.DB.prepare("INSERT INTO app_setting (key, value) VALUES ('base_address', '5 Beacon Hill')"),
+      env.DB.prepare("INSERT INTO app_setting (business_id, key, value) VALUES ('happy-appliances', 'base_address', '5 Beacon Hill')"),
       env.DB.prepare("UPDATE visit SET km_next_attempt_at = 0 WHERE id = ?").bind(visit.id),
     ]);
 

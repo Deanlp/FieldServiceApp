@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { InvalidPart, parseParts } from "./close-out";
 import { recordJobNote, transitionJob } from "./jobs";
@@ -45,22 +46,22 @@ const ORDER_COLUMNS = "id, job_id, supplier, supplier_ref, part_number, descript
 type NeededPart = { id: string; partNumber: string; description: string; quantity: number };
 
 /** What is ordered and what is still needed, for each Job. */
-async function partsForJobs(db: D1Database, jobIds: string[]): Promise<Map<string, { orders: PartOrder[]; needed: NeededPart[] }>> {
+async function partsForJobs(db: BusinessDb, jobIds: string[]): Promise<Map<string, { orders: PartOrder[]; needed: NeededPart[] }>> {
   const out = new Map(jobIds.map((id) => [id, { orders: [] as PartOrder[], needed: [] as NeededPart[] }]));
   const [orders, needed] = await selectByIds<[OrderRow[], { id: string; job_id: string; part_number: string; description: string; quantity: number }[]]>(
     db,
     jobIds,
-    `SELECT ${ORDER_COLUMNS} FROM part_order WHERE job_id IN (:ids) ORDER BY created_at, rowid`,
+    `SELECT ${ORDER_COLUMNS} FROM part_order WHERE job_id IN (:ids) AND business_id = :business ORDER BY created_at, rowid`,
     `SELECT vp.id, v.job_id, vp.part_number, vp.description, vp.quantity FROM visit_part vp JOIN visit v ON v.id = vp.visit_id
-     WHERE v.job_id IN (:ids) AND vp.kind = 'needed' AND vp.part_order_id IS NULL ORDER BY v.date, v.start_time, vp.position`,
+     WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'needed' AND vp.part_order_id IS NULL ORDER BY v.date, v.start_time, vp.position`,
   );
   for (const o of orders) out.get(o.job_id)!.orders.push(toOrder(o));
   for (const n of needed) out.get(n.job_id)!.needed.push({ id: n.id, partNumber: n.part_number, description: n.description, quantity: n.quantity });
   return out;
 }
 
-const neededParts = async (db: D1Database, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.needed;
-const ordersFor = async (db: D1Database, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.orders;
+const neededParts = async (db: BusinessDb, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.needed;
+const ordersFor = async (db: BusinessDb, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.orders;
 
 const allIn = (orders: PartOrder[]) => orders.length > 0 && orders.every((o) => o.arrivedAt !== null);
 
@@ -72,16 +73,16 @@ export function jobPartRoutes() {
 
   r.get("/:jobId/parts-orders", async (c) => {
     const jobId = c.req.param("jobId");
-    const exists = await c.env.DB.prepare("SELECT 1 FROM job WHERE id = ?").bind(jobId).first();
+    const exists = await c.var.db.prepare("SELECT 1 FROM job WHERE id = ? AND business_id = :business").bind(jobId).first();
     if (!exists) return c.json({ error: "not_found" }, 404);
-    const orders = await ordersFor(c.env.DB, jobId);
-    return c.json({ orders, needed: await neededParts(c.env.DB, jobId), partsIn: allIn(orders) });
+    const orders = await ordersFor(c.var.db, jobId);
+    return c.json({ orders, needed: await neededParts(c.var.db, jobId), partsIn: allIn(orders) });
   });
 
   r.post("/:jobId/parts-orders", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const jobId = c.req.param("jobId");
-    const job = await db.prepare("SELECT status FROM job WHERE id = ?").bind(jobId).first<{ status: string }>();
+    const job = await db.prepare("SELECT status FROM job WHERE id = ? AND business_id = :business").bind(jobId).first<{ status: string }>();
     if (!job) return c.json({ error: "not_found" }, 404);
     if (job.status === "Closed" || job.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
 
@@ -105,12 +106,12 @@ export function jobPartRoutes() {
       ...parts.map((p, i) =>
         db
           .prepare(
-            `INSERT INTO part_order (id, job_id, supplier, supplier_ref, part_number, description, quantity, order_date, expected_date, created_at, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO part_order (id, business_id, job_id, supplier, supplier_ref, part_number, description, quantity, order_date, expected_date, created_at, created_by)
+             VALUES (?, :business, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(ids[i], jobId, supplier, supplierRef, p.partNumber, p.description, p.quantity, orderDate, expectedDate, now, c.var.user.id),
       ),
-      ...parts.flatMap((p, i) => (p.visitPartId ? [db.prepare("UPDATE visit_part SET part_order_id = ? WHERE id = ?").bind(ids[i], p.visitPartId)] : [])),
+      ...parts.flatMap((p, i) => (p.visitPartId ? [db.prepare("UPDATE visit_part SET part_order_id = ? WHERE id = ? AND business_id = :business").bind(ids[i], p.visitPartId)] : [])),
     ]);
 
     const when = expectedDate ? `expected ${describeDay(expectedDate)}` : "no arrival date yet";
@@ -120,7 +121,7 @@ export function jobPartRoutes() {
       statusChanged = (await transitionJob(c, jobId, "Awaiting parts", { note: `Parts ordered from ${supplier}` })).ok;
     }
 
-    const [orders] = await selectByIds<[OrderRow[]]>(db, ids, `SELECT ${ORDER_COLUMNS} FROM part_order WHERE id IN (:ids) ORDER BY rowid`);
+    const [orders] = await selectByIds<[OrderRow[]]>(db, ids, `SELECT ${ORDER_COLUMNS} FROM part_order WHERE id IN (:ids) AND business_id = :business ORDER BY rowid`);
     return c.json({ orders: orders.map(toOrder), statusChanged }, 201);
   });
 
@@ -134,8 +135,8 @@ export function partRoutes() {
   r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
 
   r.patch("/parts-orders/:id", async (c) => {
-    const db = c.env.DB;
-    const row = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM part_order WHERE id = ?`).bind(c.req.param("id")).first<OrderRow>();
+    const db = c.var.db;
+    const row = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM part_order WHERE id = ? AND business_id = :business`).bind(c.req.param("id")).first<OrderRow>();
     if (!row) return c.json({ error: "not_found" }, 404);
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
 
@@ -150,7 +151,7 @@ export function partRoutes() {
     if (b.arrived === true && arrivedAt === null) arrivedAt = now;
     if (b.arrived === false) arrivedAt = null;
 
-    await db.prepare("UPDATE part_order SET expected_date = ?, supplier_ref = ?, arrived_at = ? WHERE id = ?").bind(expected, supplierRef, arrivedAt, row.id).run();
+    await db.prepare("UPDATE part_order SET expected_date = ?, supplier_ref = ?, arrived_at = ? WHERE id = ? AND business_id = :business").bind(expected, supplierRef, arrivedAt, row.id).run();
 
     const orders = await ordersFor(db, row.job_id);
     const line = toOrder({ ...row, expected_date: expected, supplier_ref: supplierRef, arrived_at: arrivedAt });
@@ -167,24 +168,24 @@ export function partRoutes() {
   });
 
   r.delete("/parts-orders/:id", async (c) => {
-    const db = c.env.DB;
-    const row = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM part_order WHERE id = ?`).bind(c.req.param("id")).first<OrderRow>();
+    const db = c.var.db;
+    const row = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM part_order WHERE id = ? AND business_id = :business`).bind(c.req.param("id")).first<OrderRow>();
     if (!row) return c.json({ error: "not_found" }, 404);
     await db.batch([
-      db.prepare("UPDATE visit_part SET part_order_id = NULL WHERE part_order_id = ?").bind(row.id),
-      db.prepare("DELETE FROM part_order WHERE id = ?").bind(row.id),
+      db.prepare("UPDATE visit_part SET part_order_id = NULL WHERE part_order_id = ? AND business_id = :business").bind(row.id),
+      db.prepare("DELETE FROM part_order WHERE id = ? AND business_id = :business").bind(row.id),
     ]);
     await recordJobNote(c, row.job_id, "parts", `Parts order line removed: ${partText(toOrder(row))} from ${row.supplier}`);
     return c.json({ ok: true });
   });
 
   r.get("/parts/awaiting", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const today = capeTownDate(c.var.deps.clock.now());
     const { results: jobs } = await db
       .prepare(
         `SELECT j.id, j.number, j.service_suburb, j.appliance_type, cu.name AS customer_name
-         FROM job j JOIN contact cu ON cu.id = j.customer_id WHERE j.status = 'Awaiting parts' ORDER BY j.number`,
+         FROM job j JOIN contact cu ON cu.id = j.customer_id WHERE j.status = 'Awaiting parts' AND j.business_id = :business ORDER BY j.number`,
       )
       .all<{ id: string; number: number; service_suburb: string; appliance_type: string; customer_name: string }>();
 

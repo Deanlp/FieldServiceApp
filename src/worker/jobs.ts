@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { checkTransition, isFinal, nextStatuses } from "../domain/job-lifecycle";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import type { BusinessDb } from "./business";
 import { canonicalPicklistValue } from "./picklists";
 import { calculateAfterResponse, joinAddress, queueJobLookups } from "./travel";
 
@@ -48,7 +49,7 @@ export interface JobTransition {
   at: number;
   byUserId: string;
 }
-export type JobTransitionListener = (t: JobTransition, ctx: { db: D1Database }) => Promise<void>;
+export type JobTransitionListener = (t: JobTransition, ctx: { db: BusinessDb }) => Promise<void>;
 
 class Invalid extends Error {}
 const fail = (code: string): never => {
@@ -108,8 +109,8 @@ const toJob = (r: JobRow): Job => ({
   createdAt: r.created_at,
 });
 
-export async function loadJob(db: D1Database, id: string): Promise<Job | null> {
-  const row = await db.prepare(`${JOB_SELECT} WHERE j.id = ?`).bind(id).first<JobRow>();
+export async function loadJob(db: BusinessDb, id: string): Promise<Job | null> {
+  const row = await db.prepare(`${JOB_SELECT} WHERE j.id = ? AND j.business_id = :business`).bind(id).first<JobRow>();
   return row ? toJob(row) : null;
 }
 
@@ -119,11 +120,11 @@ export function jobRoutes() {
   r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
 
   r.post("/", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
 
     const contactExists = async (id: unknown) =>
-      typeof id === "string" ? await db.prepare("SELECT id, is_partner FROM contact WHERE id = ?").bind(id).first<{ id: string; is_partner: number }>() : null;
+      typeof id === "string" ? await db.prepare("SELECT id, is_partner FROM contact WHERE id = ? AND business_id = :business").bind(id).first<{ id: string; is_partner: number }>() : null;
 
     const customer = (await contactExists(b.customerId)) ?? fail("customer_not_found");
     const payer = b.payerId ? ((await contactExists(b.payerId)) ?? fail("payer_not_found")) : customer;
@@ -155,10 +156,10 @@ export function jobRoutes() {
     await db.batch([
       db
       .prepare(
-        `INSERT INTO job (id, number, status, customer_id, payer_id, partner_id, service_line, service_suburb, lead_channel,
+        `INSERT INTO job (id, business_id, number, status, customer_id, payer_id, partner_id, service_line, service_suburb, lead_channel,
            partner_reference, payer_reference, warranty, appliance_type, brand, model, serial_number, purchase_date,
            reported_fault, fault_category, created_at, created_by)
-         VALUES (?, (SELECT COALESCE(MAX(number), 1000) + 1 FROM job), 'New', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, :business, (SELECT COALESCE(MAX(number), 1000) + 1 FROM job WHERE business_id = :business), 'New', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         id, customer.id, payer.id, partnerId, line, suburb, leadChannel, text(b.partnerReference), text(b.payerReference),
@@ -175,18 +176,18 @@ export function jobRoutes() {
   r.get("/", async (c) => {
     const statuses = c.req.queries("status") ?? [];
     const open = c.req.query("open") === "true";
-    const where: string[] = [];
+    const where = ["j.business_id = :business"];
     const binds: unknown[] = [];
     if (statuses.length) {
       where.push(`j.status IN (${statuses.map(() => "?").join(",")})`);
       binds.push(...statuses);
     }
     if (open) where.push("j.status NOT IN ('Closed', 'Cancelled')");
-    const { results } = await c.env.DB.prepare(
+    const { results } = await c.var.db.prepare(
       `SELECT j.id, j.number, j.status, j.warranty, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name,
               EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed
        FROM job j JOIN contact cu ON cu.id = j.customer_id
-       ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY j.number DESC LIMIT 200`,
+       WHERE ${where.join(" AND ")} ORDER BY j.number DESC LIMIT 200`,
     )
       .bind(...binds)
       .all<{ id: string; number: number; status: string; warranty: number; appliance_type: string; reported_fault: string; service_suburb: string; created_at: number; customer_name: string; parts_needed: number }>();
@@ -199,15 +200,15 @@ export function jobRoutes() {
   });
 
   r.get("/:id", async (c) => {
-    const job = await loadJob(c.env.DB, c.req.param("id"));
+    const job = await loadJob(c.var.db, c.req.param("id"));
     return job ? c.json(job) : c.json({ error: "not_found" }, 404);
   });
 
   /** Corrects where the repair is. With travel km switched on, Visits' km are worked out again (unless typed in, or the Job is claimed). */
   r.patch("/:id/service-address", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const id = c.req.param("id");
-    const current = await db.prepare("SELECT status, service_line, service_suburb FROM job WHERE id = ?").bind(id).first<{ status: string; service_line: string; service_suburb: string }>();
+    const current = await db.prepare("SELECT status, service_line, service_suburb FROM job WHERE id = ? AND business_id = :business").bind(id).first<{ status: string; service_line: string; service_suburb: string }>();
     if (!current) return c.json({ error: "not_found" }, 404);
     if (current.status === "Closed" || current.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { line?: unknown; suburb?: unknown };
@@ -217,7 +218,7 @@ export function jobRoutes() {
     if (line.length > 200 || suburb.length > 100) return c.json({ error: "service_address_too_long" }, 400);
     if (line === current.service_line && suburb === current.service_suburb) return c.json(await loadJob(db, id));
 
-    await db.prepare("UPDATE job SET service_line = ?, service_suburb = ? WHERE id = ?").bind(line, suburb, id).run();
+    await db.prepare("UPDATE job SET service_line = ?, service_suburb = ? WHERE id = ? AND business_id = :business").bind(line, suburb, id).run();
     await recordJobNote(c, id, "address", `Service address changed: ${joinAddress(current.service_line, current.service_suburb)} → ${joinAddress(line, suburb)}`);
     const queued = c.var.deps.features.travelKm ? await queueJobLookups(db, id, c.var.deps.clock.now()) : [];
     const body = await loadJob(db, id);
@@ -229,16 +230,17 @@ export function jobRoutes() {
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; outcome?: unknown; note?: unknown };
     const res = await transitionJob(c, c.req.param("id"), typeof b.to === "string" ? b.to : "", { outcome: b.outcome, note: text(b.note) });
     if (!res.ok) return c.json({ error: res.error }, res.error === "not_found" ? 404 : res.error === "conflict" ? 409 : 400);
-    return c.json(await loadJob(c.env.DB, c.req.param("id")));
+    return c.json(await loadJob(c.var.db, c.req.param("id")));
   });
 
   r.get("/:id/timeline", async (c) => {
-    const { results } = await c.env.DB.prepare(
+    const { results } = await c.var.db.prepare(
       `SELECT e.kind, e.at, u.name AS by_name, e.from_status, e.to_status, e.outcome, e.note
-       FROM job_event e JOIN app_user u ON u.id = e.by_user WHERE e.job_id = ? ORDER BY e.at, e.rowid`,
+       FROM job_event e JOIN job j ON j.id = e.job_id JOIN app_user u ON u.id = e.by_user WHERE e.job_id = ? AND j.business_id = :business ORDER BY e.at, e.rowid`,
     )
       .bind(c.req.param("id"))
       .all<{ kind: string; at: number; by_name: string; from_status: string | null; to_status: string; outcome: string | null; note: string | null }>();
+    if (results.length === 0 && !(await loadJob(c.var.db, c.req.param("id")))) return c.json({ error: "not_found" }, 404);
     return c.json(
       results.map((e) =>
         e.kind === "status"
@@ -252,11 +254,11 @@ export function jobRoutes() {
 }
 
 /** Jobs a Contact appears on, newest first, with the role(s) they play. */
-export async function jobsForContact(db: D1Database, contactId: string) {
+export async function jobsForContact(db: BusinessDb, contactId: string) {
   const { results } = await db
     .prepare(
       `SELECT id, number, status, created_at, appliance_type, reported_fault, customer_id, payer_id, partner_id FROM job
-       WHERE customer_id = ?1 OR payer_id = ?1 OR partner_id = ?1 ORDER BY number DESC LIMIT 100`,
+       WHERE business_id = :business AND (customer_id = ?1 OR payer_id = ?1 OR partner_id = ?1) ORDER BY number DESC LIMIT 100`,
     )
     .bind(contactId)
     .all<{ id: string; number: number; status: string; created_at: number; appliance_type: string; reported_fault: string; customer_id: string; payer_id: string; partner_id: string | null }>();
@@ -280,9 +282,9 @@ export type TransitionResult =
 
 /** The one place a Job's status changes: checks the move, records it on the timeline, and notifies listeners. */
 export async function transitionJob(c: Ctx, id: string, to: string, extra: { outcome?: unknown; note?: string | null } = {}): Promise<TransitionResult> {
-  const db = c.env.DB;
+  const db = c.var.db;
   const current = await db
-    .prepare("SELECT status, warranty, serial_number, purchase_date FROM job WHERE id = ?")
+    .prepare("SELECT status, warranty, serial_number, purchase_date FROM job WHERE id = ? AND business_id = :business")
     .bind(id)
     .first<{ status: string; warranty: number; serial_number: string | null; purchase_date: string | null }>();
   if (!current) return { ok: false, error: "not_found" };
@@ -295,7 +297,7 @@ export async function transitionJob(c: Ctx, id: string, to: string, extra: { out
   const now = c.var.deps.clock.now();
   // Guard on the current status so two people moving the same Job at once can't both win.
   const [update] = await db.batch([
-    db.prepare("UPDATE job SET status = ?, outcome = ? WHERE id = ? AND status = ?").bind(to, isFinal(to) ? check.outcome : null, id, current.status),
+    db.prepare("UPDATE job SET status = ?, outcome = ? WHERE id = ? AND status = ? AND business_id = :business").bind(to, isFinal(to) ? check.outcome : null, id, current.status),
     db
       .prepare(
         `INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, outcome, note)
@@ -312,8 +314,8 @@ export async function transitionJob(c: Ctx, id: string, to: string, extra: { out
 
 /** Adds a non-status entry (e.g. a Visit change) to a Job's timeline. */
 export async function recordJobNote(c: Ctx, jobId: string, kind: string, note: string) {
-  await c.env.DB.prepare(
-    "INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, note, kind) SELECT ?, ?, ?, ?, status, status, ?, ? FROM job WHERE id = ?",
+  await c.var.db.prepare(
+    "INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, note, kind) SELECT ?, ?, ?, ?, status, status, ?, ? FROM job WHERE id = ? AND business_id = :business",
   )
     .bind(crypto.randomUUID(), jobId, c.var.deps.clock.now(), c.var.user.id, note, kind, jobId)
     .run();

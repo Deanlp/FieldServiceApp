@@ -11,7 +11,8 @@ export default defineConfig(async () => {
           plugins: [
             cloudflareTest({
               wrangler: { configPath: "./wrangler.jsonc" },
-              miniflare: { bindings: { TEST_MIGRATIONS: migrations } },
+              // OLD_DB starts empty, for tests of a migration itself.
+              miniflare: { bindings: { TEST_MIGRATIONS: migrations }, d1Databases: { OLD_DB: "old" } },
             }),
           ],
           test: {
