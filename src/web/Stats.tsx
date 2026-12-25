@@ -123,8 +123,8 @@ export function StatsView() {
               <tr><td colSpan={2} className="muted">No models recorded in this range.</td></tr>
             ) : (
               data.models.map((m) => (
-                <tr key={`${m.brand}|${m.model}`} className="pick" onClick={() => setModel(m.model)}>
-                  <td><div>{m.model} <span className="muted">· {m.brand}</span></div></td>
+                <tr key={`${m.brand}|${m.model}`} >
+                  <td><div><button className="link inline" onClick={() => setModel(m.model)}>{m.model}</button> <span className="muted">· {m.brand}</span></div></td>
                   <td className="num">{m.jobs}</td>
                 </tr>
               ))

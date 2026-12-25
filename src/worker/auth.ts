@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
+import { APP_NAME } from "../domain/app-name";
 import type { AppContext, Deps } from "./app";
 import { afterResponse } from "./background";
 import { businessDb, FIRST_BUSINESS } from "./business";
@@ -59,7 +60,7 @@ async function sendCode(db: D1Database, deps: Deps, email: string, now: number) 
     .run();
   await deps.mailer.send({
     to: [user.email],
-    subject: `Your Happy Home sign-in code: ${code}`,
+    subject: `Your ${APP_NAME} sign-in code: ${code}`,
     text: `Your sign-in code is ${code}. It expires in 10 minutes. If you didn't ask for it, ignore this email.`,
   });
 }

@@ -1,4 +1,4 @@
-# Happy Home Field Service
+# Happy Appliances field service app
 
 Job-management app for Happy Home Appliance Repairs (Pty) Ltd. See `GLOSSARY.md` for the domain language, `docs/adr/` for architecture decisions, the plan in GitHub issue #29, and `docs/design/screens/` for the agreed screens (open `index.html` in a browser; everything in them is made up).
 
@@ -45,9 +45,12 @@ Make the first (owner) login once, at http://localhost:8787/setup. The setup key
 ```bash
 npm run typecheck
 npm test
+npm run test:browser
 ```
 
-CI runs typecheck, tests and build on every push.
+`npm run test:browser` builds the app and opens every screen by its address in Chrome, on a phone's and a computer's width, in light and dark. It fails on sideways scrolling, faint text, buttons that are too small to tap, and anything that loads from another website. A new screen goes in the list in `test/browser/screens.test.ts`. It uses the Chrome on your computer, or the one at `CHROME_PATH`. Add `SHOTS=some-folder` to keep a picture of each screen.
+
+CI runs the typecheck, both kinds of test and the build on every push.
 
 ## Deploy
 
@@ -70,7 +73,7 @@ Every push to the production branch is built and deployed automatically, and the
    - Turn **Preview builds** off.
 6. The build uses an API token Cloudflare creates for you, which does not include D1 by default. In **My Profile → API Tokens**, edit the token Cloudflare made for this build and add **Account → D1 → Edit**.
 7. Save, then push any commit (or retry the build) to run the first deploy.
-8. **Settings → Variables and secrets** on the Worker: add these as **Secret** (not plain text) so they survive deploys: `SETUP_TOKEN` (a random string of at least 20 characters), `RESEND_API_KEY`, `MAIL_FROM` (e.g. `Happy Home <noreply@send.yourdomain.co.za>`). Email set-up is in `docs/research/email-provider.md`.
+8. **Settings → Variables and secrets** on the Worker: add these as **Secret** (not plain text) so they survive deploys: `SETUP_TOKEN` (a random string of at least 20 characters), `RESEND_API_KEY`, `MAIL_FROM` (e.g. `Happy Appliances <noreply@send.yourdomain.co.za>`). Email set-up is in `docs/research/email-provider.md`.
 
 The Node version is pinned to 22 by `.node-version`.
 
@@ -159,6 +162,6 @@ Each Visit's travel km (the driving round trip from the base address to the serv
 3. Enter the setup key, your name and your email. The app emails you a 6-digit code.
 4. Enter the code. You're the owner now, and you add everyone else under **Users**.
 
-To try it before your own domain is set up in Resend, use `Happy Home <onboarding@resend.dev>` as `MAIL_FROM`. Resend then only mails the address of your own Resend account, so use that address for the first login.
+To try it before your own domain is set up in Resend, use `Happy Appliances <onboarding@resend.dev>` as `MAIL_FROM`. Resend then only mails the address of your own Resend account, so use that address for the first login.
 
 If the code doesn't arrive, or the email address was wrong, open `/setup` again and correct it. That works until somebody has signed in, and never after that. On Android, use the browser menu: "Add to Home screen".

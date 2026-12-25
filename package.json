@@ -7,6 +7,7 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:browser": "vite build && vitest run -c vitest.browser.config.ts",
     "test:watch": "vitest",
     "deploy": "vite build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "deploy:ci": "wrangler d1 migrations apply DB --remote && wrangler deploy"
@@ -23,6 +24,7 @@
     "@types/leaflet": "^1.9.23",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^4.1.12",

@@ -77,6 +77,32 @@ describe("a Technician's day", () => {
   });
 });
 
+describe("a Technician's jobs", () => {
+  it("lists each job they have a visit on once, at their own last visit, and nobody else's", async () => {
+    const { call, addTech, newJob, book } = await setup();
+    const techOne = await addTech("TechOne");
+    const techTwo = await addTech("TechTwo");
+    const older = await newJob();
+    const newer = await newJob();
+    const notTheirs = await newJob();
+    await book(older.id, techOne.user.id, "2026-12-01", "08:00");
+    const last = await book(older.id, techOne.user.id, "2026-12-03", "08:00");
+    await book(older.id, techTwo.user.id, "2026-12-09", "08:00");
+    const only = await book(newer.id, techOne.user.id, "2026-12-04", "08:00");
+    await book(notTheirs.id, techTwo.user.id, "2026-12-04", "08:00");
+
+    const { status, body } = await call("GET", "/api/my/jobs", undefined, techOne.cookie);
+
+    expect(status).toBe(200);
+    expect(body.map((j: { number: number; lastVisit: unknown }) => [j.number, j.lastVisit])).toEqual([
+      [newer.number, { id: only.id, date: "2026-12-04" }],
+      [older.number, { id: last.id, date: "2026-12-03" }],
+    ]);
+    // What a job is and where, but not who pays, the partner, or any number of theirs.
+    expect(body[0]).toEqual({ number: newer.number, status: "In progress", applianceType: "Oven", brand: "SMEG", suburb: "Milkwood", customerName: "Nandi Example", lastVisit: { id: only.id, date: "2026-12-04" } });
+  });
+});
+
 describe("a Visit's detail", () => {
   it("shows everything needed on site: customer, address, appliance, fault and past Visits", async () => {
     const { call, addTech, newJob, book } = await setup();

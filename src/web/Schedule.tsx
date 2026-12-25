@@ -1,8 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
-import { api, ApiError } from "./api";
+import { jobRef } from "../domain/job-number";
+import { api } from "./api";
 import { rands } from "./ItemSearch";
+import { Link, setQuery, useAddress } from "./router";
 import { TravelLine, type VisitTravel } from "./Travel";
+import { ErrorText, explain, Page, say, useLoad } from "./ui";
 
 export interface Visit {
   id: string;
@@ -61,21 +64,21 @@ const endTime = (start: string, mins: number) => {
 };
 
 const ERRORS: Record<string, string> = {
-  technician_required: "Choose a Technician.",
+  technician_required: "Choose a technician.",
   invalid_date: "Choose a date.",
   invalid_time: "Choose a start time.",
   fee_not_paid: "The client hasn't paid the fee yet. Refresh the page to book it anyway.",
   invalid_duration: "Duration must be between 15 minutes and 12 hours.",
-  job_not_open: "This Job is closed.",
+  job_not_open: "This job is closed.",
 };
 
 function OverlapNote({ overlaps }: { overlaps: Overlap[] }) {
   if (!overlaps.length) return null;
   return (
-    <div className="warning" role="status">
-      <strong>Overlaps another Visit</strong>
+    <div className="note" role="status">
+      <strong>It overlaps another visit</strong>
       {overlaps.map((o) => (
-        <p key={o.visitId}>Job {o.jobNumber}, {o.startTime}–{o.endTime}</p>
+        <p key={o.visitId}>{jobRef(o.jobNumber)}, {o.startTime} to {o.endTime}</p>
       ))}
     </div>
   );
@@ -101,7 +104,7 @@ export function VisitForm({
     api<Tech[]>("GET", "/technicians").then((t) => {
       setTechs(t);
       if (!technicianId && t.length === 1) setTechnicianId(t[0]!.id);
-    });
+    }, (err) => setError(explain(err, "Couldn't load the technicians.")));
   }, []);
 
   async function submit(e: FormEvent) {
@@ -110,7 +113,7 @@ export function VisitForm({
     try {
       setOverlaps(await onSubmit({ technicianId, date, startTime, durationMinutes: duration }));
     } catch (err) {
-      setError((err instanceof ApiError && ERRORS[err.code]) || "Couldn't save the Visit.");
+      setError(explain(err, "Couldn't save the visit.", ERRORS));
     }
   }
 
@@ -142,7 +145,7 @@ export function VisitForm({
         </label>
       </div>
       <OverlapNote overlaps={overlaps} />
-      {error && <p className="error" role="alert">{error}</p>}
+      <ErrorText>{error}</ErrorText>
       <div className="row">
         {onCancel && <button type="button" className="secondary" onClick={onCancel}>Cancel</button>}
         <button>{submitLabel}</button>
@@ -153,13 +156,10 @@ export function VisitForm({
 
 /** Visits on a Job, with booking and moving. */
 export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; open: boolean; feeDue: boolean; onChanged: () => void }) {
-  const [visits, setVisits] = useState<Visit[]>([]);
+  const { data, reload: load, waiting } = useLoad<Visit[]>(`/jobs/${jobId}/visits`, "Couldn't load the visits.");
+  const visits = data ?? [];
   const [booking, setBooking] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
-  const load = () => api<Visit[]>("GET", `/jobs/${jobId}/visits`).then(setVisits);
-  useEffect(() => {
-    load();
-  }, [jobId]);
   // Km is worked out in the background after booking: look again shortly while any is pending.
   const pending = visits.some((v) => v.travel.pending && !v.travel.error);
   useEffect(() => {
@@ -173,13 +173,14 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
   };
 
   return (
-    <section className="stack">
-      <h3>Visits</h3>
-      {visits.length === 0 && <p className="muted">No Visits yet.</p>}
+    <section>
+      <h2>Visits</h2>
+      {waiting}
+      {data?.length === 0 && <p className="muted">No visits yet.</p>}
       <ul className="list">
         {visits.map((v) =>
           editing === v.id ? (
-            <li key={v.id} className="card">
+            <li key={v.id}>
               <VisitForm
                 initial={{ technicianId: v.technician.id, date: v.date, startTime: v.startTime, durationMinutes: v.durationMinutes }}
                 submitLabel="Save"
@@ -188,6 +189,7 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
                   const res = await api<{ warnings: Overlap[] }>("PATCH", `/visits/${v.id}`, body);
                   await load();
                   onChanged();
+                  say("The visit is saved");
                   if (!res.warnings.length) setEditing(null);
                   return res.warnings;
                 }}
@@ -196,8 +198,8 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
           ) : (
             <li key={v.id}>
               <div>
-                <strong>{dayLabel(v.date)} {v.startTime}–{endTime(v.startTime, v.durationMinutes)}</strong>
-                <div className="muted small">{v.technician.name} · {v.status}</div>
+                <strong>{dayLabel(v.date)}, {v.startTime} to {endTime(v.startTime, v.durationMinutes)}</strong>
+                <div className="muted small">{v.technician.name}, {v.status.toLowerCase()}</div>
                 {FEATURES.travelKm && <TravelLine visitId={v.id} travel={v.travel} onChanged={kmChanged} />}
                 {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
                 {v.closeOut && v.closeOut.partsUsed.length > 0 && (
@@ -227,87 +229,83 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
       {open &&
         (booking ? (
           <div className="card stack">
-            {feeDue && <p className="warning">The client hasn't paid the fee yet.</p>}
+            {feeDue && <p className="note">The client hasn't paid the fee yet.</p>}
             <VisitForm
-              submitLabel={feeDue ? "Book it anyway" : "Book Visit"}
+              submitLabel={feeDue ? "Book it anyway" : "Book the visit"}
               onCancel={() => setBooking(false)}
               onSubmit={async (body) => {
                 const res = await api<{ warnings: Overlap[] }>("POST", `/jobs/${jobId}/visits`, { ...body, withoutFee: feeDue });
                 await load();
                 onChanged();
+                say("The visit is booked");
                 if (!res.warnings.length) setBooking(false);
                 return res.warnings;
               }}
             />
           </div>
         ) : (
-          <button onClick={() => setBooking(true)}>{visits.length ? "Book another Visit" : "Schedule a Visit"}</button>
+          data && <button className="secondary" onClick={() => setBooking(true)}>{visits.length ? "Book another visit" : "Book a visit"}</button>
         ))}
     </section>
   );
 }
 
-/** Day / week board per Technician. */
-export function Board({ onOpenJob }: { onOpenJob: (jobId: string) => void }) {
-  const [mode, setMode] = useState<"day" | "week">("week");
-  const [anchor, setAnchor] = useState(todayInCapeTown());
-  const [data, setData] = useState<{ technicians: Tech[]; visits: BoardVisit[] } | null>(null);
+/** The day or the week of every technician, at /planner?day=2026-12-28&view=week. */
+export function Planner() {
+  const { query } = useAddress();
+  const today = todayInCapeTown();
+  const asked = query.get("day") ?? "";
+  const anchor = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked)) ? asked : today;
+  // A phone has room for a day, and a computer for the week.
+  const mode = query.get("view") ?? (window.matchMedia("(min-width: 900px)").matches ? "week" : "day");
   const from = mode === "day" ? anchor : mondayOf(anchor);
   const days = mode === "day" ? [anchor] : Array.from({ length: 7 }, (_, i) => addDays(from, i));
   const to = days[days.length - 1]!;
-
-  useEffect(() => {
-    setData(null);
-    api<{ technicians: Tech[]; visits: BoardVisit[] }>("GET", `/schedule?from=${from}&to=${to}`).then(setData);
-  }, [from, to]);
+  const { data, waiting } = useLoad<{ technicians: Tech[]; visits: BoardVisit[] }>(`/schedule?from=${from}&to=${to}`, "Couldn't load the planner.");
 
   const step = mode === "day" ? 1 : 7;
+  const go = (day: string) => setQuery({ day: day === today ? null : day });
   return (
-    <section className="stack">
-      <div className="row">
-        <div className="segmented">
-          <button className={mode === "day" ? "" : "secondary"} onClick={() => setMode("day")}>Day</button>
-          <button className={mode === "week" ? "" : "secondary"} onClick={() => setMode("week")}>Week</button>
-        </div>
-        <div className="segmented">
-          <button className="secondary" aria-label="Previous" onClick={() => setAnchor(addDays(anchor, -step))}>‹</button>
-          <button className="secondary" onClick={() => setAnchor(todayInCapeTown())}>Today</button>
-          <button className="secondary" aria-label="Next" onClick={() => setAnchor(addDays(anchor, step))}>›</button>
-        </div>
+    <Page title="Planner" sub={mode === "day" ? dayLabel(from) : `${dayLabel(from)} to ${dayLabel(to)}`}>
+      <div className="chips">
+        <button aria-pressed={mode === "day"} onClick={() => setQuery({ view: "day" })}>Day</button>
+        <button aria-pressed={mode !== "day"} onClick={() => setQuery({ view: "week" })}>Week</button>
+        <button aria-label={mode === "day" ? "The day before" : "The week before"} onClick={() => go(addDays(anchor, -step))}>‹</button>
+        <button onClick={() => go(today)}>Today</button>
+        <button aria-label={mode === "day" ? "The day after" : "The week after"} onClick={() => go(addDays(anchor, step))}>›</button>
       </div>
-      <p className="muted">{mode === "day" ? dayLabel(from) : `${dayLabel(from)} – ${dayLabel(to)}`}</p>
       {!data ? (
-        <p className="muted">Loading…</p>
+        waiting
       ) : data.technicians.length === 0 ? (
-        <p className="muted">Add a Technician under Users to start scheduling.</p>
+        <p className="muted">There are no technicians yet. The owner adds them under Users in the menu.</p>
       ) : (
         <div className="board">
           {data.technicians.map((t) => (
-            <div key={t.id} className="board-tech" style={{ ["--days" as string]: days.length }}>
-              <h3>{t.name}</h3>
+            <section key={t.id} className="board-tech" style={{ ["--days" as string]: days.length }}>
+              <h2>{t.name}</h2>
               {days.map((d) => {
                 const vs = data.visits.filter((v) => v.technicianId === t.id && v.date === d);
                 return (
-                  <div key={d} className={`board-day${d === todayInCapeTown() ? " today" : ""}`}>
-                    {mode === "week" && <div className="muted small">{dayLabel(d)}</div>}
+                  <div key={d} className={`board-day${d === today ? " today" : ""}`}>
+                    {mode !== "day" && <h3 className="small">{dayLabel(d)}{d === today && ", today"}</h3>}
                     {vs.length === 0 ? (
-                      <div className="muted small">—</div>
+                      <p className="muted small">Nothing planned</p>
                     ) : (
                       vs.map((v) => (
-                        <button key={v.id} className={`board-visit status-${v.status.replace(/\s/g, "-").toLowerCase()}`} onClick={() => onOpenJob(v.jobId)}>
-                          <strong>{v.startTime}–{endTime(v.startTime, v.durationMinutes)}</strong> Job {v.jobNumber}
-                          <span>{v.customerName} · {v.suburb} · {v.applianceType}</span>
-                          <span className="small">{v.status}</span>
-                        </button>
+                        <Link key={v.id} className={`board-visit${v.status === "Done" ? " done" : ""}`} to={`/jobs/${jobRef(v.jobNumber)}`}>
+                          <strong>{jobRef(v.jobNumber)} {v.applianceType}</strong>
+                          <span className="small">{v.startTime} to {endTime(v.startTime, v.durationMinutes)}, {v.status.toLowerCase()}</span>
+                          <span className="muted small">{[v.suburb, v.customerName].filter(Boolean).join(", ")}</span>
+                        </Link>
                       ))
                     )}
                   </div>
                 );
               })}
-            </div>
+            </section>
           ))}
         </div>
       )}
-    </section>
+    </Page>
   );
 }

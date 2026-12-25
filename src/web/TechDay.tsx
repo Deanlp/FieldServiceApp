@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { FEATURES } from "../domain/features";
 import { km, parseKmInput } from "./Travel";
-import { api, ApiError } from "./api";
+import { jobRef } from "../domain/job-number";
+import { api } from "./api";
 import { ItemSearch } from "./ItemSearch";
+import { Link, navigate, setQuery, useAddress } from "./router";
 import { dayLabel, todayInCapeTown } from "./Schedule";
+import { ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
 
 interface DayVisit {
   id: string;
@@ -87,67 +90,83 @@ function usePositionReporter(visitId: string | null) {
   }, [visitId]);
 }
 
-export function TechDay() {
-  const [date, setDate] = useState(todayInCapeTown());
-  const [visits, setVisits] = useState<DayVisit[] | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [onTheWay, setOnTheWay] = useState<string | null>(null);
-  usePositionReporter(FEATURES.liveMap ? onTheWay : null);
-
-  useEffect(() => {
-    if (open) return;
-    setVisits(null);
-    setFailed(false);
-    api<DayVisit[]>("GET", `/my/visits?date=${date}`)
-      .then((v) => {
-        setVisits(v);
-        // Picks up a Visit already on the way when the app is reopened.
-        if (date === todayInCapeTown()) setOnTheWay(v.find((x) => x.status === "On my way")?.id ?? null);
-      })
-      .catch(() => setFailed(true));
-  }, [date, open]);
-
-  if (open)
-    return (
-      <VisitDetailView
-        id={open}
-        onBack={() => setOpen(null)}
-        onStatus={(id, status) => setOnTheWay((cur) => (status === "On my way" ? id : cur === id ? null : cur))}
-      />
-    );
+/** A technician's own visits on one day, at /my-day?day=2026-12-28. */
+export function MyDay() {
+  const today = todayInCapeTown();
+  const asked = useAddress().query.get("day") ?? "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked)) ? asked : today;
+  const { data: visits, waiting } = useLoad<DayVisit[]>(`/my/visits?date=${date}`, "Couldn't load your visits.");
+  const go = (day: string) => setQuery({ day: day === today ? null : day });
+  // Picks up a visit already on the way when the app is reopened.
+  usePositionReporter(FEATURES.liveMap && date === today ? (visits?.find((v) => v.status === "On my way")?.id ?? null) : null);
 
   const next = visits?.find((v) => v.status !== "Done");
   return (
-    <section className="stack">
-      <div className="segmented">
-        <button className="secondary" aria-label="Previous day" onClick={() => setDate(addDays(date, -1))}>‹</button>
-        <button className="secondary" onClick={() => setDate(todayInCapeTown())}>{date === todayInCapeTown() ? "Today" : "Back to today"}</button>
-        <button className="secondary" aria-label="Next day" onClick={() => setDate(addDays(date, 1))}>›</button>
+    <Page title="My day" sub={dayLabel(date)}>
+      <div className="chips">
+        <button aria-label="The day before" onClick={() => go(addDays(date, -1))}>‹</button>
+        <button aria-pressed={date === today} onClick={() => go(today)}>Today</button>
+        <button aria-label="The day after" onClick={() => go(addDays(date, 1))}>›</button>
       </div>
-      <h2>{dayLabel(date)}</h2>
-      {failed ? (
-        <p className="error">Can't load your Visits. Check your connection.</p>
-      ) : visits === null ? (
-        <p className="muted">Loading…</p>
+      {!visits ? (
+        waiting
       ) : visits.length === 0 ? (
-        <p className="muted">No Visits {date === todayInCapeTown() ? "today" : "on this day"}.</p>
+        <p className="muted">No visits {date === today ? "today" : "on this day"}.</p>
       ) : (
         <ul className="list">
           {visits.map((v) => (
-            <li key={v.id} className={`clickable big${v === next ? " next" : ""}${v.status === "Done" ? " done" : ""}`} onClick={() => setOpen(v.id)}>
-              <div>
-                {v === next && <span className="tag">Next</span>}
-                {v.status !== "Scheduled" && <span className="tag">{v.status}</span>}
-                <strong>{v.startTime}–{endTime(v.startTime, v.durationMinutes)}</strong> {v.customerName}
-                <div className="muted small">{v.suburb} · {v.applianceType}</div>
-                <div className="small">{v.reportedFault}</div>
-              </div>
+            <li key={v.id} className={v.status === "Done" ? "done" : ""}>
+              <Link className="item" to={`/visits/${v.id}`}>
+                <strong>{v.startTime} {v.customerName}</strong>
+                <span className="pills">
+                  {v === next && <Pill tone="main">Next</Pill>}
+                  {v.status !== "Scheduled" && <Pill tone={v.status === "Done" ? "good" : "warn"}>{v.status}</Pill>}
+                </span>
+                <span>{[v.applianceType, v.suburb].filter(Boolean).join(", ")}</span>
+                <span className="muted small">{v.reportedFault}</span>
+              </Link>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Page>
+  );
+}
+
+interface MyJob {
+  number: number;
+  status: string;
+  applianceType: string;
+  brand: string | null;
+  suburb: string;
+  customerName: string;
+  lastVisit: { id: string; date: string };
+}
+
+/** The jobs a technician has a visit on, at /my-jobs. Each opens at the last of those visits. */
+export function MyJobs() {
+  const { data: jobs, waiting } = useLoad<MyJob[]>("/my/jobs", "Couldn't load your jobs.");
+  return (
+    <Page title="My jobs" sub="The jobs you have a visit on">
+      {!jobs ? (
+        waiting
+      ) : jobs.length === 0 ? (
+        <p className="muted">No jobs yet.</p>
+      ) : (
+        <ul className="list">
+          {jobs.map((j) => (
+            <li key={j.number}>
+              <Link className="item" to={`/visits/${j.lastVisit.id}`}>
+                <strong>{jobRef(j.number)} {j.customerName}</strong>
+                <span className="pills"><StatusPill status={j.status} /></span>
+                <span>{[[j.brand, j.applianceType].filter(Boolean).join(" "), j.suburb].filter(Boolean).join(", ")}</span>
+                <span className="muted small">Your last visit: {dayLabel(j.lastVisit.date)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Page>
   );
 }
 
@@ -174,7 +193,7 @@ function currentLocation(maximumAge = 15000): Promise<{ lat: number; lng: number
 
 const BUTTON_LABEL: Record<string, string> = { "On my way": "On my way", "On site": "I'm on site", Done: "Done" };
 
-function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (patch: Partial<VisitDetail>) => void; onFinish: () => void }) {
+function StatusButtons({ v, onChange }: { v: VisitDetail; onChange: (patch: Partial<VisitDetail>) => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [seen, setSeen] = useState(noticeSeen());
@@ -188,8 +207,8 @@ function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (p
       const res = await api<{ status: string; nextStatus: string | null; canUndo: boolean }>("POST", `/my/visits/${v.id}/status`, { to: v.nextStatus, location });
       onChange(res);
       if (FEATURES.liveMap && !location) setMessage("Saved without your location (location is off or unavailable).");
-    } catch {
-      setMessage("Couldn't save. Check your connection and tap again.");
+    } catch (err) {
+      setMessage(explain(err, "Couldn't save."));
     } finally {
       setBusy(false);
     }
@@ -201,7 +220,7 @@ function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (p
     try {
       onChange(await api<{ status: string; nextStatus: string | null; canUndo: boolean }>("POST", `/my/visits/${v.id}/undo`));
     } catch (err) {
-      setMessage(err instanceof ApiError && err.code === "undo_window_passed" ? "Too late to undo. Ask the office to correct it." : "Couldn't undo.");
+      setMessage(explain(err, "Couldn't undo.", { undo_window_passed: "Too late to undo. Ask the office to correct it." }));
       onChange({ canUndo: false });
     } finally {
       setBusy(false);
@@ -233,106 +252,103 @@ function StatusButtons({ v, onChange, onFinish }: { v: VisitDetail; onChange: (p
   return (
     <div className="stack">
       {v.nextStatus === "Done" ? (
-        <button className="big-button" onClick={onFinish}>Finish Visit</button>
+        <Link className="button big-button" to={`/visits/${v.id}/finish`}>Finish the visit</Link>
       ) : v.nextStatus ? (
         <button className="big-button" disabled={busy} onClick={tap}>
           {busy ? "Saving…" : BUTTON_LABEL[v.nextStatus]}
         </button>
       ) : (
-        <p className="tag-line">Visit finished ✔</p>
+        <p className="note good">The visit is finished.</p>
       )}
       {v.canUndo && (
         <button className="link" disabled={busy} onClick={undo}>Tapped by mistake? Undo</button>
       )}
-      {FEATURES.liveMap && v.status === "On my way" && <p className="muted small">📍 Sharing your location with the office until you tap "I'm on site".</p>}
-      {message && <p className="muted small" role="status">{message}</p>}
+      {FEATURES.liveMap && v.status === "On my way" && <p className="muted small">Sharing your location with the office until you tap "I'm on site".</p>}
+      <ErrorText>{message}</ErrorText>
     </div>
   );
 }
 
-function VisitDetailView({ id, onBack, onStatus }: { id: string; onBack: () => void; onStatus: (id: string, status: string) => void }) {
-  const [v, setV] = useState<VisitDetail | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [finishing, setFinishing] = useState(false);
-  const load = () => api<VisitDetail>("GET", `/my/visits/${id}`).then(setV).catch(() => setFailed(true));
-  useEffect(() => {
-    load();
-  }, [id]);
+/** One of the technician's own visits, at /visits/:id, and its report at /visits/:id/finish. */
+export function VisitView({ id, finishing = false }: { id: string; finishing?: boolean }) {
+  const { data: v, setData: setV, waiting } = useLoad<VisitDetail>(`/my/visits/${id}`, "Couldn't open this visit.");
+  usePositionReporter(FEATURES.liveMap && v?.status === "On my way" ? v.id : null);
   // The undo button disappears by itself once the 2-minute window has passed.
   useEffect(() => {
     if (!v?.canUndo) return;
-    const t = setTimeout(() => setV((x) => (x ? { ...x, canUndo: false } : x)), 2 * 60_000);
+    const t = setTimeout(() => setV({ ...v, canUndo: false }), 2 * 60_000);
     return () => clearTimeout(t);
-  }, [v?.canUndo, v?.status]);
+  }, [v]);
 
-  if (failed) return <section className="stack"><button className="link back" onClick={onBack}>← My day</button><p className="error">Can't load this Visit.</p></section>;
-  if (!v) return <p className="muted">Loading…</p>;
-  if (finishing)
-    return (
-      <CloseOutForm
-        visit={v}
-        onCancel={() => setFinishing(false)}
-        onDone={() => {
-          setFinishing(false);
-          load();
-        }}
-      />
-    );
+  const back = { to: "/my-day", label: "My day" };
+  if (!v) return <Page title="Visit" back={back}>{waiting}</Page>;
+  if (finishing && v.nextStatus === "Done") return <CloseOutForm visit={v} />;
 
   const a = v.appliance;
   const address = [v.address.line, v.address.suburb].filter(Boolean).join(", ");
   return (
-    <section className="stack">
-      <button className="link back" onClick={onBack}>← My day</button>
-      <div className="card stack">
-        <h2>{v.startTime}–{endTime(v.startTime, v.durationMinutes)} · Job {v.jobNumber}</h2>
-        <p className="muted small">{dayLabel(v.date)} · {v.status}</p>
-        <StatusButtons
-          v={v}
-          onChange={(patch) => {
-            setV({ ...v, ...patch });
-            if (patch.status) onStatus(v.id, patch.status);
-          }}
-          onFinish={() => setFinishing(true)}
-        />
-        <p><strong>{v.customer.name}</strong></p>
-        {v.customer.phones.map((p) => (
-          <a key={p} className="action-link" href={`tel:${p}`}>📞 {displayPhone(p)}</a>
-        ))}
-        <a className="action-link" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">
-          📍 {address}
-        </a>
+    <Page
+      title={jobRef(v.jobNumber)}
+      sub={`${[a.brand, a.type].filter(Boolean).join(" ")}, ${v.customer.name}`}
+      back={back}
+      pills={<Pill tone={v.status === "Done" ? "good" : v.status === "Scheduled" ? undefined : "warn"}>{v.status}</Pill>}
+    >
+      <section className="next stack">
+        <h2>{dayLabel(v.date)}, {v.startTime} to {endTime(v.startTime, v.durationMinutes)}</h2>
+        <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} />
+      </section>
+      <div className="columns">
+        <div>
+          <section>
+            <h2>Where and who</h2>
+            <dl>
+              <dt>Address</dt>
+              <dd>
+                <a className="big-link" href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`} target="_blank" rel="noreferrer">{address}</a>
+              </dd>
+              <dt>Phone</dt>
+              <dd>{v.customer.phones.map((p) => <a key={p} className="big-link" href={`tel:${p}`}>{displayPhone(p)}</a>)}</dd>
+            </dl>
+          </section>
+          <section>
+            <h2>The problem</h2>
+            <p className="notes">{v.reportedFault}</p>
+            {v.faultCategory && <p className="muted small">Fault category: {v.faultCategory}</p>}
+          </section>
+          <section>
+            <h2>Appliance</h2>
+            <dl>
+              <dt>Type</dt><dd>{a.type}</dd>
+              <dt>Make</dt><dd>{a.brand ?? "Not set"}</dd>
+              <dt>Model</dt><dd>{a.model ?? "Not set"}</dd>
+              <dt>Serial number</dt><dd>{a.serialNumber ?? "Not set"}</dd>
+              {a.purchaseDate && <><dt>Bought</dt><dd>{a.purchaseDate}</dd></>}
+            </dl>
+          </section>
+        </div>
+        <section>
+          <h2>Other visits on this job</h2>
+          {v.pastVisits.length === 0 ? (
+            <p className="muted">None yet.</p>
+          ) : (
+            <ul className="list">
+              {v.pastVisits.map((p) => (
+                <li key={p.id}>
+                  <div>
+                    <strong>{dayLabel(p.date)}</strong>
+                    <div className="muted small">{p.technicianName}, {p.status.toLowerCase()}</div>
+                    {p.workNotes && <p className="notes">{p.workNotes}</p>}
+                    {p.partsUsed.length > 0 && <div className="small">Fitted: {p.partsUsed.map(partText).join("; ")}</div>}
+                    {p.partsNeeded.length > 0 && <div className="small">Still needed: {p.partsNeeded.map(partText).join("; ")}</div>}
+                    {p.photos.length > 0 && <Thumbs ids={p.photos.map((x) => x.id)} />}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
-      <div className="card stack">
-        <p>
-          <strong>{a.type}</strong>
-          {a.brand ? ` · ${a.brand}` : ""}
-          {a.model ? ` · ${a.model}` : ""}
-        </p>
-        {a.serialNumber && <p className="small">S/N {a.serialNumber}{a.purchaseDate ? ` · bought ${a.purchaseDate}` : ""}</p>}
-        <p>{v.reportedFault}</p>
-        {v.faultCategory && <p className="muted small">Category: {v.faultCategory}</p>}
-      </div>
-      <h3>Earlier Visits on this Job</h3>
-      {v.pastVisits.length === 0 ? (
-        <p className="muted">None yet.</p>
-      ) : (
-        <ul className="list">
-          {v.pastVisits.map((p) => (
-            <li key={p.id}>
-              <div>
-                <strong>{dayLabel(p.date)} {p.startTime}</strong>
-                <div className="muted small">{p.technicianName} · {p.status}</div>
-                {p.workNotes && <p className="notes">{p.workNotes}</p>}
-                {p.partsUsed.length > 0 && <div className="small">Fitted: {p.partsUsed.map(partText).join("; ")}</div>}
-                {p.partsNeeded.length > 0 && <div className="small">Still needed: {p.partsNeeded.map(partText).join("; ")}</div>}
-                {p.photos.length > 0 && <Thumbs ids={p.photos.map((x) => x.id)} />}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+    </Page>
   );
 }
 
@@ -382,7 +398,7 @@ function PartRows({ label, parts, onChange }: { label: string; parts: Part[]; on
           </div>
         ) : (
         <div key={i} className="part-row">
-          <input aria-label="Part number" placeholder="Part no." value={p.partNumber} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, partNumber: e.target.value } : x)))} />
+          <input aria-label="Part number" placeholder="Part number" value={p.partNumber} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, partNumber: e.target.value } : x)))} />
           <input aria-label="Description" placeholder="Description" value={p.description} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))} />
           <input aria-label="Quantity" type="number" inputMode="numeric" min={1} value={p.quantity} onChange={(e) => onChange(parts.map((x, j) => (j === i ? { ...x, quantity: Number(e.target.value) } : x)))} />
           <button type="button" className="secondary" aria-label="Remove part" onClick={() => onChange(parts.filter((_, j) => j !== i))}>×</button>
@@ -404,7 +420,7 @@ const CLOSE_ERRORS: Record<string, string> = {
   invalid_km: "Travel km must be a number from 0 to 2 000.",
 };
 
-function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCancel: () => void; onDone: () => void }) {
+function CloseOutForm({ visit }: { visit: VisitDetail }) {
   const [notes, setNotes] = useState("");
   const [category, setCategory] = useState(visit.faultCategory ?? "");
   const [categories, setCategories] = useState<string[]>([]);
@@ -418,7 +434,7 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
   const [kmOverride, setKmOverride] = useState("");
 
   useEffect(() => {
-    api<string[]>("GET", "/my/fault-categories").then(setCategories);
+    api<string[]>("GET", "/my/fault-categories").then(setCategories, () => {});
   }, []);
 
   async function addPhotos(files: FileList | null) {
@@ -433,7 +449,7 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
         const { id } = (await res.json()) as { id: string };
         setPhotos((p) => [...p, id]);
       } catch {
-        setError("A photo didn't upload. Check your connection and try again.");
+        setError("A photo didn't upload. Check your signal, then add it again.");
       } finally {
         setUploading((n) => n - 1);
       }
@@ -460,21 +476,21 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
         location,
         roundTripKm,
       });
-      onDone();
+      say("The visit is saved");
+      navigate(`/visits/${visit.id}`, { replace: true });
     } catch (err) {
-      setError((err instanceof ApiError && CLOSE_ERRORS[err.code]) || "Couldn't save. Check your connection and tap Finish again. Nothing you typed is lost.");
+      setError(explain(err, "Couldn't save the visit. What you typed is still here.", CLOSE_ERRORS));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section className="stack">
-      <button className="link back" onClick={onCancel}>← Back to Visit</button>
-      <h2>Finish Visit · Job {visit.jobNumber}</h2>
+    <Page title="Visit report" sub={`${jobRef(visit.jobNumber)}, ${visit.appliance.type}, ${visit.customer.name}`} back={{ to: `/visits/${visit.id}`, label: jobRef(visit.jobNumber) }}>
+      <div className="stack form">
       <label>
-        What did you do?
-        <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Replaced thermocouple, tested OK" />
+        What was wrong and what did you do?
+        <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Say it in your own words" />
       </label>
       <label>
         Fault category
@@ -484,11 +500,11 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
         </select>
       </label>
       <div className="stack">
-        <strong>Photos</strong>
+        <h2>Photos</h2>
         <Thumbs ids={photos} onRemove={removePhoto} />
         <label className="photo-button">
-          {uploading > 0 ? `Uploading ${uploading}…` : "📷 Take or add photos"}
-          <input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ""; }} />
+          {uploading > 0 ? `Uploading ${uploading}…` : "Take or add photos"}
+          <input type="file" accept="image/*" capture="environment" multiple className="unseen" onChange={(e) => { addPhotos(e.target.files); e.target.value = ""; }} />
         </label>
       </div>
       <PartRows label="Parts fitted" parts={used} onChange={setUsed} />
@@ -500,12 +516,13 @@ function CloseOutForm({ visit, onCancel, onDone }: { visit: VisitDetail; onCance
           <span className="muted small">
             {visit.travel.roundTripKm !== null
               ? `${km(visit.travel.roundTripKm)} ${visit.travel.source === "calculated" ? "worked out by the app" : "entered by hand"}. Only fill this in if you drove a different distance.`
-              : "The app couldn't work out the km for this Visit. Enter the round trip if you know it."}
+              : "The app couldn't work out the km for this visit. Enter the round trip if you know it."}
           </span>
         </label>
       )}
-      {error && <p className="error" role="alert">{error}</p>}
-      <button className="big-button" disabled={busy || uploading > 0} onClick={save}>{busy ? "Saving…" : "Save and finish"}</button>
-    </section>
+      <ErrorText>{error}</ErrorText>
+      <button className="big-button" disabled={busy || uploading > 0} onClick={save}>{busy ? "Saving…" : "Save the visit"}</button>
+      </div>
+    </Page>
   );
 }

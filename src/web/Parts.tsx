@@ -1,8 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
 import { isOpen } from "../domain/job-lifecycle";
-import { api, ApiError } from "./api";
+import { jobRef } from "../domain/job-number";
+import { api } from "./api";
+import { Link } from "./router";
 import { dayLabel, todayInCapeTown } from "./Schedule";
+import { ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
 
 interface ItemListStatus {
   count: number;
@@ -59,37 +62,40 @@ const ERRORS: Record<string, string> = {
   invalid_part: "Each part needs a part number, a description and a quantity of 1 or more.",
   invalid_date: "That date isn't valid.",
   invalid_expected_date: "The expected date can't be before the order date.",
-  job_not_open: "This Job is closed.",
+  job_not_open: "This job is closed.",
 };
 const partText = (p: { quantity: number; partNumber: string; description: string }) => `${p.quantity} × ${p.partNumber} ${p.description}`;
 
 /** Parts ordered for one Job, with ordering, arrival and the "parts in" banner. */
 export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; status: string; onChanged: () => void }) {
-  const [data, setData] = useState<JobParts | null>(null);
+  const { data, reload: load, waiting } = useLoad<JobParts>(`/jobs/${jobId}/parts-orders`, "Couldn't load the parts.");
   const [ordering, setOrdering] = useState(false);
-  const load = () => api<JobParts>("GET", `/jobs/${jobId}/parts-orders`).then(setData);
-  useEffect(() => {
-    load();
-  }, [jobId]);
-  if (!data) return null;
+  const [error, setError] = useState<string | null>(null);
+  if (!data) return <section><h2>Parts</h2>{waiting}</section>;
 
   const today = todayInCapeTown();
   const open = isOpen(status);
 
-  async function patch(id: string, body: object) {
-    await api("PATCH", `/parts-orders/${id}`, body);
-    await load();
-    onChanged();
+  async function change(method: "PATCH" | "DELETE", id: string, body: object | undefined, saved: string) {
+    setError(null);
+    try {
+      await api(method, `/parts-orders/${id}`, body);
+      await load();
+      onChanged();
+      say(saved);
+    } catch (err) {
+      setError(explain(err, "Couldn't save that.", { invalid_date: "That date isn't valid.", invalid_expected_date: ERRORS.invalid_expected_date! }));
+    }
   }
 
   return (
-    <section className="stack">
-      <h3>Parts</h3>
-      {data.partsIn && data.needed.length === 0 && status === "To book" && <div className="banner">✔ All parts are in. Book the return Visit.</div>}
-      {data.orders.length === 0 && data.needed.length === 0 && <p className="muted">Nothing ordered.</p>}
+    <section>
+      <h2>Parts</h2>
+      {data.partsIn && data.needed.length === 0 && status === "To book" && <p className="note good">All parts are here. Book the return visit.</p>}
+      {data.orders.length === 0 && data.needed.length === 0 && <p className="muted">No parts on this job.</p>}
       {data.needed.length > 0 && (
-        <div className="warning">
-          <strong>Technician says these are still needed</strong>
+        <div className="note">
+          <strong>The technician still needs</strong>
           {data.needed.map((n) => <p key={n.id}>{partText(n)}</p>)}
         </div>
       )}
@@ -101,7 +107,7 @@ export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; s
               <div>
                 <strong>{partText(o)}</strong>
                 <div className="muted small">
-                  {o.supplier}{o.supplierRef ? ` · ${o.supplierRef}` : ""} ·{" "}
+                  {o.supplier}{o.supplierRef ? ` ${o.supplierRef}` : ""},{" "}
                   {o.arrivedAt
                     ? `arrived ${new Date(o.arrivedAt).toLocaleDateString("en-ZA", { day: "numeric", month: "short", timeZone: "Africa/Johannesburg" })}`
                     : o.expectedDate
@@ -111,15 +117,15 @@ export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; s
               </div>
               <div className="row-actions">
                 {o.arrivedAt ? (
-                  <button className="secondary" onClick={() => patch(o.id, { arrived: false })}>Not arrived</button>
+                  <button className="secondary" onClick={() => change("PATCH", o.id, { arrived: false }, "Marked as not arrived")}>Not arrived</button>
                 ) : (
                   <>
-                    <button onClick={() => patch(o.id, { arrived: true })}>Arrived</button>
+                    <button onClick={() => change("PATCH", o.id, { arrived: true }, "Marked as arrived")}>Arrived</button>
                     <button
                       className="secondary"
                       onClick={() => {
                         const d = prompt("New expected date (YYYY-MM-DD)", o.expectedDate ?? "");
-                        if (d) patch(o.id, { expectedDate: d }).catch(() => alert("That date isn't valid, or is before the order date."));
+                        if (d) void change("PATCH", o.id, { expectedDate: d }, "The date is saved");
                       }}
                     >
                       Date
@@ -128,8 +134,8 @@ export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; s
                 )}
                 <button
                   className="secondary danger"
-                  aria-label="Remove line"
-                  onClick={() => confirm(`Remove ${partText(o)}?`) && api("DELETE", `/parts-orders/${o.id}`).then(load).then(onChanged)}
+                  aria-label={`Remove ${partText(o)}`}
+                  onClick={() => { if (confirm(`Remove ${partText(o)}?`)) void change("DELETE", o.id, undefined, "The part is removed"); }}
                 >
                   ×
                 </button>
@@ -138,6 +144,7 @@ export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; s
           );
         })}
       </ul>
+      <ErrorText>{error}</ErrorText>
       {open &&
         (ordering ? (
           <OrderForm
@@ -151,7 +158,7 @@ export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; s
             }}
           />
         ) : (
-          <button className={data.orders.length ? "secondary" : ""} onClick={() => setOrdering(true)}>Order parts</button>
+          <button className="secondary" onClick={() => setOrdering(true)}>Order parts</button>
         ))}
     </section>
   );
@@ -180,9 +187,10 @@ function OrderForm({ jobId, needed, onCancel, onOrdered }: { jobId: string; need
         expectedDate: expectedDate || null,
         parts: parts.filter((p) => p.partNumber || p.description),
       });
+      say("The order is saved");
       onOrdered();
     } catch (err) {
-      setError((err instanceof ApiError && ERRORS[err.code]) || "Couldn't save the order. Check your connection and try again.");
+      setError(explain(err, "Couldn't save the order.", ERRORS));
     } finally {
       setBusy(false);
     }
@@ -195,7 +203,7 @@ function OrderForm({ jobId, needed, onCancel, onOrdered }: { jobId: string; need
       <div className="row">
         <label>
           Supplier
-          <input required value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="e.g. SMEG SA" />
+          <input required value={supplier} onChange={(e) => setSupplier(e.target.value)} placeholder="Who you order from" />
         </label>
         <label>
           Supplier order ref
@@ -216,7 +224,7 @@ function OrderForm({ jobId, needed, onCancel, onOrdered }: { jobId: string; need
         <legend>Parts</legend>
         {parts.map((p, i) => (
           <div key={i} className="part-row">
-            <input aria-label="Part number" placeholder="Part no." value={p.partNumber} onChange={(e) => set(i, { partNumber: e.target.value })} />
+            <input aria-label="Part number" placeholder="Part number" value={p.partNumber} onChange={(e) => set(i, { partNumber: e.target.value })} />
             <input aria-label="Description" placeholder="Description" value={p.description} onChange={(e) => set(i, { description: e.target.value })} />
             <input aria-label="Quantity" type="number" min={1} value={p.quantity} onChange={(e) => set(i, { quantity: Number(e.target.value) })} />
             <button type="button" className="secondary" aria-label="Remove part" onClick={() => setParts(parts.filter((_, j) => j !== i))}>×</button>
@@ -224,7 +232,7 @@ function OrderForm({ jobId, needed, onCancel, onOrdered }: { jobId: string; need
         ))}
         <button type="button" className="link" onClick={() => setParts([...parts, { partNumber: "", description: "", quantity: 1 }])}>+ Add a part</button>
       </fieldset>
-      {error && <p className="error" role="alert">{error}</p>}
+      <ErrorText>{error}</ErrorText>
       <div className="row">
         <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
         <button disabled={busy}>{busy ? "Saving…" : "Save order"}</button>
@@ -244,8 +252,9 @@ function ItemListPanel() {
     setBusy(true);
     try {
       setStatus(await api<ItemListStatus>("POST", "/items/refresh"));
-    } catch {
-      setStatus((s) => (s ? { ...s, lastError: "Couldn't reach the app. Check your connection and try again." } : s));
+    } catch (err) {
+      const lastError = explain(err, "Couldn't update the list.");
+      setStatus((s) => (s ? { ...s, lastError } : s));
     } finally {
       setBusy(false);
     }
@@ -265,44 +274,39 @@ function ItemListPanel() {
   );
 }
 
-/** Every Job waiting on parts, most urgent first. */
-export function WaitingForParts({ onOpenJob }: { onOpenJob: (jobId: string) => void }) {
-  const [rows, setRows] = useState<WaitingRow[] | null>(null);
-  useEffect(() => {
-    api<WaitingRow[]>("GET", "/parts/awaiting").then(setRows);
-  }, []);
-  if (!rows) return <p className="muted">Loading…</p>;
-  if (rows.length === 0)
-    return (
-      <section className="stack">
-        <p className="muted">No Jobs are waiting on parts.</p>
-        {FEATURES.itemSearch && <ItemListPanel />}
-      </section>
-    );
+/** Every job that waits for parts, most urgent first, at /parts. */
+export function WaitingForParts() {
+  const { data: rows, waiting } = useLoad<WaitingRow[]>("/parts/awaiting", "Couldn't load the parts.");
   return (
-    <section className="stack">
+    <Page title="Parts" sub="Jobs that wait for parts, most urgent first">
       {FEATURES.itemSearch && <ItemListPanel />}
-      <ul className="list">
-        {rows.map((r) => (
-          <li key={r.jobId} className={`clickable${r.overdue ? " overdue" : ""}${r.partsIn ? " ready" : ""}`} onClick={() => onOpenJob(r.jobId)}>
-            <div>
-              <strong>Job {r.jobNumber}</strong> {r.customerName}
-              {r.partsIn && <span className="tag good">Parts in: book return Visit</span>}
-              {r.overdue && <span className="tag bad">Overdue</span>}
-              {!r.ordered && <span className="tag warn">Not ordered yet</span>}
-              <div className="muted small">{r.suburb} · {r.applianceType}</div>
-              {r.outstanding.map((o) => (
-                <div key={o.id} className="small">
-                  {partText(o)} <span className="muted">· {o.supplier} · {o.expectedDate ? (o.overdue ? `was due ${dayLabel(o.expectedDate)}` : `due ${dayLabel(o.expectedDate)}`) : "no date"}</span>
-                </div>
-              ))}
-              {r.needed.map((n) => (
-                <div key={n.id} className="small muted">Needed: {partText(n)}</div>
-              ))}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
+      {!rows ? (
+        waiting
+      ) : rows.length === 0 ? (
+        <p className="muted">No jobs are waiting for parts.</p>
+      ) : (
+        <ul className="list">
+          {rows.map((r) => (
+            <li key={r.jobId}>
+              <Link className="item" to={`/jobs/${jobRef(r.jobNumber)}`}>
+                <strong>{jobRef(r.jobNumber)} {r.customerName}</strong>
+                <span className="pills">
+                  {r.partsIn && <Pill tone="good">All parts are here</Pill>}
+                  {r.overdue && <Pill tone="bad">Overdue</Pill>}
+                  {!r.ordered && <Pill tone="hot">Not ordered yet</Pill>}
+                </span>
+                <span>{[r.applianceType, r.suburb].filter(Boolean).join(", ")}</span>
+                <span className="muted small">
+                  {r.outstanding.map((o) => (
+                    <span key={o.id} className="line">{partText(o)}, {o.supplier}, {o.expectedDate ? (o.overdue ? `was due ${dayLabel(o.expectedDate)}` : `due ${dayLabel(o.expectedDate)}`) : "no date"}</span>
+                  ))}
+                  {r.needed.map((n) => <span key={n.id} className="line">Needed: {partText(n)}</span>)}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Page>
   );
 }

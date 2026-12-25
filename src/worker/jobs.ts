@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { applyEvent, isOpen, jobLabels, type ClosingReason, type JobEvent, type JobState, type JobStatus } from "../domain/job-lifecycle";
+import { parseJobRef } from "../domain/job-number";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
@@ -222,8 +223,11 @@ export function jobRoutes() {
     );
   });
 
+  /** One Job, by its id or by its number ("AR9010"), as in the address of its page. */
   r.get("/:id", async (c) => {
-    const job = await loadJob(c.var.db, c.req.param("id"));
+    const number = parseJobRef(c.req.param("id"));
+    const id = number === null ? c.req.param("id") : (await c.var.db.prepare("SELECT id FROM job WHERE number = ? AND business_id = :business").bind(number).first<{ id: string }>())?.id;
+    const job = id ? await loadJob(c.var.db, id) : null;
     return job ? c.json(job) : c.json({ error: "not_found" }, 404);
   });
 

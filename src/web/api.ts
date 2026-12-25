@@ -19,6 +19,9 @@ export class ApiError extends Error {
   }
 }
 
+/** The error code when the server couldn't be reached at all. */
+export const NO_CONNECTION = "no_connection";
+
 /** Fired when the server says that the session has ended, so that the app can clear the screen. */
 export const SESSION_ENDED = "session-ended";
 
@@ -28,6 +31,8 @@ export async function api<T>(method: string, path: string, body?: unknown, extra
     credentials: "same-origin",
     headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...extraHeaders },
     body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => {
+    throw new ApiError(0, NO_CONNECTION);
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (res.status === 401 && data.error === "unauthenticated") window.dispatchEvent(new Event(SESSION_ENDED));

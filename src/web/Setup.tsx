@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError } from "./api";
+import { APP_NAME } from "../domain/app-name";
+import { api } from "./api";
+import { ErrorText, explain, Loading } from "./ui";
 
 const ERRORS: Record<string, string> = {
   forbidden: "That setup key isn't right. It has to match SETUP_TOKEN on the Worker in Cloudflare.",
@@ -34,24 +36,24 @@ export function Setup({ onDone }: { onDone: (email: string) => void }) {
           : "Your setup key is right, but the app can't send email yet. Add RESEND_API_KEY and MAIL_FROM to the Worker in Cloudflare, then press the button again.",
       );
     } catch (err) {
-      setError((err instanceof ApiError && ERRORS[err.code]) || "Couldn't make the login. Check your connection and try again.");
+      setError(explain(err, "Couldn't make the login.", ERRORS));
     } finally {
       setBusy(false);
     }
   }
 
-  if (open === null) return <main className="shell"><p className="muted">Loading…</p></main>;
+  if (open === null) return <main className="shell"><Loading /></main>;
   if (!open)
     return (
       <main className="shell narrow stack">
-        <h1>Happy Home Field Service</h1>
+        <h1>{APP_NAME}</h1>
         <p>{ERRORS.already_set_up}</p>
-        <a href="/">Go to the sign-in page</a>
+        <a className="big-link" href="/">Go to the sign-in page</a>
       </main>
     );
   return (
-    <main className="shell narrow">
-      <h1>Happy Home Field Service</h1>
+    <main className="shell narrow stack">
+      <h1>{APP_NAME}</h1>
       <form onSubmit={submit} className="stack">
         <h2>Make the first login</h2>
         <p className="muted">This is for the owner, once. You add everyone else after you sign in.</p>
@@ -68,10 +70,10 @@ export function Setup({ onDone }: { onDone: (email: string) => void }) {
           Your email
           <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
-        {error && <p className="error" role="alert">{error}</p>}
+        <ErrorText>{error}</ErrorText>
         <button disabled={busy}>{busy ? "Making the login…" : "Make my login and email me a code"}</button>
         {/* A plain link: the page loads again at the sign-in screen. */}
-        <a href="/">Go to the sign-in page</a>
+        <a className="big-link" href="/">Go to the sign-in page</a>
       </form>
     </main>
   );

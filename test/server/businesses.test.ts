@@ -138,6 +138,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
   "GET /stats": [["office", `/stats?from=${TODAY}&to=${TODAY}`]],
   "GET /stats/csv/:report": [["office", `/stats/csv/partners?from=${TODAY}&to=${TODAY}`]],
   "GET /my/visits": [["technician", `/my/visits?date=${TODAY}`]],
+  "GET /my/jobs": [["technician", "/my/jobs"]],
   "GET /my/fault-categories": [["technician", "/my/fault-categories"]],
 };
 
@@ -199,9 +200,10 @@ describe("two businesses in one app", () => {
     expect((await save(second.owner)).map((w: any) => w.contactName)).toEqual(["Second Person", "Second Person"]);
   });
 
-  it("each count their own job numbers", async () => {
-    const { first, second } = await setup();
+  it("each count their own job numbers, and open their own job by its number", async () => {
+    const { h, first, second } = await setup();
     expect([first.jobNumber, second.jobNumber]).toEqual([1001, 1001]);
+    for (const me of [first, second]) expect((await h.call("GET", "/api/jobs/AR1001", undefined, me.owner)).body.id).toBe(me.ids.job);
   });
 
   it("can't link a new record to one of the other's", async () => {
