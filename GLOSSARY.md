@@ -52,6 +52,10 @@ _Avoid_: Sign-off, job card
 
 ### People and organisations
 
+**Business**:
+A company that uses the app, with its own people, contacts, jobs, pick-lists and settings. No business sees another's (ADR 0010). Today there is one.
+_Avoid_: Tenant, account, organisation
+
 **Contact**:
 Any person or organisation the business deals with. A **Contact** can play the role of **Customer**, **Payer** or **Partner** on a **Job**. On screen, an organisation is a "Company". A person can belong to a company, or stand alone.
 _Avoid_: Client, account
