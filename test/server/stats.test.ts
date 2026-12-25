@@ -12,16 +12,15 @@ async function setup() {
     owner = await h.signIn("owner@example.co.za");
   };
   const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
-  const smeg = (await call("POST", "/api/contacts", { kind: "organisation", name: "SMEG SA", phones: ["011 555 0025"], isPartner: true })).body.contact;
-  const hirsch = (await call("POST", "/api/contacts", { kind: "organisation", name: "Hirsch's", phones: ["021 555 0101"], isPartner: true })).body.contact;
+  const [smeg, hirsch] = [{ id: "smeg" }, { id: "hirschs" }]; // from the starting list
 
   const job = async (o: { type?: string; brand?: string; model?: string; fault?: string; channel?: string; partner?: { id: string }; warranty?: boolean; cancel?: boolean } = {}) => {
     const created = (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
         serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
-        leadChannel: o.channel ?? (o.partner ? "Partner" : "Repeat"),
-        partnerId: o.partner?.id,
+        leadChannel: o.channel,
+        partnerId: o.partner?.id ?? (o.warranty ? "smeg" : undefined),
         warranty: o.warranty ?? false,
         appliance: { type: o.type ?? "Oven", brand: o.brand, model: o.model },
         reportedFault: "Not working",
@@ -127,13 +126,13 @@ describe("where work comes from", () => {
     const { body } = await stats();
 
     expect(body.leadChannels).toEqual([
-      { label: "Partner", jobs: 4, cancelled: 1 },
+      { label: "Not recorded", jobs: 4, cancelled: 1 },
       { label: "Google", jobs: 2, cancelled: 1 },
       { label: "Repeat", jobs: 1, cancelled: 0 },
     ]);
     expect(body.partners).toEqual([
-      { partnerId: smeg.id, label: "SMEG SA", jobs: 3, cancelled: 1 },
-      { partnerId: hirsch.id, label: "Hirsch's", jobs: 1, cancelled: 0 },
+      { partnerId: smeg.id, label: "SMEG", jobs: 3, cancelled: 1 },
+      { partnerId: hirsch.id, label: "Hirschs", jobs: 1, cancelled: 0 },
     ]);
   });
 });

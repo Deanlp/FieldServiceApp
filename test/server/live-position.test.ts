@@ -19,7 +19,6 @@ async function setup() {
     await call("POST", "/api/jobs", {
       customerId: customer.id,
       serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
-      leadChannel: "Repeat",
       warranty: false,
       feeBeforeVisit: false,
       appliance: { type: "Oven" },

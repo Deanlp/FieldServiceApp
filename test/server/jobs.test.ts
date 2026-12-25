@@ -14,7 +14,6 @@ async function office() {
 const quickJob = (customerId: string) => ({
   customerId,
   serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
-  leadChannel: "Repeat",
   warranty: false,
   appliance: { type: "Oven" },
   reportedFault: "Lower oven burner cutting out",
@@ -40,7 +39,6 @@ describe("creating a Job", () => {
       payer: { id: customer.id, name: "Nandi Example" },
       partner: null,
       serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
-      leadChannel: "Repeat",
       warranty: false,
       appliance: { type: "Oven", brand: null, model: null, serialNumber: null, purchaseDate: null },
       reportedFault: "Lower oven burner cutting out",
@@ -64,13 +62,11 @@ describe("creating a Job", () => {
     const { post, contact } = await office();
     const tenant = await contact({ name: "Tenant" });
     const agent = await contact({ kind: "organisation", name: "Seaview Rentals", phones: ["021 555 0000"] });
-    const smeg = await contact({ kind: "organisation", name: "SMEG SA", phones: ["011 555 0025"], isPartner: true });
 
     const res = await post("/api/jobs", {
       ...quickJob(tenant.id),
       payerId: agent.id,
-      leadChannel: "Partner",
-      partnerId: smeg.id,
+      partnerId: "smeg",
       partnerReference: "000052",
       payerReference: "WO-88",
       warranty: true,
@@ -82,7 +78,7 @@ describe("creating a Job", () => {
     expect(res.body).toMatchObject({
       customer: { name: "Tenant" },
       payer: { name: "Seaview Rentals" },
-      partner: { name: "SMEG SA" },
+      partner: { id: "smeg", name: "SMEG", showsReleaseForm: false, joinsSmegClaim: true },
       partnerReference: "000052",
       payerReference: "WO-88",
       warranty: true,
@@ -92,9 +88,9 @@ describe("creating a Job", () => {
   });
 
   it.each([
-    ["no Lead Channel", { leadChannel: undefined }, "lead_channel_required"],
-    ["an unknown Lead Channel", { leadChannel: "Facebook" }, "lead_channel_required"],
-    ["Lead Channel Partner with no Partner", { leadChannel: "Partner" }, "partner_required"],
+    ["an unknown Lead Channel", { leadChannel: "Facebook" }, "unknown_lead_channel"],
+    ["an unknown Partner", { partnerId: "missing" }, "partner_not_available"],
+    ["a warranty but no Partner", { warranty: true }, "warranty_partner_required"],
     ["no appliance type", { appliance: {} }, "appliance_type_required"],
     ["an appliance type not on the list", { appliance: { type: "Toaster oven thing" } }, "unknown_appliance_type"],
     ["a brand not on the list", { appliance: { type: "Oven", brand: "Acme" } }, "unknown_brand"],
@@ -111,16 +107,6 @@ describe("creating a Job", () => {
 
     expect(res.status).toBe(400);
     expect(res.body.error).toBe(error);
-  });
-
-  it("refuses a Partner that isn't flagged as a Partner", async () => {
-    const { post, contact } = await office();
-    const customer = await contact({ name: "Nandi Example" });
-    const notPartner = await contact({ kind: "organisation", name: "Random Co", phones: ["021 555 0001"] });
-
-    const res = await post("/api/jobs", { ...quickJob(customer.id), leadChannel: "Partner", partnerId: notPartner.id });
-
-    expect(res.body.error).toBe("partner_required");
   });
 
   it("opens a Job by id", async () => {
@@ -189,17 +175,5 @@ describe("access", () => {
 
     expect((await h.call("POST", "/api/jobs", quickJob(customer.id), tech)).status).toBe(403);
     expect((await h.call("POST", "/api/picklists/brand", { value: "X" }, tech)).status).toBe(403);
-  });
-});
-
-describe("listing Partners", () => {
-  it("lists only Contacts flagged as Partners", async () => {
-    const { get, contact } = await office();
-    await contact({ kind: "organisation", name: "SMEG SA", phones: ["011 555 0025"], isPartner: true });
-    await contact({ kind: "organisation", name: "Random Co", phones: ["021 555 0001"] });
-
-    const res = await get("/api/contacts?partners=true");
-
-    expect(res.body.map((c: { name: string }) => c.name)).toEqual(["SMEG SA"]);
   });
 });

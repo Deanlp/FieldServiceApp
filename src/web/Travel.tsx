@@ -106,14 +106,14 @@ interface SettingsData {
 }
 
 /** Settings (Office): the base address every trip starts and ends at. */
-export function SettingsView() {
+export function BaseAddress() {
   const [data, setData] = useState<SettingsData | null>(null);
   const [address, setAddress] = useState("");
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = () =>
-    api<SettingsData>("GET", "/settings").then((d) => {
+    api<SettingsData>("GET", "/settings/base-address").then((d) => {
       setData(d);
       setAddress(d.baseAddress ?? "");
     });
@@ -126,7 +126,7 @@ export function SettingsView() {
     setError(null);
     setSaved(false);
     try {
-      const d = await api<SettingsData>("PUT", "/settings", { baseAddress: address });
+      const d = await api<SettingsData>("PUT", "/settings/base-address", { baseAddress: address });
       setData(d);
       setAddress(d.baseAddress ?? "");
       setSaved(true);
@@ -140,7 +140,6 @@ export function SettingsView() {
   if (!data) return <p className="muted">Loading…</p>;
   return (
     <section className="stack">
-      <h2>Settings</h2>
       <form className="card stack" onSubmit={save}>
         <h3>Base address</h3>
         <p className="muted small">

@@ -19,7 +19,6 @@ export interface Contact {
   phones: string[];
   email: string | null;
   addresses: Address[];
-  isPartner: boolean;
 }
 
 export interface DuplicateWarning {
@@ -30,7 +29,7 @@ export interface DuplicateWarning {
 }
 
 type ContactInput = Omit<Contact, "id">;
-type ContactRow = { id: string; kind: Contact["kind"]; name: string; email: string | null; is_partner: number };
+type ContactRow = { id: string; kind: Contact["kind"]; name: string; email: string | null };
 
 class InvalidInput extends Error {
   constructor(public body: Record<string, unknown>) {
@@ -58,7 +57,7 @@ function parseInput(raw: unknown): ContactInput {
     .map((a) => ({ line: String(a?.line ?? "").trim(), suburb: String(a?.suburb ?? "").trim() }))
     .filter((a) => a.line || a.suburb);
 
-  return { kind, name, phones, email, addresses, isPartner: b.isPartner === true };
+  return { kind, name, phones, email, addresses };
 }
 
 export async function loadContacts(db: BusinessDb, ids: string[]): Promise<Contact[]> {
@@ -68,14 +67,14 @@ export async function loadContacts(db: BusinessDb, ids: string[]): Promise<Conta
   >(
     db,
     ids,
-    "SELECT id, kind, name, email, is_partner FROM contact WHERE id IN (:ids) AND business_id = :business",
+    "SELECT id, kind, name, email FROM contact WHERE id IN (:ids) AND business_id = :business",
     "SELECT contact_id, e164 FROM contact_phone WHERE contact_id IN (:ids) ORDER BY position",
     "SELECT contact_id, line, suburb FROM contact_address WHERE contact_id IN (:ids) ORDER BY position",
   );
   const byId = new Map(
     rows.map((r) => [
       r.id,
-      { id: r.id, kind: r.kind, name: r.name, email: r.email, isPartner: r.is_partner === 1, phones: [] as string[], addresses: [] as Address[] },
+      { id: r.id, kind: r.kind, name: r.name, email: r.email, phones: [] as string[], addresses: [] as Address[] },
     ]),
   );
   for (const p of phones) byId.get(p.contact_id)?.phones.push(p.e164);
@@ -128,10 +127,6 @@ export function contactRoutes() {
   });
 
   r.get("/", async (c) => {
-    if (c.req.query("partners") === "true") {
-      const { results } = await c.var.db.prepare("SELECT id FROM contact WHERE is_partner = 1 AND business_id = :business ORDER BY name").all<{ id: string }>();
-      return c.json(await loadContacts(c.var.db, results.map((x) => x.id)));
-    }
     const q = (c.req.query("q") ?? "").trim();
     if (q.length < 2) return c.json([]);
     const db = c.var.db;
@@ -154,8 +149,8 @@ export function contactRoutes() {
     const warnings = await duplicateWarnings(c.var.db, input, id);
     const now = c.var.deps.clock.now();
     await c.var.db.batch([
-      c.var.db.prepare("INSERT INTO contact (id, business_id, kind, name, email, is_partner, created_at, updated_at) VALUES (?, :business, ?, ?, ?, ?, ?, ?)").bind(
-        id, input.kind, input.name, input.email, input.isPartner ? 1 : 0, now, now,
+      c.var.db.prepare("INSERT INTO contact (id, business_id, kind, name, email, created_at, updated_at) VALUES (?, :business, ?, ?, ?, ?, ?)").bind(
+        id, input.kind, input.name, input.email, now, now,
       ),
       ...writeStatements(c.var.db, id, input),
     ]);
@@ -193,8 +188,8 @@ export function contactRoutes() {
     if (!exists) return c.json({ error: "not_found" }, 404);
     const warnings = await duplicateWarnings(c.var.db, input, id);
     await c.var.db.batch([
-      c.var.db.prepare("UPDATE contact SET kind = ?, name = ?, email = ?, is_partner = ?, updated_at = ? WHERE id = ? AND business_id = :business").bind(
-        input.kind, input.name, input.email, input.isPartner ? 1 : 0, c.var.deps.clock.now(), id,
+      c.var.db.prepare("UPDATE contact SET kind = ?, name = ?, email = ?, updated_at = ? WHERE id = ? AND business_id = :business").bind(
+        input.kind, input.name, input.email, c.var.deps.clock.now(), id,
       ),
       ...writeStatements(c.var.db, id, input),
     ]);

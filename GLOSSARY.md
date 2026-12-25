@@ -69,7 +69,7 @@ A company that uses the app, with its own people, contacts, jobs, pick-lists and
 _Avoid_: Tenant, account, organisation
 
 **Contact**:
-Any person or organisation the business deals with. A **Contact** can play the role of **Customer**, **Payer** or **Partner** on a **Job**. On screen, an organisation is a "Company". A person can belong to a company, or stand alone.
+Any person or organisation the business deals with. A **Contact** can play the role of **Customer** or **Payer** on a **Job**. A **Partner** is not a **Contact**. On screen, an organisation is a "Company". A person can belong to a company, or stand alone.
 _Avoid_: Client, account
 
 **Customer**:
@@ -77,11 +77,11 @@ The person at the address where the appliance is, who we deal with on site. Ofte
 _Avoid_: Client, end user, occupant
 
 **Payer**:
-The **Contact** who gets the quote and the invoice. On screen: "Billing contact". Defaults to the **Customer**, but may be a property owner, a managing agent, or the **Job's** own **Partner**.
+The **Contact** who gets the quote and the invoice. On screen: "Billing contact". Defaults to the **Customer**, but may be a property owner, or a managing agent.
 _Avoid_: Bill-to, account holder, debtor
 
 **Partner**:
-An organisation that sent us the lead for a **Job** (e.g. SMEG, Hirsch's, Azoza). A **Job** has at most one **Partner**, and it is a separate role from **Payer**, though the same organisation may fill both.
+An organisation that sends us work (e.g. SMEG, Hirschs, Azoza). The owner keeps the list in the settings (ADR 0012). A **Job** has at most one **Partner**, and a **Warranty Job** always has one. On screen, a **Job** without one says "None, came direct".
 _Avoid_: Referrer, dealer
 
 **Technician**:
@@ -95,7 +95,7 @@ _Avoid_: Dispatcher, back office
 ### Leads and references
 
 **Lead Channel**:
-How the lead for a **Job** reached us: Partner, Website, Google, Repeat, Word of mouth or Other. When it is Partner, the **Job** names its **Partner**.
+How a **Job** reached us, such as Website or Repeat. No longer asked on screen, so new **Jobs** leave it empty.
 _Avoid_: Lead source, referral type
 
 **Payer Reference**:
@@ -103,7 +103,7 @@ The **Payer's** own number for the **Job** (work order or PO number), quoted on 
 _Avoid_: PO, order number
 
 **Partner Reference**:
-The **Partner's** own number for the **Job** (e.g. a Hirsch's ticket or SMEG intervention number).
+The **Partner's** own number for the **Job** (e.g. a SMEG ticket). On screen: "Partner number".
 _Avoid_: Partner ticket, external ID
 
 ### Money

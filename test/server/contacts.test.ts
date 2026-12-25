@@ -30,17 +30,16 @@ describe("creating a contact", () => {
       phones: ["+27821234567"],
       email: "nandi@example.co.za",
       addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }],
-      isPartner: false,
     });
     expect(res.body.warnings).toEqual([]);
   });
 
-  it("saves an organisation flagged as a Partner", async () => {
+  it("saves an organisation", async () => {
     const { create } = await office();
 
-    const res = await create({ kind: "organisation", name: "Hirsch's", phones: ["021 555 0101"], isPartner: true });
+    const res = await create({ kind: "organisation", name: "Hirsch's", phones: ["021 555 0101"] });
 
-    expect(res.body.contact).toMatchObject({ kind: "organisation", phones: ["+27215550101"], isPartner: true, email: null });
+    expect(res.body.contact).toMatchObject({ kind: "organisation", phones: ["+27215550101"], email: null });
   });
 
   it.each(["123", "082 123 456", "+44 20 7946 0958", "abc"])("rejects %s as an SA phone number", async (phone) => {

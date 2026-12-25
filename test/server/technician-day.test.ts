@@ -13,15 +13,13 @@ async function setup() {
 
   const customer = await contact({ kind: "person", name: "Nandi Example", phones: ["082 123 4567", "021 555 0199"], email: "nandi@example.co.za", addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }] });
   const agent = await contact({ kind: "organisation", name: "Seaview Rentals", phones: ["021 555 0000"], email: "rentals@seaview.example.co.za" });
-  const smeg = await contact({ kind: "organisation", name: "SMEG SA", phones: ["011 555 0025"], isPartner: true });
 
   const newJob = async () =>
     (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
         payerId: agent.id,
-        partnerId: smeg.id,
-        leadChannel: "Partner",
+        partnerId: "azoza",
         partnerReference: "SMEG-000052",
         payerReference: "WO-88-SECRET",
         warranty: true,
@@ -122,7 +120,7 @@ describe("a Visit's detail", () => {
     const day = JSON.stringify((await call("GET", "/api/my/visits?date=2026-12-03", undefined, techOne.cookie)).body);
 
     for (const raw of [detail, day]) {
-      for (const secret of ["Seaview", "SMEG SA", "SMEG-000052", "WO-88-SECRET", "rentals@pg", "nandi@example", "011 656", "+27115550025"]) {
+      for (const secret of ["Seaview", "Azoza", "azoza", "SMEG-000052", "WO-88-SECRET", "rentals@pg", "nandi@example"]) {
         expect(raw).not.toContain(secret);
       }
       for (const key of ["payer", "partner", "reference", "price", "warranty", "leadChannel", "email", "estimate", "invoice"]) {

@@ -14,7 +14,6 @@ async function setup() {
       await call("POST", "/api/jobs", {
         customerId: customer.id,
         serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
-        leadChannel: "Repeat",
         warranty: false,
         appliance: { type: "Oven" },
         reportedFault: "Not heating",
@@ -70,7 +69,7 @@ describe("a Job from start to finish", () => {
 
   it("SMEG warranty: no fee, visit, checked, in the claim, closed", async () => {
     const { newJob, step, see, book, report } = await setup();
-    const job = await newJob({ warranty: true });
+    const job = await newJob({ warranty: true, partnerId: "smeg" });
     expect(await see(job.id)).toEqual(["To book"]);
     await book(job.id);
     await report();
@@ -81,8 +80,7 @@ describe("a Job from start to finish", () => {
 
   it("an out-of-warranty Job of a Partner goes from To check straight to Closed", async () => {
     const { h, newJob, step, see, book, report } = await setup();
-    const { contact } = (await h.call("POST", "/api/contacts", { kind: "organisation", name: "Made-up Partner", phones: ["021 555 0100"], isPartner: true }, h.owner)).body;
-    const job = await newJob({ leadChannel: "Partner", partnerId: contact.id });
+    const job = await newJob({ partnerId: "smeg" });
     expect(await see(job.id)).toEqual(["To book"]); // no fee for a partner job
     await book(job.id);
     await report();
@@ -208,7 +206,7 @@ describe("the Job list", () => {
   it("lists Jobs newest first with their labels, filterable by status", async () => {
     const { call, newJob, move } = await setup();
     const a = await newJob();
-    const b = await newJob({ warranty: true });
+    const b = await newJob({ warranty: true, partnerId: "smeg" });
     const c = await newJob();
     await move(b.id, "In progress");
     await move(c.id, "Closed", { reason: "Cancelled" });

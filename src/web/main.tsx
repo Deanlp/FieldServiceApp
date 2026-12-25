@@ -11,7 +11,7 @@ const LiveView = lazy(() => import("./Live"));
 import { TechDay } from "./TechDay";
 import { SignIn } from "./SignIn";
 import { Users } from "./Users";
-import { SettingsView } from "./Travel";
+import { Settings } from "./Settings";
 import { WarrantyOverview } from "./Warranty";
 import "./styles.css";
 
@@ -57,7 +57,7 @@ function App() {
             {FEATURES.warranty && <button className={tab === "warranty" ? "" : "secondary"} onClick={() => { setTab("warranty"); setOpenJob(null); }}>Warranty</button>}
             <button className={tab === "contacts" ? "" : "secondary"} onClick={() => setTab("contacts")}>Contacts</button>
             {FEATURES.stats && <button className={tab === "stats" ? "" : "secondary"} onClick={() => setTab("stats")}>Stats</button>}
-            {FEATURES.travelKm && <button className={tab === "settings" ? "" : "secondary"} onClick={() => setTab("settings")}>Settings</button>}
+            {user.isOwner && <button className={tab === "settings" ? "" : "secondary"} onClick={() => setTab("settings")}>Settings</button>}
             {user.isOwner && <button className={tab === "users" ? "" : "secondary"} onClick={() => setTab("users")}>Users</button>}
           </nav>
           {tab === "users" && user.isOwner ? (
@@ -66,8 +66,8 @@ function App() {
             <Contacts />
           ) : FEATURES.stats && tab === "stats" ? (
             <StatsView />
-          ) : FEATURES.travelKm && tab === "settings" ? (
-            <SettingsView />
+          ) : tab === "settings" && user.isOwner ? (
+            <Settings />
           ) : tab === "board" && !openJob ? (
             <Board onOpenJob={setOpenJob} />
           ) : FEATURES.liveMap && tab === "live" && !openJob ? (

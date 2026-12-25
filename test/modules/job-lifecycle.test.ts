@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyEvent, CLOSING_REASONS, JOB_STATUSES, jobLabels, VISIT_RESULTS, type JobEvent, type JobState, type JobStatus } from "../../src/domain/job-lifecycle";
 
 const job = (status: JobStatus, more: Partial<JobState> = {}): JobState => ({
-  status, warranty: false, feeBeforeVisit: false, feePaid: false, inWorkshop: false, reason: null, ...more,
+  status, joinsClaim: false, feeBeforeVisit: false, feePaid: false, inWorkshop: false, reason: null, ...more,
 });
 /** Where an event takes a Job, or the reason it is refused. */
 const after = (from: JobState, event: JobEvent) => {
@@ -39,8 +39,8 @@ describe("what moves a Job (ADR 0011)", () => {
     ["a part turns out to be missing", { type: "partsMissing" }, {}, ["Waiting for parts", "=", "=", "=", "=", "=", NO]],
     ["a part turns out to be missing, in the workshop", { type: "partsMissing" }, { inWorkshop: true }, ["Waiting for parts", "Waiting for parts", "=", "=", "=", "=", NO]],
     ["the report is checked", { type: "checked", reason: "Repaired" }, {}, [NO, NO, "Closed", NO, NO, NO, NO]],
-    ["the report is checked, SMEG warranty", { type: "checked", reason: "Repaired" }, { warranty: true }, [NO, NO, "To submit to SMEG", NO, NO, NO, NO]],
-    ["it is in the claim", { type: "claimed" }, { warranty: true }, [NO, NO, NO, NO, NO, "Closed", NO]],
+    ["the report is checked, SMEG warranty", { type: "checked", reason: "Repaired" }, { joinsClaim: true }, [NO, NO, "To submit to SMEG", NO, NO, NO, NO]],
+    ["it is in the claim", { type: "claimed" }, { joinsClaim: true }, [NO, NO, NO, NO, NO, "Closed", NO]],
   ];
 
   it.each(table)("%s", (_name, event, more, expected) => {
@@ -86,7 +86,7 @@ describe("the closing reason", () => {
   });
 
   it("stays with a Warranty Job until it is in the claim", () => {
-    const waiting = applyEvent(job("To check", { warranty: true }), { type: "checked", reason: "Can't be repaired" });
+    const waiting = applyEvent(job("To check", { joinsClaim: true }), { type: "checked", reason: "Can't be repaired" });
     if (!waiting.ok) throw new Error();
     expect(applyEvent(waiting.job, { type: "claimed" })).toMatchObject({ job: { status: "Closed", reason: "Can't be repaired" } });
     expect(CLOSING_REASONS).toHaveLength(4);

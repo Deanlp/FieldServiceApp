@@ -86,14 +86,14 @@ async function compute(db: BusinessDb, from: string, to: string, model: string |
       .bind(startMs, endMs, model),
     db
       .prepare(
-        `SELECT j.lead_channel AS label, COUNT(*) AS jobs, COALESCE(SUM(j.outcome IS 'Cancelled'), 0) AS cancelled FROM job j
+        `SELECT COALESCE(j.lead_channel, 'Not recorded') AS label, COUNT(*) AS jobs, COALESCE(SUM(j.outcome IS 'Cancelled'), 0) AS cancelled FROM job j
          WHERE ${inRange} GROUP BY label ORDER BY jobs DESC, label COLLATE NOCASE`,
       )
       .bind(startMs, endMs),
     db
       .prepare(
         `SELECT j.partner_id AS partnerId, c.name AS label, COUNT(*) AS jobs, COALESCE(SUM(j.outcome IS 'Cancelled'), 0) AS cancelled
-         FROM job j JOIN contact c ON c.id = j.partner_id WHERE ${inRange} GROUP BY j.partner_id ORDER BY jobs DESC, label COLLATE NOCASE`,
+         FROM job j JOIN partner c ON c.id = j.partner_id WHERE ${inRange} GROUP BY j.partner_id ORDER BY jobs DESC, label COLLATE NOCASE`,
       )
       .bind(startMs, endMs),
     db

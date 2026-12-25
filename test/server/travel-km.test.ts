@@ -13,15 +13,15 @@ async function setup({ base = BASE as string | null } = {}) {
   const tech = (await call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" })).body;
   const techCookie = await h.signIn("techone@example.co.za");
   const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
-  if (base) await call("PUT", "/api/settings", { baseAddress: base });
+  if (base) await call("PUT", "/api/settings/base-address", { baseAddress: base });
 
   const newJob = async (overrides: Record<string, unknown> = {}) =>
     (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
         serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
-        leadChannel: "Repeat",
         warranty: true,
+        partnerId: "smeg",
         partnerReference: "000052",
         appliance: { type: "Oven", brand: "SMEG", serialNumber: "ABC123", purchaseDate: "2025-06-01" },
         reportedFault: "Not heating",
@@ -42,18 +42,18 @@ async function setup({ base = BASE as string | null } = {}) {
 describe("base address (Settings)", () => {
   it("is set by the Office and starts unset", async () => {
     const { call } = await setup({ base: null });
-    expect((await call("GET", "/api/settings")).body).toEqual({ baseAddress: null, travel: { visitsMissingKm: 0, lastError: null } });
+    expect((await call("GET", "/api/settings/base-address")).body).toEqual({ baseAddress: null, travel: { visitsMissingKm: 0, lastError: null } });
 
-    const res = await call("PUT", "/api/settings", { baseAddress: "  5 Beacon Hill,   Lantern Bay  " });
+    const res = await call("PUT", "/api/settings/base-address", { baseAddress: "  5 Beacon Hill,   Lantern Bay  " });
     expect(res.status).toBe(200);
     expect(res.body.baseAddress).toBe("5 Beacon Hill, Lantern Bay");
-    expect((await call("PUT", "/api/settings", { baseAddress: " " })).body).toEqual({ error: "base_address_required" });
+    expect((await call("PUT", "/api/settings/base-address", { baseAddress: " " })).body).toEqual({ error: "base_address_required" });
   });
 
   it("is Office only", async () => {
     const { call, techCookie } = await setup();
-    expect((await call("GET", "/api/settings", undefined, techCookie)).status).toBe(403);
-    expect((await call("PUT", "/api/settings", { baseAddress: "Elsewhere" }, techCookie)).status).toBe(403);
+    expect((await call("GET", "/api/settings/base-address", undefined, techCookie)).status).toBe(403);
+    expect((await call("PUT", "/api/settings/base-address", { baseAddress: "Elsewhere" }, techCookie)).status).toBe(403);
   });
 });
 
@@ -132,9 +132,9 @@ describe("when the lookup fails", () => {
     await book(j.id);
     expect(h.deps.calls.distanceLookups).toHaveLength(0);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: null, error: "Set the base address in Settings first.", pending: false });
-    expect((await call("GET", "/api/settings")).body.travel).toEqual({ visitsMissingKm: 1, lastError: "Set the base address in Settings first." });
+    expect((await call("GET", "/api/settings/base-address")).body.travel).toEqual({ visitsMissingKm: 1, lastError: "Set the base address in Settings first." });
 
-    await call("PUT", "/api/settings", { baseAddress: BASE });
+    await call("PUT", "/api/settings/base-address", { baseAddress: BASE });
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 25, source: "calculated" });
   });
 

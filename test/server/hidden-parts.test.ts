@@ -18,8 +18,8 @@ async function setup(features: Partial<Features> = {}) {
     await call("POST", "/api/jobs", {
       customerId: contact.id,
       serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
-      leadChannel: "Repeat",
       warranty: true,
+      partnerId: "smeg",
       appliance: { type: "Oven" },
       reportedFault: "Not heating",
     })
@@ -34,7 +34,7 @@ type Ids = { contact: string; job: string; visit: string };
 const ROUTES: Record<keyof Features, (ids: Ids) => [method: string, path: string, body?: object][]> = {
   liveMap: ({ visit }) => [["GET", "/live"], ["POST", `/my/visits/${visit}/position`, here]],
   warranty: ({ job }) => [["GET", "/warranty"], ["GET", `/jobs/${job}/warranty`], ["PATCH", `/jobs/${job}/warranty`, { sscConfirmed: true }]],
-  travelKm: ({ visit }) => [["GET", "/settings"], ["PUT", "/settings", { baseAddress: "5 Beacon Hill" }], ["PATCH", `/visits/${visit}/km`, { roundTripKm: 10 }]],
+  travelKm: ({ visit }) => [["GET", "/settings/base-address"], ["PUT", "/settings/base-address", { baseAddress: "5 Beacon Hill" }], ["PATCH", `/visits/${visit}/km`, { roundTripKm: 10 }]],
   stats: () => [["GET", "/stats"], ["GET", "/stats/csv/brands"]],
   itemSearch: () => [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"]],
   contactPush: ({ contact }) => [["POST", `/contacts/${contact}/sync/bigin`], ["POST", `/contacts/${contact}/sync/zoho-books`]],

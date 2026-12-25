@@ -21,7 +21,7 @@ These parts are built but left out of the agreed first version. They are switche
 |---|---|
 | `liveMap` | The Live map, and asking a phone for its location |
 | `warranty` | The Warranty screen and the warranty section on a job |
-| `travelKm` | Travel km on visits and jobs, and the Settings screen with the base address |
+| `travelKm` | Travel km on visits and jobs, and the base address in Settings |
 | `stats` | The Stats screen and its downloads |
 | `itemSearch` | Searching the Zoho Books item list for parts, and the nightly copy of that list |
 | `contactPush` | Sending contacts to Bigin and Zoho Books |
