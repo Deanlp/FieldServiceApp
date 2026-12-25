@@ -1,6 +1,6 @@
 import { dateInWords, dayInWords } from "./day";
 import type { ClosingReason, JobStatus } from "./job-lifecycle";
-import { messageKind, type MessageKey } from "./message-wording";
+import { MESSAGE_KINDS, messageKind, type MessageKey } from "./message-wording";
 
 /**
  * Writes the client messages about a Job (#41). Pure: it is given the facts and the wording, and sends nothing.
@@ -14,6 +14,9 @@ export interface MessageContact {
   /** A company is greeted by its whole name. */
   isCompany: boolean;
 }
+
+/** Room for the longest wording with the longest report in it. */
+export const MAX_MESSAGE = 6000;
 
 /** What the messages need to know about a Job. */
 export interface MessageJob {
@@ -142,4 +145,23 @@ export function suggestedMessage(job: MessageJob, today: string): MessageKey | n
     case "Closed":
       return finished;
   }
+}
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const FIELDS = new Set<string>(["name", ...MESSAGE_KINDS.flatMap((m) => m.fields)]);
+
+/** What the sender still has to fill in: "[day]". Other brackets are their own. */
+export const blanks = (text: string): string[] => [...new Set((text.match(/\[[^\][]+\]/g) ?? []).filter((b) => FIELDS.has(b.slice(1, -1))))];
+
+/**
+ * A text that somebody changed, now greeting another person: only the name in the greeting is replaced, and every change stays.
+ * `original` is the text as it was written for `from`, and shows how far in the greeting is.
+ */
+export function greetSomebodyElse(changed: string, original: string, from: string | null, to: string | null): string {
+  const [old, next] = [from ?? "[name]", to ?? "[name]"];
+  const before = original.indexOf(old);
+  if (before < 0) return changed;
+  const words = Math.max(3, original.slice(0, before).split(/\s+/).length + 1);
+  const greeting = new RegExp(`^(\\s*(?:\\S+\\s+){0,${words}}?[^\\p{L}\\p{N}\\s[]*)${escaped(old)}(?![\\p{L}\\p{N}])`, "u");
+  return changed.replace(greeting, (_, start: string) => start + next);
 }

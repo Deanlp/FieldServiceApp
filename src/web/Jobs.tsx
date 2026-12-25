@@ -6,6 +6,7 @@ import { jobRef } from "../domain/job-number";
 import { api } from "./api";
 import { displayPhone, type Contact } from "./Contacts";
 import { ApplianceForm, ERRORS, PeopleForm, PicklistSelect, ContactPicker, ProblemForm, useLists } from "./JobEdit";
+import { SuggestedMessage, type JobMessages } from "./Message";
 import { JobPartsSection } from "./Parts";
 import { Link, navigate, setQuery, useAddress } from "./router";
 import { JobVisits, type Visit } from "./Schedule";
@@ -270,11 +271,13 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
   /** The visit form: for a new visit, or for the one with this id. */
   const [planning, setPlanning] = useState<"new" | { visit: string } | null>(null);
   const visits = useLoad<Visit[]>(`/jobs/${job.id}/visits`, "Couldn't load the visits.");
+  const messages = useLoad<JobMessages>(`/jobs/${job.id}/messages`, "Couldn't load the messages.");
   const loadTimeline = () => api<TimelineEntry[]>("GET", `/jobs/${job.id}/timeline`).then(setTimeline, () => {});
   useEffect(() => void loadTimeline(), [job.id]);
   const load = () => {
     void reload();
     void loadTimeline();
+    void messages.reload(); // The one that fits may be another one now.
   };
 
   async function save(path: "step" | "transition", body: { step?: string; to?: string; reason?: string; note?: string }) {
@@ -287,6 +290,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
       setError(explain(err, "That didn't work.", ERRORS));
     }
     void loadTimeline();
+    void messages.reload();
   }
 
   const a = job.appliance;
@@ -303,6 +307,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
     },
   };
   const edit = (part: "problem" | "people" | "appliance", label: string) => open && editing !== part && <button className="link" aria-label={label} onClick={() => setEditing(part)}>Edit</button>;
+  const message = <SuggestedMessage job={jobRef(job.number)} status={job.status} suggested={messages.data?.suggested ?? null} />;
   const photos = (visits.data ?? []).flatMap((v) => v.closeOut?.photos ?? []);
   const plan = (what: "new" | { visit: string }) => {
     setPlanning(what);
@@ -325,9 +330,9 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
         {job.partner?.showsReleaseForm && <PhotoSlot label="Release form photo" />}
       </div>
       {job.fromBigin ? (
-        <FromBigin job={job} onHere={(j) => { setJob(j); void loadTimeline(); }} />
+        <FromBigin job={job} message={message} onHere={(j) => { setJob(j); void loadTimeline(); }} />
       ) : (
-        <NextStep key={`${job.status}-${job.labels.join()}`} job={job} visits={visits.data ?? []} error={error} onSave={save} onPlan={plan} />
+        <NextStep key={`${job.status}-${job.labels.join()}`} job={job} visits={visits.data ?? []} message={message} error={error} onSave={save} onPlan={plan} />
       )}
       <div className="columns">
         <div>
@@ -381,14 +386,27 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
             )}
             {job.bigin?.note && <p className="notes muted small">{job.bigin.note}</p>}
           </section>
-          {/* They fill up with #54 and #42. */}
+          {/* It fills up with #54. */}
           <section>
             <h2>Zoho Books</h2>
             <p className="muted">Nothing linked yet.</p>
           </section>
           <section>
             <h2>Messages</h2>
-            <p className="muted">None yet.</p>
+            {messages.waiting}
+            {messages.data?.opened.length === 0 && <p className="muted">None yet.</p>}
+            <ul className="list">
+              {messages.data?.opened.map((m) => (
+                <li key={m.id}>
+                  <div>
+                    <strong>{m.label}</strong>
+                    <div className="muted small">Opened in WhatsApp for {m.to}, {displayPhone(m.phone)}, by {m.by}, {when(m.at)}</div>
+                    <details className="small-print"><summary>Read it</summary><p className="notes">{m.text}</p></details>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p><Link className="big-link" to={`/jobs/${jobRef(job.number)}/message`}>Write a message</Link></p>
           </section>
         </div>
       </div>
@@ -466,7 +484,7 @@ function People({ job, onSave }: { job: Job; onSave: Save }) {
 }
 
 /** A job that is still worked on in Bigin: what it says there, and the way to take the job over. */
-function FromBigin({ job, onHere }: { job: Job; onHere: (job: Job) => void }) {
+function FromBigin({ job, message, onHere }: { job: Job; message: ReactNode; onHere: (job: Job) => void }) {
   const [error, setError] = useState<string | null>(null);
   async function workHere() {
     if (!confirm(`Work on ${jobRef(job.number)} here from now on? What changes in Bigin after this no longer reaches it, and you can't undo this.`)) return;
@@ -481,7 +499,7 @@ function FromBigin({ job, onHere }: { job: Job; onHere: (job: Job) => void }) {
     <section className="next stack">
       <h2>This job comes from Bigin</h2>
       <p>In Bigin it's in "{job.bigin!.stage}". Change it there, and it shows here within 30 minutes.</p>
-      <div className="row fit"><button className="secondary" onClick={workHere}>Work on this job here</button></div>
+      <div className="row fit">{message}<button className="secondary" onClick={workHere}>Work on this job here</button></div>
       <ErrorText>{error}</ErrorText>
     </section>
   );
@@ -492,7 +510,7 @@ type MoveKind = "checked" | "early" | "declined" | "hand";
 type Save = (path: "step" | "transition", body: { step?: string; to?: string; reason?: string; note?: string }) => Promise<void>;
 
 /** What happens to the Job now, and moving it by hand. */
-function NextStep({ job, visits, error, onSave, onPlan }: { job: Job; visits: Visit[]; error: string | null; onSave: Save; onPlan: (what: "new" | { visit: string }) => void }) {
+function NextStep({ job, visits, message, error, onSave, onPlan }: { job: Job; visits: Visit[]; message: ReactNode; error: string | null; onSave: Save; onPlan: (what: "new" | { visit: string }) => void }) {
   const [form, setForm] = useState<MoveKind | null>(null);
   const step = (name: string, label: string, main = false) => <button className={main ? "" : "secondary"} onClick={() => onSave("step", { step: name })}>{label}</button>;
   const inWorkshop = job.labels.includes("In the workshop");
@@ -522,7 +540,7 @@ function NextStep({ job, visits, error, onSave, onPlan }: { job: Job; visits: Vi
       <p>{words}</p>
       {form === null ? (
         <>
-          {buttons && <div className="row fit">{buttons}</div>}
+          <div className="row fit">{buttons}{message}</div>
           <button className="link" onClick={() => setForm("hand")}>{isOpen(job.status) ? "Move by hand" : "Open it again"}</button>
         </>
       ) : (

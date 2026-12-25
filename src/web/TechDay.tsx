@@ -292,6 +292,7 @@ export function VisitView({ id, finishing = false }: { id: string; finishing?: b
       <section className="next stack">
         <h2>{[dayLabel(v.date), times(v)].filter(Boolean).join(", ")}</h2>
         {v.fromBigin ? <p className="note">Write this visit up in Bigin for now. It shows here within 30 minutes.</p> : <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} />}
+        <Link className="button secondary" to={`/visits/${v.id}/message`}>{v.status === "Scheduled" || v.status === "On my way" ? "Tell the client you're on the way" : "Message the client"}</Link>
       </section>
       <div className="columns">
         <div>

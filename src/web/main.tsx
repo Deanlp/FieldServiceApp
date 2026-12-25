@@ -6,6 +6,7 @@ import { api, ApiError, roleName, SESSION_ENDED, type User } from "./api";
 import { BiginCopy } from "./BiginCopy";
 import { ContactForm, ContactSearch, ContactView } from "./Contacts";
 import { JobList, JobView, NewJob } from "./Jobs";
+import { MessageView } from "./Message";
 import { WaitingForParts } from "./Parts";
 import { Link, navigate, useAddress } from "./router";
 import { Planner } from "./Schedule";
@@ -30,6 +31,7 @@ const OFFICE: Screens = {
   "/jobs": () => <JobList />,
   "/jobs/new": () => <ContactSearch forJob />,
   "/jobs/:job": ({ job }) => <JobView key={job} job={job!} />,
+  "/jobs/:job/message": ({ job }) => <MessageView key={job} from={`/jobs/${job}`} back={{ to: `/jobs/${job}`, label: /^AR\d+$/i.test(job!) ? job!.toUpperCase() : "The job" }} />,
   "/planner": () => <Planner />,
   "/parts": () => <WaitingForParts />,
   "/people": () => <ContactSearch />,
@@ -51,6 +53,7 @@ const TECHNICIAN: Screens = {
   "/my-jobs": () => <MyJobs />,
   "/visits/:visit": ({ visit }) => <VisitView key={visit} id={visit!} />,
   "/visits/:visit/finish": ({ visit }) => <VisitView key={visit} id={visit!} finishing />,
+  "/visits/:visit/message": ({ visit }) => <MessageView key={visit} from={`/my/visits/${visit}`} back={{ to: `/visits/${visit}`, label: "The visit" }} />,
 };
 
 const ICONS = {

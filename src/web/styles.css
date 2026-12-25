@@ -77,18 +77,19 @@ main:focus { outline: none; }
 /* Buttons and fields */
 button, .button { font: inherit; font-weight: 600; min-height: 44px; padding: 9px 16px; border: 1px solid var(--brand); border-radius: 10px; background: var(--brand); color: var(--brand-fg); cursor: pointer; }
 .button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
-button:disabled { opacity: 0.55; cursor: default; }
+button:disabled, .button[aria-disabled="true"] { opacity: 0.55; cursor: default; }
 button.secondary, .button.secondary { background: var(--bg); color: var(--fg); border-color: var(--field); }
 button.link { border: 0; background: none; color: var(--brand); padding: 9px 4px; text-align: left; align-self: flex-start; }
 button.link.inline { min-height: 0; padding: 0; text-decoration: underline; font-weight: 500; }
 button.danger { color: var(--danger); }
+.row:empty { display: none; }
 .big-button { width: 100%; min-height: 56px; font-size: 18px; }
 .big-link { display: flex; align-items: center; min-height: 44px; font-weight: 600; }
 label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-size: 15px; }
 input, select, textarea { font: inherit; font-size: 16px; font-weight: 400; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--field); border-radius: 10px; background: var(--bg); color: var(--fg); }
 ::placeholder { color: var(--muted); opacity: 1; }
 textarea { resize: vertical; line-height: 1.45; }
-input[type="checkbox"] { flex: none; width: 22px; height: 22px; min-height: 22px; margin: 0; accent-color: var(--brand); }
+input[type="checkbox"], input[type="radio"] { flex: none; width: 22px; height: 22px; min-height: 22px; margin: 0; accent-color: var(--brand); }
 label.checkbox { flex-direction: row; align-items: center; gap: 12px; min-height: 44px; font-weight: 500; font-size: 16px; cursor: pointer; }
 fieldset { border: 0; padding: 0; margin: 0; }
 legend { font-weight: 600; font-size: 15px; margin-bottom: 5px; padding: 0; }
@@ -96,8 +97,8 @@ legend { font-weight: 600; font-size: 15px; margin-bottom: 5px; padding: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 14px 10px; }
 .row > * { flex: 1 1 180px; }
 .row > button { flex-basis: 120px; }
-.row.fit > button { flex: 0 1 auto; }
-@media (max-width: 420px) { .row.fit > button { flex: 1 1 100%; } }
+.row.fit > button, .row.fit > .button { flex: 0 1 auto; }
+@media (max-width: 420px) { .row.fit > button, .row.fit > .button { flex: 1 1 100%; } }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips button { flex: none; padding: 6px 14px; border-radius: 99px; font-weight: 500; background: var(--bg); color: var(--fg); border-color: var(--field); }
 .chips button[aria-pressed="true"], .chips button:not([aria-pressed], .secondary):active { background: var(--fg); border-color: var(--fg); color: var(--bg); }
@@ -162,6 +163,7 @@ details.card { padding: 0 16px; }
 details.card > summary { border-top: 0; padding: 8px 0; }
 details.card[open] { padding-bottom: 16px; }
 summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; font-size: 18px; cursor: pointer; border-top: 1px solid var(--border); padding-top: 8px; }
+.small-print > summary { border-top: 0; padding-top: 0; font-size: 14px; }
 summary::before { content: "›"; flex: none; width: 20px; color: var(--muted); }
 details[open] > summary::before { transform: rotate(90deg); transform-origin: 4px 60%; }
 .timeline { list-style: none; margin: 8px 0 0; padding: 0 0 0 14px; border-left: 2px solid var(--border); display: grid; gap: 12px; }
