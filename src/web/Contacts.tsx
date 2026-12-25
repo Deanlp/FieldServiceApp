@@ -46,7 +46,7 @@ export const PhoneLine = ({ phone }: { phone: string }) =>
 
 /** Find a contact, at /people. With `forJob`, at /jobs/new: who is the new job for? */
 export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
-  const [q, setQ] = useState(useAddress().query.get("q") ?? "");
+  const [q, setQ] = useState(useAddress().find);
   const [results, setResults] = useState<Contact[]>([]);
   const [error, setError] = useState<string | null>(null);
   const latest = useRef("");
@@ -54,7 +54,7 @@ export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
   useEffect(() => {
     latest.current = q;
     const t = setTimeout(() => {
-      setQuery({ q: q.trim() || null }); // Back from a contact shows the same search again
+      setQuery({}, q.trim()); // Back from a contact shows the same search again
       if (q.trim().length < 2) return setResults([]);
       api<Contact[]>("GET", `/contacts?q=${encodeURIComponent(q)}`).then(
         (r) => {
@@ -69,9 +69,8 @@ export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
   }, [q]);
 
   const looksLikePhone = /^[+\d\s()\-.]{3,}$/.test(q.trim());
-  const details = new URLSearchParams({ ...(looksLikePhone && { phone: q.trim() }), ...(forJob && { job: "yes" }) }).toString();
   const add = (
-    <Link className={`button${results.length || !forJob ? " secondary" : ""}`} to={`/people/new${details ? `?${details}` : ""}`}>
+    <Link className={`button${results.length || !forJob ? " secondary" : ""}`} to={`/people/new${forJob ? "?job=yes" : ""}`} find={looksLikePhone ? q.trim() : undefined}>
       New contact{looksLikePhone && results.length === 0 ? ` for ${q.trim()}` : ""}
     </Link>
   );
@@ -140,6 +139,7 @@ export function ContactView({ id }: { id: string }) {
   return (
     <Page
       title={contact.name}
+      tab="Contact"
       sub={contact.kind === "organisation" ? "Company" : contact.company ? <Link to={`/people/${contact.company.id}`}>{contact.company.name}</Link> : "Person"}
       back={back}
       action={<Link className="button" to={`/people/${id}/new-job`}>New job</Link>}
@@ -274,9 +274,9 @@ export function ContactForm({
   onCancel?: () => void;
   onSaved?: (c: Contact, warnings: Warning[]) => void;
 }) {
-  const { query } = useAddress();
+  const { query, find: phone } = useAddress();
   const forJob = query.get("job") === "yes";
-  const initial: Details & { id?: string } = given ?? { ...EMPTY, phones: query.get("phone") ? [query.get("phone")!] : [] };
+  const initial: Details & { id?: string } = given ?? { ...EMPTY, phones: phone ? [phone] : [] };
   const [kind, setKind] = useState(initial.kind);
   const [name, setName] = useState(initial.name);
   const [phones, setPhones] = useState(initial.phones.length ? initial.phones.map(displayPhone) : [""]);

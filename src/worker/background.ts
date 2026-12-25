@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import type { AppContext } from "./app";
+import { logProblem } from "./log";
 
 /** Background work shared by Contact pushes and travel km: retry timing, and running after the response. */
 
@@ -24,6 +25,6 @@ export async function afterResponse(c: Context<AppContext>, work: () => Promise<
   } catch {
     ctx = undefined;
   }
-  if (ctx) ctx.waitUntil(work().catch((e) => console.error("Background work failed", e)));
+  if (ctx) ctx.waitUntil(work().catch((e) => logProblem("Background work failed", e)));
   else await work();
 }

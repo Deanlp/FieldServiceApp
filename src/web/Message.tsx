@@ -5,7 +5,7 @@ import { displayPhone, isPhone } from "../domain/phone";
 import { whatsAppLink } from "../domain/whatsapp";
 import { api } from "./api";
 import { Link, setQuery, useAddress } from "./router";
-import { applianceName, ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
+import { applianceName, ErrorText, explain, Page, Pill, PrivateNumberNote, say, useLoad } from "./ui";
 
 type Role = "atAddress" | "billing";
 interface Choices {
@@ -99,6 +99,7 @@ function Write({ from, back, number, appliance, suggested, kinds, people }: Choi
             Message
             <textarea rows={11} maxLength={MAX_MESSAGE} value={text} onChange={(e) => change({ ...draft, text: e.target.value })} />
           </label>
+          <PrivateNumberNote text={text} />
           {missing.length > 0 && <p className="note">Fill in {missing.join(" and ")} first. The app doesn't know {missing.length > 1 ? "these" : "this"} yet.</p>}
           {link ? (
             <>

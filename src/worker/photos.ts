@@ -24,7 +24,6 @@ export function photoRoutes() {
     return new Response(object.body, {
       headers: {
         "content-type": photo.content_type,
-        "x-content-type-options": "nosniff",
         "content-disposition": "inline",
       },
     });

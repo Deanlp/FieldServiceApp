@@ -4,6 +4,10 @@
   "name": "happyhome-field",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-11-01",
+  // Only the live app itself has an address: other versions would open the same database.
+  "preview_urls": false,
+  // Nothing is kept of what people open. Were it ever switched on, what they search for stays out.
+  "observability": { "enabled": false, "redact_query_string": true },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

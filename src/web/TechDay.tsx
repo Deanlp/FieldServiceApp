@@ -7,7 +7,7 @@ import { api } from "./api";
 import { ItemSearch } from "./ItemSearch";
 import { Link, navigate, setQuery, useAddress } from "./router";
 import { dayLabel, times, todayInCapeTown } from "./Schedule";
-import { applianceName, ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
+import { applianceName, ErrorText, explain, Page, Pill, PrivateNumberNote, say, StatusPill, useLoad } from "./ui";
 
 interface DayVisit {
   id: string;
@@ -489,6 +489,7 @@ function CloseOutForm({ visit }: { visit: VisitDetail }) {
         What was wrong and what did you do?
         <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Say it in your own words" />
       </label>
+      <PrivateNumberNote text={notes} />
       <label>
         Fault category
         <select value={category} onChange={(e) => setCategory(e.target.value)}>
@@ -498,6 +499,7 @@ function CloseOutForm({ visit }: { visit: VisitDetail }) {
       </label>
       <div className="stack">
         <h2>Photos</h2>
+        <p className="muted small">Photograph the appliance, not the home or the people in it.</p>
         <Thumbs ids={photos} onRemove={removePhoto} />
         <label className="photo-button">
           {uploading > 0 ? `Uploading ${uploading}…` : "Take or add photos"}

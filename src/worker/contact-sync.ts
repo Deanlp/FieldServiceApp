@@ -5,6 +5,7 @@ import { OutsideSystemError } from "./adapters";
 import type { AppContext, Deps } from "./app";
 import { hasOutsideAccounts, type BusinessDb } from "./business";
 import { loadContacts, type Contact } from "./contacts";
+import { logProblem } from "./log";
 
 /**
  * One-way Contact pushes to Zoho Books, switched off since ADR 0009 (`contactPush`), with a visible status
@@ -104,7 +105,7 @@ export async function pushContact(db: BusinessDb, deps: Deps, system: SyncSystem
       .run();
   } catch (e) {
     const known = e instanceof OutsideSystemError;
-    if (!known) console.error(`Unexpected error pushing a Contact to ${systemName[system]}`, e);
+    if (!known) logProblem(`Unexpected error pushing a Contact to ${systemName[system]}`, e);
     const retryable = known ? e.retryable : true;
     const message = e instanceof Error ? e.message : String(e);
     const attempts = (row?.attempts ?? 0) + 1;

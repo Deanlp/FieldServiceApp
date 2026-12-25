@@ -1,0 +1,79 @@
+# What the app stores, where, and who can see it
+
+Written for the privacy check (#44) on 25 December 2026. Change it when a table, an outside service or a role changes. It is not legal advice: the owner confirms the points at the end, with a lawyer where needed.
+
+## What is stored
+
+| What | Details | Who can see it |
+|---|---|---|
+| Contacts and companies | Name, phone numbers, email, addresses, the company a person belongs to, and notes copied from Bigin | Office and owner. A technician sees the people of their own visits only |
+| Jobs | Address, gate code, partner and order numbers, the appliance with its serial number and purchase date, the problem, and a history of every change with who made it | Office and owner. A technician sees the jobs they have a visit on |
+| Visits | Day, technician, the times of "On my way", "On site" and "Done", the report and the parts | Office and owner. A technician sees all the visits of a job they have a visit on |
+| Photos | The picture and who took it. It is drawn again on the phone before it is sent, which leaves out the place and the phone that are hidden in the original | The same people as the visit, after signing in. There is no public link |
+| Client messages | Which message, for whom, at which number, the text, and who opened it in WhatsApp | Office and owner |
+| Users | Name, email, phone, role and last sign-in | Owner. The office sees the technicians' names in the planner |
+| Sign-ins | A fingerprint of each session and each code, never the code or session itself, and the number of tries per network address in the current hour | Nobody, on any screen |
+
+Not stored, and there is no field for it: ID numbers, card numbers, bank details, passwords and payments. The app warns when somebody types a number that looks like one of these into a problem, a note, a visit report or a message.
+
+Technicians' locations are not asked for or stored while the Live map is switched off.
+
+## Where
+
+| Where | What | Notes |
+|---|---|---|
+| Cloudflare D1 | Everything above except the photos | In Western Europe. Encrypted by Cloudflare |
+| Cloudflare R2 | The photos | In Western Europe. The app makes no public link to a photo. Leave public access to the bucket switched off |
+| Resend | Staff email addresses and their sign-in codes | No client details are in an email |
+| WhatsApp | The text that somebody opens in WhatsApp, and the number it is for | From then on it is in that person's own WhatsApp, on their own phone. The number and the text are in the link that opens WhatsApp |
+| Bigin | Still the place of record. The app can only read it, once the copy is switched on | |
+| Phones and computers | Nothing from the server is kept. What somebody searches for stays in the open tab, and never in an address | |
+
+## How it is protected
+
+- Everyone has a login of their own and signs in with a code by email. Codes work once, for ten minutes and for five tries, and tries are limited per person and per network.
+- The server checks the role on every request. `test/server/access.test.ts` tries every route as nobody, a technician, the office and the owner.
+- A lost phone: **Menu → Users → the person → Sign out all devices**. It works on that phone's next request.
+- A technician stays signed in for 90 days, and the office and the owner for 14.
+- The app loads nothing from other websites, and other websites can't show it inside theirs (`src/web/public/_headers`, `src/worker/security-headers.ts`).
+- Nothing is kept of who opened which page. When something goes wrong, the log gets the kind of error and the place in the code, and never what somebody typed.
+
+## How long
+
+| What | How long |
+|---|---|
+| Sign-in codes, sessions and counts of tries | Deleted in the night after they run out |
+| Gate codes | Wiped when the job closes |
+| Everything else | Until the owner decides on a period. The app has no button yet to delete or make nameless a contact, a job or a photo |
+
+## Putting the database back to an earlier point
+
+Cloudflare keeps every change to the database: for 30 days on the Workers Paid plan and 7 days on the free one ([Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)). Photos aren't part of it: a photo that is deleted is gone.
+
+It replaces the whole database, so everything saved after that moment is lost. Write that moment down, tell everyone to stop working, and then, on a computer that is signed in to Cloudflare (`npx wrangler login`):
+
+```bash
+# 1. Keep a copy of how it is now. It holds client details: delete it when you are done.
+npx wrangler d1 export DB --remote --output before-restore.sql
+# 2. Find the moment, in South African time.
+npx wrangler d1 time-travel info DB --timestamp "2027-01-15T09:30:00+02:00"
+# 3. Go back to it. Write down the bookmark it prints: that one undoes this.
+npx wrangler d1 time-travel restore DB --timestamp "2027-01-15T09:30:00+02:00"
+```
+
+Then deploy the version of the app that belongs to that moment if there was a database change in between.
+
+Tried on 25 December 2026 with made-up records, on a copy on a development computer: a saved copy was put into an empty database after the first one was damaged on purpose, and every table and record came back the same. Time Travel itself only works at Cloudflare, and hasn't been tried yet.
+
+## For the owner to confirm
+
+Under the Protection of Personal Information Act (POPIA):
+
+1. **Information officer.** Who it is, and that they are registered with the Information Regulator.
+2. **Telling clients.** Where clients can read what is kept about them, why, and who gets it, such as partners and suppliers.
+3. **Outside South Africa.** The data is kept in Western Europe. Confirm that the terms with Cloudflare and Resend cover this, and keep a copy of their data processing agreements.
+4. **How long.** How long to keep jobs, contacts, messages and photos. The app then needs a way to remove them after that.
+5. **A client who asks.** Who answers when a client wants to see, correct or remove their details. The history of a job also holds what a field was before a change.
+6. **Staff phones.** Staff use their own phones and their own WhatsApp, so chats with clients stay there. Agree on a screen lock, telling the owner at once about a lost phone, and what happens to those chats when somebody leaves.
+7. **When something goes wrong.** Who decides, and who tells the Information Regulator and the clients.
+8. **Access to Cloudflare, GitHub, Resend and the mailbox.** Whoever can open these can reach the data, or the sign-in codes. Confirm who has access, and that two-step sign-in is on.

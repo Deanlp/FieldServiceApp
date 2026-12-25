@@ -6,6 +6,7 @@ import type { AppContext, Deps } from "./app";
 import { afterResponse } from "./background";
 import { businessDb, FIRST_BUSINESS } from "./business";
 import { constantTimeEqual, randomToken, sha256Hex, sixDigitCode } from "./crypto";
+import { logProblem } from "./log";
 import { countTry, isLimited, MAX_TRIES_PER_HOUR, networkOf } from "./sign-in-limit";
 
 export type Role = "office" | "technician";
@@ -50,14 +51,14 @@ export async function findUserByEmail(db: D1Database, email: string): Promise<Us
 async function sendCode(db: D1Database, deps: Deps, email: string, now: number) {
   const user = email ? await findUserByEmail(db, email) : null;
   if (!user || user.active !== 1) return;
-  const recent = await db.prepare("SELECT COUNT(*) AS n FROM sign_in_code WHERE user_id = ? AND created_at > ?")
-    .bind(user.id, now - 60 * MINUTE)
-    .first<{ n: number }>();
-  if ((recent?.n ?? 0) >= MAX_CODES_PER_HOUR) return;
   const code = sixDigitCode();
-  await db.prepare("INSERT INTO sign_in_code (id, user_id, code_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
-    .bind(crypto.randomUUID(), user.id, await sha256Hex(`${user.id}:${code}`), now, now + CODE_LIFETIME)
-    .run();
+  const made = await db.prepare(
+    `INSERT INTO sign_in_code (id, user_id, code_hash, created_at, expires_at) SELECT ?1, ?2, ?3, ?4, ?5
+     WHERE (SELECT COUNT(*) FROM sign_in_code WHERE user_id = ?2 AND created_at > ?6) < ?7 RETURNING id`,
+  )
+    .bind(crypto.randomUUID(), user.id, await sha256Hex(`${user.id}:${code}`), now, now + CODE_LIFETIME, now - 60 * MINUTE, MAX_CODES_PER_HOUR)
+    .first();
+  if (!made) return;
   await deps.mailer.send({
     to: [user.email],
     subject: `Your ${APP_NAME} sign-in code: ${code}`,
@@ -115,7 +116,7 @@ export function authRoutes() {
     const code = await sendCode(c.env.DB, c.var.deps, email, now).then(
       () => "sent",
       (err) => {
-        console.error("Couldn't send the first sign-in code", err);
+        logProblem("Couldn't send the first sign-in code", err);
         return "refused";
       },
     );
@@ -144,19 +145,20 @@ export function authRoutes() {
 
     // Every address takes the same steps, so the time taken says nothing about who has a login.
     const user = await c.env.DB.prepare(
-      `SELECT u.*, k.id AS code_id, k.code_hash, k.expires_at, k.used_at, k.failed_attempts
-       FROM app_user u LEFT JOIN sign_in_code k
-         ON k.id = (SELECT id FROM sign_in_code WHERE user_id = u.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
-       WHERE u.email = ? AND u.active = 1`,
+      `SELECT u.*, (SELECT id FROM sign_in_code WHERE user_id = u.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS code_id
+       FROM app_user u WHERE u.email = ? AND u.active = 1`,
     )
       .bind(email)
-      .first<UserRow & { code_id: string | null; code_hash: string; expires_at: number; used_at: number | null; failed_attempts: number }>();
-    const live =
-      user !== null && user.code_id !== null && user.used_at === null && user.expires_at >= now &&
-      user.failed_attempts < MAX_FAILED_ATTEMPTS && /^\d{6}$/.test(code);
-    const matches = constantTimeEqual(await sha256Hex(`${user?.id ?? ""}:${code}`), live ? user.code_hash : "0".repeat(64));
-    if (!live || !matches) {
-      await c.env.DB.prepare("UPDATE sign_in_code SET failed_attempts = failed_attempts + 1 WHERE id = ?").bind(live ? user.code_id : "").run();
+      .first<UserRow & { code_id: string | null }>();
+    // The try is counted before the code is compared, and a code that matches is used up in one step.
+    const live = await c.env.DB.prepare(
+      "UPDATE sign_in_code SET failed_attempts = failed_attempts + 1 WHERE id = ? AND failed_attempts < ? AND used_at IS NULL AND expires_at >= ? RETURNING code_hash",
+    )
+      .bind((/^\d{6}$/.test(code) && user?.code_id) || "", MAX_FAILED_ATTEMPTS, now)
+      .first<{ code_hash: string }>();
+    const matches = constantTimeEqual(await sha256Hex(`${user?.id ?? ""}:${code}`), live?.code_hash ?? "0".repeat(64));
+    const used = await c.env.DB.prepare("UPDATE sign_in_code SET used_at = ? WHERE id = ? AND used_at IS NULL RETURNING id").bind(now, (matches && user?.code_id) || "").first();
+    if (!user || !used) {
       await countTry(c.env.DB, network, now);
       return c.json({ error: "invalid_code" }, 401);
     }
@@ -164,7 +166,6 @@ export function authRoutes() {
     const token = randomToken();
     const lifetime = SESSION_LIFETIME[user.role];
     await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE sign_in_code SET used_at = ? WHERE id = ?").bind(now, user.code_id),
       c.env.DB.prepare("INSERT INTO user_session (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").bind(
         await sha256Hex(token),
         user.id,

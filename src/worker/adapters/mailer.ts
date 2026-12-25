@@ -1,5 +1,13 @@
 import type { Mailer } from "./index";
 
+/** Its name goes in the log, so it says why without the address: 401 or 403 is the key, 422 the sender. */
+class EmailRefused extends Error {
+  constructor(status: number) {
+    super("Resend refused the email");
+    this.name = `EmailRefused ${status}`;
+  }
+}
+
 /** Sends through Resend (docs/research/email-provider.md). */
 export function resendMailer(apiKey: string, from: string): Mailer {
   return {
@@ -10,7 +18,7 @@ export function resendMailer(apiKey: string, from: string): Mailer {
         headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
         body: JSON.stringify({ from, to: email.to, subject: email.subject, text: email.text }),
       });
-      if (!res.ok) throw new Error(`Resend rejected the email: ${res.status} ${await res.text()}`);
+      if (!res.ok) throw new EmailRefused(res.status);
     },
   };
 }

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { APP_NAME } from "../domain/app-name";
 import type { JobStatus } from "../domain/job-lifecycle";
+import { privateNumberIn } from "../domain/private-number";
 import { api, ApiError, NO_CONNECTION } from "./api";
 import { BackLink } from "./router";
 
 /** The top of every screen: the way back, one heading, and what can be done here. */
-export function Page({ title, sub, back, pills, action, children }: {
+export function Page({ title, tab = title, sub, back, pills, action, children }: {
   title: string;
+  /** For the browser's tab and its history, where the title is somebody's name. */
+  tab?: string;
   sub?: ReactNode;
   back?: { to: string; label: string };
   pills?: ReactNode;
@@ -14,8 +17,8 @@ export function Page({ title, sub, back, pills, action, children }: {
   children: ReactNode;
 }) {
   useEffect(() => {
-    document.title = `${title} · ${APP_NAME}`;
-  }, [title]);
+    document.title = `${tab} · ${APP_NAME}`;
+  }, [tab]);
   return (
     <>
       {back && <BackLink to={back.to}>{back.label}</BackLink>}
@@ -57,6 +60,12 @@ export function Problem({ text, onRetry }: { text: string; onRetry?: () => void 
       {onRetry && <button className="secondary" onClick={onRetry}>Try again</button>}
     </div>
   );
+}
+
+/** Under every box for a sentence or more. It only warns, because a long number can be something else. */
+export function PrivateNumberNote({ text }: { text: string }) {
+  const found = privateNumberIn(text);
+  return found && <p className="note" role="status">This looks like {found}. Take it out if it is one: the app never needs it.</p>;
 }
 
 /** The one place for an error under a form or a button. */

@@ -19,8 +19,13 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - A gate code never goes in the history, a message or a log. `applyJobEvent` wipes it when the Job closes.
 - Never test a partner's name. What a partner needs is a rule on the `partner` table that the owner can tick (ADR 0012).
 - Fees, names and message wording come from `loadSettings` in `src/worker/settings.ts`, read each time. Leave real amounts out of the code and tests.
-- Who may do what is guarded in the worker with `requireOwner` and `requireRole`, never only by hiding a button (ADR 0013).
+- Who may do what is guarded in the worker with `requireOwner` and `requireRole`, never only by hiding a button (ADR 0013). `test/server/access.test.ts` takes a new route for an office route, unless you add it to another list there.
+- When a table, an outside service or a role changes, change `docs/privacy.md` too.
 - Every screen has its own address and starts with `Page` (ADR 0014). Add it to the lists in `src/web/main.tsx`, link to it with `Link`, and add it to `test/browser/screens.test.ts`.
+- Never put a name, phone number, email or anything typed in an address: pass it as `find` or `note` (ADR 0018). A screen with somebody's name as its title gets a `tab` too.
+- Write to the log only with `logProblem`, and never what an error says.
+- Put `PrivateNumberNote` under every box for a sentence or more.
+- The app loads nothing from another website. `src/web/public/_headers` blocks it, so a part that needs one changes that file too.
 - Colours are set once, at the top of `src/web/styles.css`. Read data with `useLoad`, confirm with `say("Saved")`, and word errors with `explain`, all in `src/web/ui.tsx`.
 - On screen, write in sentence case with the words of the agreed screens: "New job", "Billing contact", "Planner", "People".
 - Bigin is only read (ADR 0015). Never add a call that writes to it, and never edit a contact that has a row in `contact_bigin`, except in `src/worker/bigin-copy.ts`.

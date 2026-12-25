@@ -41,6 +41,10 @@ This builds the web app, applies migrations to a local database, and serves ever
 
 Make the first (owner) login once, at http://localhost:8787/setup. The setup key is the `SETUP_TOKEN` in `.dev.vars`.
 
+## Privacy
+
+`docs/privacy.md` says what is stored, where, who can see it, and how to put the database back to an earlier point.
+
 ## Test
 
 ```bash

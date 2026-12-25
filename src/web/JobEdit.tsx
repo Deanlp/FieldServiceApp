@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api } from "./api";
 import type { Address, Contact } from "./Contacts";
 import type { Job, Partner } from "./Jobs";
-import { ErrorText, explain, say } from "./ui";
+import { ErrorText, explain, PrivateNumberNote, say } from "./ui";
 
 type Picklists = { applianceType: string[]; brand: string[]; faultCategory: string[] };
 type ListKey = keyof Picklists;
@@ -151,6 +151,7 @@ export function ProblemForm(props: EditProps) {
         Problem
         <textarea required autoFocus rows={4} value={now.reportedFault} onChange={(e) => setNow({ ...now, reportedFault: e.target.value })} />
       </label>
+      <PrivateNumberNote text={now.reportedFault} />
       <PicklistSelect label="Fault category" list="faultCategory" value={now.faultCategory} onChange={(faultCategory) => setNow({ ...now, faultCategory })} lists={lists} onListsChange={reload} />
     </EditForm>
   );
