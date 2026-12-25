@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { dayInWords, nextLine, type NextFacts } from "../../src/domain/next-line";
+import { dateInWords, dayInWords } from "../../src/domain/day";
+import { nextLine, type NextFacts } from "../../src/domain/next-line";
 
 const TODAY = "2027-01-12"; // a Tuesday
 const job: NextFacts = {
@@ -40,5 +41,6 @@ describe("what happens next", () => {
   it("names the year only when it is another one", () => {
     expect(dayInWords("2027-01-31", TODAY)).toBe("Sunday 31 January");
     expect(dayInWords("2028-02-29", TODAY)).toBe("Tuesday 29 February 2028");
+    expect(dateInWords("2027-01-31", TODAY)).toBe("31 January");
   });
 });

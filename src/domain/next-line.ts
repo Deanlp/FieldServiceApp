@@ -1,3 +1,4 @@
+import { dayInWords } from "./day";
 import type { ClosingReason, JobStatus } from "./job-lifecycle";
 
 /** What the line about a Job's next step is made of. */
@@ -21,16 +22,6 @@ export interface NextFacts {
   partner: string | null;
   reason: ClosingReason | null;
   closedOn: string | null;
-}
-
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-
-/** "Tuesday 12 January", with the year when it isn't this year's. */
-export function dayInWords(iso: string, today: string): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  const year = iso.slice(0, 4);
-  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${year === today.slice(0, 4) ? "" : ` ${year}`}`;
 }
 
 /** One line that says what happens next with a Job, for the list and the top of its page. */
