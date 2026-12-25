@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { CLAIM_DEADLINE_DAYS, claimReadiness, countdown, EXCHANGE_RETURN_DAYS, lastVisitDate, type ClaimJob, type Countdown } from "../domain/warranty-claim";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { isoDate, recordJobNote, text, type Ctx } from "./jobs";
 import { capeTownDate } from "./my";
@@ -48,18 +49,18 @@ const SELECT = `
   SELECT j.id, j.number, j.status, cu.name AS customer_name, j.partner_reference, j.service_suburb, j.serial_number, j.purchase_date,
     j.ssc_closed_confirmed, j.spares_returned, j.exchange, j.unit_returned, j.extras_amount, j.extras_note
   FROM job j JOIN contact cu ON cu.id = j.customer_id
-  WHERE j.warranty = 1`;
+  WHERE j.warranty = 1 AND j.business_id = :business`;
 
 /** A Partner Reference may hold several SMEG tickets, e.g. "000010 / 000081". */
 const ticketNumbers = (ref: string | null) => (ref ?? "").split(/[/,]/).map((t) => t.trim()).filter(Boolean);
 
-async function statesFor(db: D1Database, rows: Row[], today: string): Promise<WarrantyState[]> {
+async function statesFor(db: BusinessDb, rows: Row[], today: string): Promise<WarrantyState[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const [visits] = await selectByIds<[{ job_id: string; date: string; round_trip_km: number | null }[]]>(
     db,
     ids,
-    "SELECT job_id, date, round_trip_km FROM visit WHERE status = 'Done' AND job_id IN (:ids)",
+    "SELECT job_id, date, round_trip_km FROM visit WHERE status = 'Done' AND job_id IN (:ids) AND business_id = :business",
   );
 
   return rows.map((r) => {
@@ -108,7 +109,7 @@ async function statesFor(db: D1Database, rows: Row[], today: string): Promise<Wa
   });
 }
 
-async function stateOf(db: D1Database, jobId: string, today: string) {
+async function stateOf(db: BusinessDb, jobId: string, today: string) {
   const row = await db.prepare(`${SELECT} AND j.id = ?`).bind(jobId).first<Row>();
   return row ? (await statesFor(db, [row], today))[0]! : null;
 }
@@ -128,19 +129,19 @@ export function jobWarrantyRoutes() {
   r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
 
   const today = (c: Ctx) => capeTownDate(c.var.deps.clock.now());
-  const notWarranty = async (db: D1Database, id: string) => {
-    const job = await db.prepare("SELECT warranty FROM job WHERE id = ?").bind(id).first<{ warranty: number }>();
+  const notWarranty = async (db: BusinessDb, id: string) => {
+    const job = await db.prepare("SELECT warranty FROM job WHERE id = ? AND business_id = :business").bind(id).first<{ warranty: number }>();
     return !job ? "not_found" : job.warranty !== 1 ? "not_a_warranty_job" : null;
   };
 
   r.get("/:id/warranty", async (c) => {
-    const problem = await notWarranty(c.env.DB, c.req.param("id"));
+    const problem = await notWarranty(c.var.db, c.req.param("id"));
     if (problem) return c.json({ error: problem }, problem === "not_found" ? 404 : 400);
-    return c.json(await stateOf(c.env.DB, c.req.param("id"), today(c)));
+    return c.json(await stateOf(c.var.db, c.req.param("id"), today(c)));
   });
 
   r.patch("/:id/warranty", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const id = c.req.param("id");
     const problem = await notWarranty(db, id);
     if (problem) return c.json({ error: problem }, problem === "not_found" ? 404 : 400);
@@ -212,7 +213,7 @@ export function jobWarrantyRoutes() {
 
     if (sets.length > 0) {
       await db
-        .prepare(`UPDATE job SET ${sets.map(([col]) => `${col} = ?`).join(", ")} WHERE id = ?`)
+        .prepare(`UPDATE job SET ${sets.map(([col]) => `${col} = ?`).join(", ")} WHERE id = ? AND business_id = :business`)
         .bind(...sets.map(([, v]) => v), id)
         .run();
       await recordJobNote(c as unknown as Ctx, id, "warranty", notes.join("; "));
@@ -229,7 +230,7 @@ export function warrantyRoutes() {
   r.use(requireRole("office"));
 
   r.get("/", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const today = capeTownDate(c.var.deps.clock.now());
     const { results } = await db.prepare(`${SELECT} AND j.status NOT IN ('Closed', 'Cancelled') ORDER BY j.number`).all<Row>();
     const states = await statesFor(db, results, today);

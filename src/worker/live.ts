@@ -11,9 +11,9 @@ export function liveRoutes() {
   r.use(requireRole("office"));
 
   r.get("/live", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const now = c.var.deps.clock.now();
-    await db.prepare("DELETE FROM visit_position WHERE at < ?").bind(now - POSITION_MAX_AGE_MS).run();
+    await db.prepare("DELETE FROM visit_position WHERE at < ? AND visit_id IN (SELECT id FROM visit WHERE business_id = :business)").bind(now - POSITION_MAX_AGE_MS).run();
 
     const { results } = await db
       .prepare(
@@ -25,7 +25,7 @@ export function liveRoutes() {
          JOIN job j ON j.id = v.job_id
          JOIN contact cu ON cu.id = j.customer_id
          LEFT JOIN visit_position p ON p.visit_id = v.id
-         WHERE v.status = 'On my way'
+         WHERE v.status = 'On my way' AND v.business_id = :business
          ORDER BY started_at, j.number`,
       )
       .all<{

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import type { BusinessDb } from "./business";
 import { capeTownDate } from "./my";
 
 const NOT_RECORDED = "(not recorded)";
@@ -57,11 +58,11 @@ function monthsBetween(from: string, to: string): string[] {
   return out;
 }
 
-async function compute(db: D1Database, from: string, to: string, model: string | null): Promise<Stats> {
+async function compute(db: BusinessDb, from: string, to: string, model: string | null): Promise<Stats> {
   // Cape Town is UTC+2 all year, so a local day runs from 00:00+02:00.
   const startMs = Date.parse(`${from}T00:00:00+02:00`);
   const endMs = Date.parse(`${to}T00:00:00+02:00`) + DAY;
-  const inRange = "j.created_at >= ?1 AND j.created_at < ?2";
+  const inRange = "j.business_id = :business AND j.created_at >= ?1 AND j.created_at < ?2";
   const repaired = `${inRange} AND j.status != 'Cancelled'`;
 
   const [totals, types, brands, models, faults, uncategorised, channels, partners, months] = await db.batch([
@@ -159,14 +160,14 @@ export function statsRoutes() {
 
   r.get("/", async (c) => {
     const { from, to, model } = parse(c);
-    return c.json(await compute(c.env.DB, from, to, model));
+    return c.json(await compute(c.var.db, from, to, model));
   });
 
   r.get("/csv/:report", async (c) => {
     const build = REPORTS[c.req.param("report")];
     if (!build) return c.json({ error: "not_found" }, 404);
     const { from, to, model } = parse(c);
-    const body = build(await compute(c.env.DB, from, to, model));
+    const body = build(await compute(c.var.db, from, to, model));
     const suffix = model && c.req.param("report") === "faults" ? `_${model.replace(/[^A-Z0-9]+/g, "-")}` : "";
     return new Response(body, {
       headers: {

@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
 import type { AppContext, Deps } from "./app";
 import { afterResponse } from "./background";
+import { businessDb, FIRST_BUSINESS } from "./business";
 import { constantTimeEqual, randomToken, sha256Hex, sixDigitCode } from "./crypto";
 import { countTry, isLimited, MAX_TRIES_PER_HOUR, networkOf } from "./sign-in-limit";
 
@@ -25,7 +26,7 @@ const MAX_FAILED_ATTEMPTS = 5;
 const SESSION_LIFETIME: Record<Role, number> = { technician: 90 * DAY, office: 14 * DAY };
 const COOKIE = "hh_session";
 
-type UserRow = { id: string; name: string; email: string; role: Role; is_owner: number; active: number };
+type UserRow = { id: string; business_id: string; name: string; email: string; role: Role; is_owner: number; active: number };
 
 export const toUser = (r: UserRow): User => ({
   id: r.id,
@@ -80,9 +81,9 @@ export function authRoutes() {
 
     const id = crypto.randomUUID();
     await c.env.DB.prepare(
-      "INSERT INTO app_user (id, name, email, role, is_owner, active, created_at) VALUES (?, ?, ?, 'office', 1, 1, ?)",
+      "INSERT INTO app_user (id, business_id, name, email, role, is_owner, active, created_at) VALUES (?, ?, ?, ?, 'office', 1, 1, ?)",
     )
-      .bind(id, name, email, c.var.deps.clock.now())
+      .bind(id, FIRST_BUSINESS, name, email, c.var.deps.clock.now())
       .run();
     return c.json({ id }, 201);
   });
@@ -156,7 +157,7 @@ export function authRoutes() {
   return r;
 }
 
-/** Rejects requests without a live session for an active user; sets `c.var.user`. */
+/** Rejects requests without a live session for an active user; sets `c.var.user`, and `c.var.db`: the database as their business sees it. */
 export const requireUser = createMiddleware<AppContext>(async (c, next) => {
   const token = getCookie(c, COOKIE);
   if (!token) return c.json({ error: "unauthenticated" }, 401);
@@ -168,6 +169,7 @@ export const requireUser = createMiddleware<AppContext>(async (c, next) => {
     .first<UserRow>();
   if (!row) return c.json({ error: "unauthenticated" }, 401);
   c.set("user", toUser(row));
+  c.set("db", businessDb(c.env.DB, row.business_id));
   await next();
 });
 

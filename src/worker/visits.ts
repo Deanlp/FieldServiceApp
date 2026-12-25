@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { closeOutsFor } from "./close-out";
 import { recordJobNote, transitionJob } from "./jobs";
@@ -79,7 +80,7 @@ export interface Stamp {
   lng: number | null;
   accuracyMeters: number | null;
 }
-export async function stampsFor(db: D1Database, visitIds: string[]): Promise<Map<string, Stamp[]>> {
+export async function stampsFor(db: BusinessDb, visitIds: string[]): Promise<Map<string, Stamp[]>> {
   const out = new Map<string, Stamp[]>(visitIds.map((id) => [id, []]));
   if (visitIds.length === 0) return out;
   type StampRow = { visit_id: string; status: string; at: number; lat: number | null; lng: number | null; accuracy_meters: number | null };
@@ -92,16 +93,16 @@ export async function stampsFor(db: D1Database, visitIds: string[]): Promise<Map
   return out;
 }
 
-async function technician(db: D1Database, id: unknown) {
+async function technician(db: BusinessDb, id: unknown) {
   if (typeof id !== "string") throw new Invalid("technician_required");
-  const t = await db.prepare("SELECT id, name FROM app_user WHERE id = ? AND role = 'technician' AND active = 1").bind(id).first<{ id: string; name: string }>();
+  const t = await db.prepare("SELECT id, name FROM app_user WHERE id = ? AND role = 'technician' AND active = 1 AND business_id = :business").bind(id).first<{ id: string; name: string }>();
   if (!t) throw new Invalid("technician_required");
   return t;
 }
 
-async function overlaps(db: D1Database, techId: string, date: string, start: string, duration: number, exceptId: string): Promise<OverlapWarning[]> {
+async function overlaps(db: BusinessDb, techId: string, date: string, start: string, duration: number, exceptId: string): Promise<OverlapWarning[]> {
   const { results } = await db
-    .prepare("SELECT v.id, v.start_time, v.duration_minutes, j.number FROM visit v JOIN job j ON j.id = v.job_id WHERE v.technician_id = ? AND v.date = ? AND v.id != ?")
+    .prepare("SELECT v.id, v.start_time, v.duration_minutes, j.number FROM visit v JOIN job j ON j.id = v.job_id WHERE v.technician_id = ? AND v.date = ? AND v.id != ? AND v.business_id = :business")
     .bind(techId, date, exceptId)
     .all<{ id: string; start_time: string; duration_minutes: number; number: number }>();
   const s = minutes(start);
@@ -111,10 +112,13 @@ async function overlaps(db: D1Database, techId: string, date: string, start: str
     .map((v) => ({ visitId: v.id, jobNumber: v.number, startTime: v.start_time, endTime: hhmm(minutes(v.start_time) + v.duration_minutes) }));
 }
 
-async function loadVisit(db: D1Database, id: string) {
-  const r = await db.prepare(`${VISIT_SELECT} WHERE v.id = ?`).bind(id).first<VisitRow>();
+async function loadVisit(db: BusinessDb, id: string) {
+  const r = await db.prepare(`${VISIT_SELECT} WHERE v.id = ? AND v.business_id = :business`).bind(id).first<VisitRow>();
   return r ? toVisit(r) : null;
 }
+
+const jobStatus = (db: BusinessDb, id: string) =>
+  db.prepare("SELECT status FROM job WHERE id = ? AND business_id = :business").bind(id).first<{ status: string }>();
 
 /** Routes under /jobs/:id/visits. */
 export function jobVisitRoutes() {
@@ -123,16 +127,17 @@ export function jobVisitRoutes() {
   r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
 
   r.get("/:jobId/visits", async (c) => {
-    const { results } = await c.env.DB.prepare(`${VISIT_SELECT} WHERE v.job_id = ? ORDER BY v.date, v.start_time`).bind(c.req.param("jobId")).all<VisitRow>();
+    const { results } = await c.var.db.prepare(`${VISIT_SELECT} WHERE v.job_id = ? AND v.business_id = :business ORDER BY v.date, v.start_time`).bind(c.req.param("jobId")).all<VisitRow>();
+    if (results.length === 0 && !(await jobStatus(c.var.db, c.req.param("jobId")))) return c.json({ error: "not_found" }, 404);
     const ids = results.map((v) => v.id);
-    const [stamps, closeOuts] = await Promise.all([stampsFor(c.env.DB, ids), closeOutsFor(c.env.DB, ids, { withPrices: true })]);
+    const [stamps, closeOuts] = await Promise.all([stampsFor(c.var.db, ids), closeOutsFor(c.var.db, ids, { withPrices: true })]);
     return c.json(results.map((v) => ({ ...toVisit(v), stamps: stamps.get(v.id) ?? [], closeOut: closeOuts.get(v.id) })));
   });
 
   r.post("/:jobId/visits", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const jobId = c.req.param("jobId");
-    const job = await db.prepare("SELECT status FROM job WHERE id = ?").bind(jobId).first<{ status: string }>();
+    const job = await jobStatus(db, jobId);
     if (!job) return c.json({ error: "not_found" }, 404);
     if (job.status === "Closed" || job.status === "Cancelled") return c.json({ error: "job_not_open" }, 400);
 
@@ -145,7 +150,7 @@ export function jobVisitRoutes() {
     const id = crypto.randomUUID();
     const warnings = await overlaps(db, tech.id, date, start, duration, id);
     await db
-      .prepare("INSERT INTO visit (id, job_id, technician_id, date, start_time, duration_minutes, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .prepare("INSERT INTO visit (id, business_id, job_id, technician_id, date, start_time, duration_minutes, created_at, created_by) VALUES (?, :business, ?, ?, ?, ?, ?, ?, ?)")
       .bind(id, jobId, tech.id, date, start, duration, c.var.deps.clock.now(), c.var.user.id)
       .run();
     await recordJobNote(c, jobId, "visit", `Visit booked: ${describe(date, start, tech.name)}`);
@@ -168,7 +173,7 @@ export function visitRoutes() {
   r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
 
   r.patch("/visits/:id", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const before = await loadVisit(db, c.req.param("id"));
     if (!before) return c.json({ error: "not_found" }, 404);
     // Once the Technician has set off, the Visit and its stamps belong to them; only a Scheduled Visit can be moved.
@@ -181,7 +186,7 @@ export function visitRoutes() {
 
     const warnings = await overlaps(db, tech.id, date, start, duration, before.id);
     await db
-      .prepare("UPDATE visit SET technician_id = ?, date = ?, start_time = ?, duration_minutes = ? WHERE id = ?")
+      .prepare("UPDATE visit SET technician_id = ?, date = ?, start_time = ?, duration_minutes = ? WHERE id = ? AND business_id = :business")
       .bind(tech.id, date, start, duration, before.id)
       .run();
     const was = describe(before.date, before.startTime, before.technician.name);
@@ -192,7 +197,7 @@ export function visitRoutes() {
 
   /** The Office types the round trip in by hand ({roundTripKm: 42.5}), or asks for it to be worked out again ({roundTripKm: null}). */
   r.patch("/visits/:id/km", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const before = await loadVisit(db, c.req.param("id"));
     if (!before) return c.json({ error: "not_found" }, 404);
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { roundTripKm?: unknown };
@@ -209,10 +214,10 @@ export function visitRoutes() {
     const was = before.travel.roundTripKm === null ? "missing" : `${before.travel.roundTripKm.toFixed(1)} km`;
 
     if (value === null || value === undefined) {
-      const job = await db.prepare("SELECT status FROM job WHERE id = ?").bind(before.jobId).first<{ status: string }>();
+      const job = await jobStatus(db, before.jobId);
       if (job && isFrozen(job.status)) return c.json({ error: "km_frozen" }, 400);
       // Drop the typed-in figure's ownership so the lookup may replace it.
-      await db.prepare("UPDATE visit SET km_source = NULL WHERE id = ?").bind(before.id).run();
+      await db.prepare("UPDATE visit SET km_source = NULL WHERE id = ? AND business_id = :business").bind(before.id).run();
       const queued = await queueVisitLookup(db, before.id, now);
       await recordJobNote(c, before.jobId, "visit", `Travel km to be worked out again (${slot}; was ${was})`);
       const body = await loadVisit(db, before.id);
@@ -223,7 +228,7 @@ export function visitRoutes() {
     await db
       .prepare(
         `UPDATE visit SET outbound_km = NULL, return_km = NULL, round_trip_km = ?, km_source = 'office', km_set_by = ?, km_set_at = ?,
-           km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL WHERE id = ?`,
+           km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL WHERE id = ? AND business_id = :business`,
       )
       .bind(value, c.var.user.id, now, before.id)
       .run();
@@ -232,22 +237,22 @@ export function visitRoutes() {
   });
 
   r.get("/technicians", async (c) => {
-    const { results } = await c.env.DB.prepare("SELECT id, name FROM app_user WHERE role = 'technician' AND active = 1 ORDER BY name").all();
+    const { results } = await c.var.db.prepare("SELECT id, name FROM app_user WHERE role = 'technician' AND active = 1 AND business_id = :business ORDER BY name").all();
     return c.json(results);
   });
 
   r.get("/schedule", async (c) => {
     const from = validDate(c.req.query("from"));
     const to = validDate(c.req.query("to"));
-    const db = c.env.DB;
+    const db = c.var.db;
     const [techs, visits] = await db.batch([
-      db.prepare("SELECT id, name FROM app_user WHERE role = 'technician' AND active = 1 ORDER BY name"),
+      db.prepare("SELECT id, name FROM app_user WHERE role = 'technician' AND active = 1 AND business_id = :business ORDER BY name"),
       db
         .prepare(
           `SELECT v.id, v.job_id, v.technician_id, v.date, v.start_time, v.duration_minutes, v.status,
                   j.number, j.service_suburb, j.appliance_type, cu.name AS customer_name
            FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
-           WHERE v.date BETWEEN ? AND ? ORDER BY v.date, v.start_time`,
+           WHERE v.date BETWEEN ? AND ? AND v.business_id = :business ORDER BY v.date, v.start_time`,
         )
         .bind(from, to),
     ]);

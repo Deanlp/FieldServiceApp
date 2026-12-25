@@ -3,6 +3,7 @@ import { OutsideSystemError, type Distance } from "./adapters";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import { afterResponse, nextAttemptAt } from "./background";
+import type { BusinessDb } from "./business";
 
 /**
  * Travel km per Visit (ticket 11, #16): the driving round trip from the base address to the
@@ -58,8 +59,8 @@ export const toTravel = (r: TravelRow): VisitTravel => ({
 export const serviceAddressText = (line: string, suburb: string) => joinAddress(line, suburb, "South Africa");
 export const joinAddress = (...parts: string[]) => parts.map((p) => p.trim()).filter(Boolean).join(", ");
 
-export async function baseAddress(db: D1Database): Promise<string | null> {
-  const row = await db.prepare("SELECT value FROM app_setting WHERE key = ?").bind(BASE_ADDRESS_KEY).first<{ value: string }>();
+export async function baseAddress(db: BusinessDb): Promise<string | null> {
+  const row = await db.prepare("SELECT value FROM app_setting WHERE key = ? AND business_id = :business").bind(BASE_ADDRESS_KEY).first<{ value: string }>();
   return row?.value ?? null;
 }
 
@@ -82,24 +83,24 @@ export class InvalidKm extends Error {
  * Looks up the round trip for one Visit and stores it. A Visit whose km a person typed in is
  * left alone. On failure the Visit stays "km missing" and is retried later if the failure is temporary.
  */
-export async function calculateVisitKm(db: D1Database, distance: Distance, visitId: string, now: number) {
+export async function calculateVisitKm(db: BusinessDb, distance: Distance, visitId: string, now: number) {
   const v = await db
     .prepare(
       `SELECT v.km_source, v.km_attempts, j.service_line, j.service_suburb
-       FROM visit v JOIN job j ON j.id = v.job_id WHERE v.id = ?`,
+       FROM visit v JOIN job j ON j.id = v.job_id WHERE v.id = ? AND v.business_id = :business`,
     )
     .bind(visitId)
     .first<{ km_source: KmSource | null; km_attempts: number; service_line: string; service_suburb: string }>();
   if (!v) return;
   if (v.km_source === "office" || v.km_source === "technician") {
-    await db.prepare("UPDATE visit SET km_next_attempt_at = NULL WHERE id = ?").bind(visitId).run();
+    await db.prepare("UPDATE visit SET km_next_attempt_at = NULL WHERE id = ? AND business_id = :business").bind(visitId).run();
     return;
   }
 
   const fail = (message: string, retryable: boolean) => {
     const attempts = v.km_attempts + 1;
     return db
-      .prepare("UPDATE visit SET km_error = ?, km_attempts = ?, km_next_attempt_at = ? WHERE id = ? AND km_source IS NULL")
+      .prepare("UPDATE visit SET km_error = ?, km_attempts = ?, km_next_attempt_at = ? WHERE id = ? AND km_source IS NULL AND business_id = :business")
       .bind(message, attempts, nextAttemptAt(attempts, retryable, now), visitId)
       .run();
   };
@@ -116,7 +117,7 @@ export async function calculateVisitKm(db: D1Database, distance: Distance, visit
       .prepare(
         `UPDATE visit SET outbound_km = ?, return_km = ?, round_trip_km = ?, km_source = 'calculated', km_set_by = NULL, km_set_at = ?,
            km_method = ?, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL
-         WHERE id = ? AND (km_source IS NULL OR km_source = 'calculated')`,
+         WHERE id = ? AND (km_source IS NULL OR km_source = 'calculated') AND business_id = :business`,
       )
       .bind(out, back, km(out + back), now, trip.method, visitId)
       .run();
@@ -128,12 +129,12 @@ export async function calculateVisitKm(db: D1Database, distance: Distance, visit
 }
 
 /** Marks Visits "km missing" and due for a lookup now. Typed-in figures and frozen Jobs are left alone. */
-async function queueLookups(db: D1Database, where: string, binds: unknown[], now: number): Promise<string[]> {
+async function queueLookups(db: BusinessDb, where: string, binds: unknown[], now: number): Promise<string[]> {
   const { results } = await db
     .prepare(
       `UPDATE visit SET outbound_km = NULL, return_km = NULL, round_trip_km = NULL, km_source = NULL, km_set_by = NULL, km_set_at = NULL,
          km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = ?
-       WHERE (km_source IS NULL OR km_source = 'calculated')
+       WHERE business_id = :business AND (km_source IS NULL OR km_source = 'calculated')
          AND job_id NOT IN (SELECT id FROM job WHERE status IN (${FROZEN})) AND ${where}
        RETURNING id`,
     )
@@ -143,23 +144,23 @@ async function queueLookups(db: D1Database, where: string, binds: unknown[], now
 }
 
 /** After a Job's service address changes: recalculate its Visits. */
-export const queueJobLookups = (db: D1Database, jobId: string, now: number) => queueLookups(db, "job_id = ?", [jobId], now);
+export const queueJobLookups = (db: BusinessDb, jobId: string, now: number) => queueLookups(db, "job_id = ?", [jobId], now);
 /** A newly booked Visit, or one the Office asked to recalculate. */
-export const queueVisitLookup = (db: D1Database, visitId: string, now: number) => queueLookups(db, "id = ?", [visitId], now);
+export const queueVisitLookup = (db: BusinessDb, visitId: string, now: number) => queueLookups(db, "id = ?", [visitId], now);
 
 /** Runs lookups for these Visits after the response is sent (straight away in tests). */
 export function calculateAfterResponse(c: import("hono").Context<AppContext>, visitIds: string[]) {
   if (visitIds.length === 0) return Promise.resolve();
   const { distance, clock } = c.var.deps;
   return afterResponse(c, async () => {
-    for (const id of visitIds) await calculateVisitKm(c.env.DB, distance, id, clock.now());
+    for (const id of visitIds) await calculateVisitKm(c.var.db, distance, id, clock.now());
   });
 }
 
 /** Scheduled: lookups that are due (new, or retries after a temporary failure). */
-export async function retryDueKm(db: D1Database, distance: Distance, now: number) {
+export async function retryDueKm(db: BusinessDb, distance: Distance, now: number) {
   const { results } = await db
-    .prepare("SELECT id FROM visit WHERE km_next_attempt_at IS NOT NULL AND km_next_attempt_at <= ? ORDER BY km_next_attempt_at LIMIT 50")
+    .prepare("SELECT id FROM visit WHERE km_next_attempt_at IS NOT NULL AND km_next_attempt_at <= ? AND business_id = :business ORDER BY km_next_attempt_at LIMIT 50")
     .bind(now)
     .all<{ id: string }>();
   for (const r of results) await calculateVisitKm(db, distance, r.id, now);
@@ -170,29 +171,29 @@ export function settingsRoutes() {
   const r = new Hono<AppContext>();
   r.use(requireRole("office"));
 
-  const view = async (db: D1Database) => {
+  const view = async (db: BusinessDb) => {
     const [base, missing] = await Promise.all([
       baseAddress(db),
       db
         .prepare(
-          `SELECT COUNT(*) AS n, (SELECT km_error FROM visit WHERE km_source IS NULL AND km_error IS NOT NULL ORDER BY rowid DESC LIMIT 1) AS last_error
-           FROM visit WHERE km_source IS NULL`,
+          `SELECT COUNT(*) AS n, (SELECT km_error FROM visit WHERE km_source IS NULL AND km_error IS NOT NULL AND business_id = :business ORDER BY rowid DESC LIMIT 1) AS last_error
+           FROM visit WHERE km_source IS NULL AND business_id = :business`,
         )
         .first<{ n: number; last_error: string | null }>(),
     ]);
     return { baseAddress: base, travel: { visitsMissingKm: missing?.n ?? 0, lastError: missing?.last_error ?? null } };
   };
 
-  r.get("/", async (c) => c.json(await view(c.env.DB)));
+  r.get("/", async (c) => c.json(await view(c.var.db)));
 
   r.put("/", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { baseAddress?: unknown };
     const address = typeof b.baseAddress === "string" ? b.baseAddress.trim().replace(/\s+/g, " ") : "";
     if (!address) return c.json({ error: "base_address_required" }, 400);
     if (address.length > 300) return c.json({ error: "base_address_too_long" }, 400);
     await db
-      .prepare("INSERT INTO app_setting (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+      .prepare("INSERT INTO app_setting (business_id, key, value) VALUES (:business, ?, ?) ON CONFLICT (business_id, key) DO UPDATE SET value = excluded.value")
       .bind(BASE_ADDRESS_KEY, address)
       .run();
     // Visits still missing km get another go with the new base. Figures already worked out stay:

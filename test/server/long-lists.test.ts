@@ -1,11 +1,13 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { businessDb, FIRST_BUSINESS } from "../../src/worker/business";
 import { selectByIds } from "../../src/worker/by-ids";
 import { itemsById } from "../../src/worker/ledger";
 import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
 const N = 250; // more than D1's 100 bound values in one query
+const db = businessDb(env.DB, FIRST_BUSINESS);
 const nr = (i: number) => String(i).padStart(3, "0");
 const each = (make: (i: number) => D1PreparedStatement) => env.DB.batch(Array.from({ length: N }, (_, i) => make(i)));
 
@@ -14,21 +16,21 @@ async function setup(features: Partial<Features> = {}) {
   const cookie = await h.setupOwner();
   const owner = (await h.call("GET", "/api/me", undefined, cookie)).body.id as string;
   const get = (path: string) => h.call("GET", path, undefined, cookie);
-  await each((i) => env.DB.prepare("INSERT INTO contact (id, kind, name, is_partner, created_at, updated_at) VALUES (?, 'organisation', ?, 1, 0, 0)").bind(`c${nr(i)}`, `Made-up ${nr(i)}`));
+  await each((i) => env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, is_partner, created_at, updated_at) VALUES (?, 'happy-appliances', 'organisation', ?, 1, 0, 0)").bind(`c${nr(i)}`, `Made-up ${nr(i)}`));
   await each((i) => env.DB.prepare("INSERT INTO contact_phone (contact_id, position, e164, national) VALUES (?, 0, ?, ?)").bind(`c${nr(i)}`, `+27215550${nr(i)}`, `0215550${nr(i)}`));
   const job = (i: number, status = "Awaiting parts") =>
     env.DB.prepare(
-      `INSERT INTO job (id, number, status, customer_id, payer_id, service_line, service_suburb, lead_channel, warranty, appliance_type, reported_fault, created_at, created_by)
-       VALUES (?, ?, ?, ?, ?, '14 Kettle Lane', 'Milkwood', 'Other', 1, 'Oven', 'Not heating', 0, ?)`,
+      `INSERT INTO job (id, business_id, number, status, customer_id, payer_id, service_line, service_suburb, lead_channel, warranty, appliance_type, reported_fault, created_at, created_by)
+       VALUES (?, 'happy-appliances', ?, ?, ?, ?, '14 Kettle Lane', 'Milkwood', 'Other', 1, 'Oven', 'Not heating', 0, ?)`,
     ).bind(`j${nr(i)}`, 2000 + i, status, `c${nr(i)}`, `c${nr(i)}`, owner);
-  await env.DB.prepare("INSERT INTO app_user (id, name, email, role, created_at) VALUES ('t1', 'Tech', 'tech@example.co.za', 'technician', 0)").run();
+  await env.DB.prepare("INSERT INTO app_user (id, business_id, name, email, role, created_at) VALUES ('t1', 'happy-appliances', 'Tech', 'tech@example.co.za', 'technician', 0)").run();
   const visit = (i: number, jobId: string) =>
     env.DB.prepare(
-      "INSERT INTO visit (id, job_id, technician_id, date, start_time, duration_minutes, status, work_notes, created_at, created_by) VALUES (?, ?, 't1', '2026-11-02', ?, 60, 'Done', ?, 0, ?)",
+      "INSERT INTO visit (id, business_id, job_id, technician_id, date, start_time, duration_minutes, status, work_notes, created_at, created_by) VALUES (?, 'happy-appliances', ?, 't1', '2026-11-02', ?, 60, 'Done', ?, 0, ?)",
     ).bind(`v${nr(i)}`, jobId, `${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`, `Note ${nr(i)}`, owner);
   const order = (i: number, jobId: string) =>
     env.DB.prepare(
-      "INSERT INTO part_order (id, job_id, supplier, part_number, description, quantity, order_date, created_at, created_by) VALUES (?, ?, 'Supplier', ?, 'Part', 1, '2026-11-01', ?, ?)",
+      "INSERT INTO part_order (id, business_id, job_id, supplier, part_number, description, quantity, order_date, created_at, created_by) VALUES (?, 'happy-appliances', ?, 'Supplier', ?, 'Part', 1, '2026-11-01', ?, ?)",
     ).bind(`p${nr(i)}`, jobId, `P-${nr(i)}`, i, owner);
   return { get, job, visit, order };
 }
@@ -74,8 +76,8 @@ describe(`lists of ${N}`, () => {
   });
 
   it("item prices", async () => {
-    await each((i) => env.DB.prepare("INSERT INTO ledger_item (item_id, name, rate, synced_at) VALUES (?, ?, ?, 0)").bind(`i${nr(i)}`, `Item ${nr(i)}`, i));
-    const prices = await itemsById(env.DB, Array.from({ length: N }, (_, i) => `i${nr(i)}`));
+    await each((i) => env.DB.prepare("INSERT INTO ledger_item (business_id, item_id, name, rate, synced_at) VALUES ('happy-appliances', ?, ?, ?, 0)").bind(`i${nr(i)}`, `Item ${nr(i)}`, i));
+    const prices = await itemsById(db, Array.from({ length: N }, (_, i) => `i${nr(i)}`));
     expect(prices.size).toBe(N);
     expect(prices.get("i249")).toEqual({ rate: 249 });
   });
@@ -85,9 +87,9 @@ describe("selectByIds", () => {
   it("returns nothing for no ids, and each row once when an id is repeated across groups", async () => {
     const { job } = await setup();
     await job(0).run();
-    const sql = "SELECT id FROM job WHERE id IN (:ids)";
-    expect(await selectByIds<[{ id: string }[]]>(env.DB, [], sql)).toEqual([[]]);
+    const sql = "SELECT id FROM job WHERE id IN (:ids) AND business_id = :business";
+    expect(await selectByIds<[{ id: string }[]]>(db, [], sql)).toEqual([[]]);
     const ids = ["j000", ...Array.from({ length: 150 }, (_, i) => `none${i}`), "j000"];
-    expect(await selectByIds<[{ id: string }[]]>(env.DB, ids, sql)).toEqual([[{ id: "j000" }]]);
+    expect(await selectByIds<[{ id: string }[]]>(db, ids, sql)).toEqual([[{ id: "j000" }]]);
   });
 });

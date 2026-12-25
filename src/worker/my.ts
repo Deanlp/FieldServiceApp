@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import type { BusinessDb } from "./business";
 import { recordJobNote, type Ctx } from "./jobs";
 import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
 import { itemsById } from "./ledger";
@@ -35,17 +36,17 @@ function parseLocation(raw: unknown): { lat: number; lng: number; accuracy: numb
   return { lat: l.lat, lng: l.lng, accuracy: acc };
 }
 
-async function ownVisit(db: D1Database, visitId: string, userId: string) {
+async function ownVisit(db: BusinessDb, visitId: string, userId: string) {
   return db
     .prepare(
       `SELECT v.id, v.job_id, v.date, v.start_time, v.status, u.name AS technician_name
-       FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.id = ? AND v.technician_id = ?`,
+       FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.id = ? AND v.technician_id = ? AND v.business_id = :business`,
     )
     .bind(visitId, userId)
     .first<{ id: string; job_id: string; date: string; start_time: string; status: string; technician_name: string }>();
 }
 
-function savePosition(db: D1Database, visitId: string, loc: { lat: number; lng: number; accuracy: number | null }, at: number) {
+function savePosition(db: BusinessDb, visitId: string, loc: { lat: number; lng: number; accuracy: number | null }, at: number) {
   return db
     .prepare(
       `INSERT INTO visit_position (visit_id, lat, lng, accuracy_meters, at) VALUES (?, ?, ?, ?, ?)
@@ -54,7 +55,7 @@ function savePosition(db: D1Database, visitId: string, loc: { lat: number; lng: 
     .bind(visitId, loc.lat, loc.lng, loc.accuracy, at);
 }
 
-async function statusState(db: D1Database, visitId: string, status: string, now: number) {
+async function statusState(db: BusinessDb, visitId: string, status: string, now: number) {
   const stamps: Stamp[] = (await stampsFor(db, [visitId])).get(visitId) ?? [];
   const last = stamps[stamps.length - 1];
   return { id: visitId, status, nextStatus: NEXT[status] ?? null, canUndo: !!last && now - last.at <= UNDO_WINDOW_MS, stamps };
@@ -72,11 +73,11 @@ export function myRoutes() {
   r.get("/visits", async (c) => {
     const date = c.req.query("date") ?? capeTownDate(c.var.deps.clock.now());
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return c.json({ error: "invalid_date" }, 400);
-    const { results } = await c.env.DB.prepare(
+    const { results } = await c.var.db.prepare(
       `SELECT v.id, v.date, v.start_time, v.duration_minutes, v.status,
               j.number, j.service_suburb, j.appliance_type, j.reported_fault, cu.name AS customer_name
        FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
-       WHERE v.technician_id = ? AND v.date = ? ORDER BY v.start_time, v.created_at`,
+       WHERE v.technician_id = ? AND v.date = ? AND v.business_id = :business ORDER BY v.start_time, v.created_at`,
     )
       .bind(c.var.user.id, date)
       .all<{ id: string; date: string; start_time: string; duration_minutes: number; status: string; number: number; service_suburb: string; appliance_type: string; reported_fault: string; customer_name: string }>();
@@ -97,7 +98,7 @@ export function myRoutes() {
   });
 
   r.post("/visits/:id/status", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const { features } = c.var.deps;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
@@ -115,7 +116,7 @@ export function myRoutes() {
 
     const now = c.var.deps.clock.now();
     await db.batch([
-      db.prepare("UPDATE visit SET status = ? WHERE id = ?").bind(to, visit.id),
+      db.prepare("UPDATE visit SET status = ? WHERE id = ? AND business_id = :business").bind(to, visit.id),
       db
         .prepare("INSERT INTO visit_stamp (id, visit_id, status, at, lat, lng, accuracy_meters) VALUES (?, ?, ?, ?, ?, ?, ?)")
         .bind(crypto.randomUUID(), visit.id, to, now, loc?.lat ?? null, loc?.lng ?? null, loc?.accuracy ?? null),
@@ -129,12 +130,12 @@ export function myRoutes() {
   });
 
   r.get("/fault-categories", async (c) => {
-    const { results } = await c.env.DB.prepare("SELECT value FROM picklist_item WHERE list = 'fault_category' ORDER BY position, value").all<{ value: string }>();
+    const { results } = await c.var.db.prepare("SELECT value FROM picklist_item WHERE list = 'fault_category' AND business_id = :business ORDER BY position, value").all<{ value: string }>();
     return c.json(results.map((r) => r.value));
   });
 
   r.post("/visits/:id/close-out", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const { features } = c.var.deps;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
@@ -169,21 +170,21 @@ export function myRoutes() {
     const partRow = (kind: "used" | "needed", p: Part, i: number) => {
       const item = p.itemId ? items.get(p.itemId) : undefined;
       return db
-        .prepare("INSERT INTO visit_part (id, visit_id, kind, position, part_number, description, quantity, item_id, unit_price) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .prepare("INSERT INTO visit_part (id, business_id, visit_id, kind, position, part_number, description, quantity, item_id, unit_price) VALUES (?, :business, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(crypto.randomUUID(), visit.id, kind, i, p.partNumber, p.description, p.quantity, item ? p.itemId : null, item ? item.rate : null);
     };
     await db.batch([
-      db.prepare("UPDATE visit SET status = 'Done', work_notes = ? WHERE id = ? AND status = 'On site'").bind(workNotes, visit.id),
+      db.prepare("UPDATE visit SET status = 'Done', work_notes = ? WHERE id = ? AND status = 'On site' AND business_id = :business").bind(workNotes, visit.id),
       ...used.map((p, i) => partRow("used", p, i)),
       ...needed.map((p, i) => partRow("needed", p, i)),
-      ...(faultCategory ? [db.prepare("UPDATE job SET fault_category = ? WHERE id = ?").bind(faultCategory, visit.job_id)] : []),
+      ...(faultCategory ? [db.prepare("UPDATE job SET fault_category = ? WHERE id = ? AND business_id = :business").bind(faultCategory, visit.job_id)] : []),
       // The Technician corrects the round trip (a detour, a road closed): theirs replaces the calculated figure.
       ...(typeof km === "number"
         ? [
             db
               .prepare(
                 `UPDATE visit SET outbound_km = NULL, return_km = NULL, round_trip_km = ?, km_source = 'technician', km_set_by = ?, km_set_at = ?,
-                   km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL WHERE id = ?`,
+                   km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL WHERE id = ? AND business_id = :business`,
               )
               .bind(km, c.var.user.id, now, visit.id),
           ]
@@ -199,7 +200,7 @@ export function myRoutes() {
   });
 
   r.post("/visits/:id/photos", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
     if (visit.status !== "On site") return c.json({ error: "transition_not_allowed" }, 400);
@@ -211,33 +212,33 @@ export function myRoutes() {
     if (bytes.byteLength > MAX_PHOTO_BYTES) return c.json({ error: "photo_too_large" }, 413);
     if (sniffImage(bytes) !== declared) return c.json({ error: "unsupported_image" }, 415);
 
-    const count = await db.prepare("SELECT COUNT(*) AS n FROM visit_photo WHERE visit_id = ?").bind(visit.id).first<{ n: number }>();
+    const count = await db.prepare("SELECT COUNT(*) AS n FROM visit_photo WHERE visit_id = ? AND business_id = :business").bind(visit.id).first<{ n: number }>();
     if ((count?.n ?? 0) >= MAX_PHOTOS_PER_VISIT) return c.json({ error: "too_many_photos" }, 400);
 
     const id = crypto.randomUUID();
     const key = `visits/${visit.id}/${id}`;
     await c.env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: declared } });
     await db
-      .prepare("INSERT INTO visit_photo (id, visit_id, r2_key, content_type, size_bytes, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .prepare("INSERT INTO visit_photo (id, business_id, visit_id, r2_key, content_type, size_bytes, uploaded_by, created_at) VALUES (?, :business, ?, ?, ?, ?, ?, ?)")
       .bind(id, visit.id, key, declared, bytes.byteLength, c.var.user.id, c.var.deps.clock.now())
       .run();
     return c.json({ id }, 201);
   });
 
   r.delete("/visits/:id/photos/:photoId", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
     if (visit.status === "Done") return c.json({ error: "visit_not_editable" }, 400);
-    const photo = await db.prepare("SELECT id, r2_key FROM visit_photo WHERE id = ? AND visit_id = ?").bind(c.req.param("photoId"), visit.id).first<{ id: string; r2_key: string }>();
+    const photo = await db.prepare("SELECT id, r2_key FROM visit_photo WHERE id = ? AND visit_id = ? AND business_id = :business").bind(c.req.param("photoId"), visit.id).first<{ id: string; r2_key: string }>();
     if (!photo) return c.json({ error: "not_found" }, 404);
-    await db.prepare("DELETE FROM visit_photo WHERE id = ?").bind(photo.id).run();
+    await db.prepare("DELETE FROM visit_photo WHERE id = ? AND business_id = :business").bind(photo.id).run();
     await c.env.PHOTOS.delete(photo.r2_key);
     return c.json({ ok: true });
   });
 
   r.post("/visits/:id/position", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
     if (visit.status !== "On my way") return c.json({ error: "not_on_the_way" }, 400);
@@ -254,7 +255,7 @@ export function myRoutes() {
   });
 
   r.post("/visits/:id/undo", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
     const now = c.var.deps.clock.now();
@@ -265,7 +266,7 @@ export function myRoutes() {
     const back = PREVIOUS[visit.status] ?? "Scheduled";
     await db.batch([
       db.prepare("DELETE FROM visit_stamp WHERE visit_id = ? AND at = ? AND status = ?").bind(visit.id, last.at, last.status),
-      db.prepare("UPDATE visit SET status = ? WHERE id = ?").bind(back, visit.id),
+      db.prepare("UPDATE visit SET status = ? WHERE id = ? AND business_id = :business").bind(back, visit.id),
       db.prepare("DELETE FROM visit_position WHERE visit_id = ?").bind(visit.id),
     ]);
     await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} undid a tap: back to ${back} (${describeSlot(visit.date, visit.start_time)} Visit)`);
@@ -273,7 +274,7 @@ export function myRoutes() {
   });
 
   r.get("/visits/:id", async (c) => {
-    const db = c.env.DB;
+    const db = c.var.db;
     const v = await db
       .prepare(
         `SELECT v.id, v.job_id, v.date, v.start_time, v.duration_minutes, v.status,
@@ -281,7 +282,7 @@ export function myRoutes() {
                 j.number, j.customer_id, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.model,
                 j.serial_number, j.purchase_date, j.reported_fault, j.fault_category, cu.name AS customer_name
          FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
-         WHERE v.id = ? AND v.technician_id = ?`,
+         WHERE v.id = ? AND v.technician_id = ? AND v.business_id = :business`,
       )
       .bind(c.req.param("id"), c.var.user.id)
       .first<Record<string, any>>();
@@ -293,7 +294,7 @@ export function myRoutes() {
         .prepare(
           `SELECT pv.id, pv.date, pv.start_time, pv.status, u.name AS technician_name
            FROM visit pv JOIN app_user u ON u.id = pv.technician_id
-           WHERE pv.job_id = ? AND pv.id != ? ORDER BY pv.date, pv.start_time`,
+           WHERE pv.job_id = ? AND pv.id != ? AND pv.business_id = :business ORDER BY pv.date, pv.start_time`,
         )
         .bind(v.job_id, v.id),
     ]);

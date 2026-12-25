@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import type { BusinessDb } from "./business";
 
 export const PICKLISTS = { applianceType: "appliance_type", brand: "brand", faultCategory: "fault_category" } as const;
 export type PicklistKey = keyof typeof PICKLISTS;
@@ -8,8 +9,8 @@ type ListName = (typeof PICKLISTS)[PicklistKey];
 const ROUTE_TO_LIST: Record<string, ListName> = { "appliance-type": "appliance_type", brand: "brand", "fault-category": "fault_category" };
 
 /** Returns the stored spelling of `value` in `list` (matched ignoring case), or null if it isn't on the list. */
-export async function canonicalPicklistValue(db: D1Database, list: ListName, value: string): Promise<string | null> {
-  const row = await db.prepare("SELECT value FROM picklist_item WHERE list = ? AND value = ?").bind(list, value.trim()).first<{ value: string }>();
+export async function canonicalPicklistValue(db: BusinessDb, list: ListName, value: string): Promise<string | null> {
+  const row = await db.prepare("SELECT value FROM picklist_item WHERE list = ? AND value = ? AND business_id = :business").bind(list, value.trim()).first<{ value: string }>();
   return row?.value ?? null;
 }
 
@@ -18,7 +19,7 @@ export function picklistRoutes() {
   r.use(requireRole("office"));
 
   r.get("/", async (c) => {
-    const { results } = await c.env.DB.prepare("SELECT list, value FROM picklist_item ORDER BY list, position, value").all<{
+    const { results } = await c.var.db.prepare("SELECT list, value FROM picklist_item WHERE business_id = :business ORDER BY list, position, value").all<{
       list: ListName;
       value: string;
     }>();
@@ -38,10 +39,10 @@ export function picklistRoutes() {
     const value = (raw ?? "").trim();
     if (!value) return c.json({ error: "value_required" }, 400);
 
-    const existing = await canonicalPicklistValue(c.env.DB, list, value);
+    const existing = await canonicalPicklistValue(c.var.db, list, value);
     if (existing) return c.json({ value: existing }, 200);
-    await c.env.DB.prepare(
-      "INSERT INTO picklist_item (list, value, position) VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM picklist_item WHERE list = ?))",
+    await c.var.db.prepare(
+      "INSERT INTO picklist_item (business_id, list, value, position) VALUES (:business, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM picklist_item WHERE list = ? AND business_id = :business))",
     )
       .bind(list, value, list)
       .run();

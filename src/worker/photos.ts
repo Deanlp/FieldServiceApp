@@ -7,15 +7,15 @@ export function photoRoutes() {
 
   r.get("/:id", async (c) => {
     const user = c.var.user;
-    const photo = await c.env.DB.prepare(
-      `SELECT p.r2_key, p.content_type, v.job_id FROM visit_photo p JOIN visit v ON v.id = p.visit_id WHERE p.id = ?`,
+    const photo = await c.var.db.prepare(
+      `SELECT p.r2_key, p.content_type, v.job_id FROM visit_photo p JOIN visit v ON v.id = p.visit_id WHERE p.id = ? AND p.business_id = :business`,
     )
       .bind(c.req.param("id"))
       .first<{ r2_key: string; content_type: string; job_id: string }>();
     if (!photo) return c.json({ error: "not_found" }, 404);
 
     if (user.role === "technician") {
-      const onJob = await c.env.DB.prepare("SELECT 1 FROM visit WHERE job_id = ? AND technician_id = ? LIMIT 1").bind(photo.job_id, user.id).first();
+      const onJob = await c.var.db.prepare("SELECT 1 FROM visit WHERE job_id = ? AND technician_id = ? AND business_id = :business LIMIT 1").bind(photo.job_id, user.id).first();
       if (!onJob) return c.json({ error: "not_found" }, 404);
     }
 
