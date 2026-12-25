@@ -6,7 +6,7 @@ import { biginCopyRoutes } from "./bigin-copy";
 import { hasOutsideAccounts, type BusinessDb } from "./business";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
-import { jobRoutes, type JobTransitionListener } from "./jobs";
+import { jobRoutes, unlessFromBigin, type JobTransitionListener } from "./jobs";
 import { itemRoutes } from "./ledger";
 import { liveRoutes } from "./live";
 import { jobPartRoutes, partRoutes } from "./parts";
@@ -76,6 +76,11 @@ export function createApp(deps: Deps) {
     if (!deps.features[feature as keyof Features]) for (const path of paths) app.use(path, notFound);
     else if (OUTSIDE.has(feature)) for (const path of paths) app.use(path, withOutsideAccounts);
   }
+  // A Job that is still copied from Bigin can't be changed here, by any route.
+  app.use("/jobs/:id/*", unlessFromBigin("job"));
+  app.use("/visits/:id/*", unlessFromBigin("visit"));
+  app.use("/my/visits/:id/*", unlessFromBigin("visit"));
+  app.use("/parts-orders/:id", unlessFromBigin("part_order"));
   app.route("/users", userRoutes());
   app.route("/my", myRoutes());
   // Before the routers mounted at "/", whose Office-only guards would otherwise catch /items.

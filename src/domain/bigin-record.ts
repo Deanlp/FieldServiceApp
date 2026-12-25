@@ -1,7 +1,9 @@
 import { normaliseSaPhone } from "./phone";
 
 /** Bigin's two modules that hold contacts. Its screens call Accounts "Companies". */
-export type BiginModule = "Accounts" | "Contacts";
+export type ContactModule = "Accounts" | "Contacts";
+/** And the two that hold jobs and visits (src/domain/bigin-job.ts). */
+export type BiginModule = ContactModule | "Pipelines" | "Events";
 
 /** A record as Bigin's API gives it: a value per field name, null when empty. */
 export type BiginRecord = Record<string, unknown> & { id: string };
@@ -13,6 +15,14 @@ export const BIGIN_FIELDS: Record<BiginModule, string[]> = {
     "Mailing_Street", "Mailing_City", "Mailing_State", "Mailing_Zip", "Mailing_Country", "Description", "Modified_Time",
   ],
   Accounts: ["Account_Name", "Phone", "Billing_Street", "Billing_City", "Billing_State", "Billing_Code", "Billing_Country", "Description", "Modified_Time"],
+  Pipelines: [
+    "Deal_Name", "Job_Number", "Stage", "Contact_Name", "Account_Name", "Client", "SMEG_Ticket_Number", "Warranty",
+    "Type", "Make", "Model", "Serial_Number", "Description", "ServiceReport", "Created_Time", "Modified_Time",
+  ],
+  Events: [
+    "Event_Title", "Related_To", "Start_DateTime", "Owner", "Repair_Status", "ServiceREport", "Reported_Issue", "Visual_Condition", "Error_Codes",
+    "Tech_Component_Testing", "Primary_Cause_of_Failure", "Secondary_Damage", "Required_Parts", "Modified_Time",
+  ],
 };
 
 /** What one Bigin record becomes here. */
@@ -31,8 +41,8 @@ export interface CopiedContact {
 
 /** Marks that phones and WhatsApp add around a pasted number, which nobody can see. */
 const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
-const plain = (v: unknown) => (typeof v === "string" ? v.replace(INVISIBLE, "").trim() : "");
-const line = (v: unknown) => plain(v).replace(/\s+/g, " ").replace(/^[\s,]+|[\s,]+$/g, "");
+export const plain = (v: unknown) => (typeof v === "string" ? v.replace(INVISIBLE, "").trim() : "");
+export const line = (v: unknown) => plain(v).replace(/\s+/g, " ").replace(/^[\s,]+|[\s,]+$/g, "");
 
 /** One field may hold two numbers, "082 123 4567 / 021 555 0101". They are split only when every part is a valid number. */
 function numbersIn(text: string): string[] {
@@ -60,7 +70,7 @@ export function copiedAddress(a: { street: unknown; city: unknown; state: unknow
   return { line: join(street, city, state, code, country), suburb: "" };
 }
 
-export function copiedContact(module: BiginModule, r: BiginRecord): CopiedContact {
+export function copiedContact(module: ContactModule, r: BiginRecord): CopiedContact {
   const person = module === "Contacts";
   const company = person ? (r.Account_Name as { id?: unknown } | null | undefined) : null;
   const phones = (person ? [r.Mobile, r.Phone, r.Home_Phone] : [r.Phone]).flatMap((p) => numbersIn(line(p)));

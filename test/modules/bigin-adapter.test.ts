@@ -42,6 +42,13 @@ describe("reading from Bigin", () => {
     expect([page.records.map((r) => r.id), page.next]).toEqual([["1", "2"], null]);
   });
 
+  it("asks which records were deleted, a page at a time", async () => {
+    const { crm, api } = setup({ body: { data: [{ id: 7, type: "recycle" }, { id: "8" }], info: { more_records: true } } }, { status: 204 });
+    expect(await crm.deleted("Events", 2)).toEqual({ ids: ["7", "8"], more: true });
+    expect(await crm.deleted("Pipelines", 1)).toEqual({ ids: [], more: false });
+    expect(api().map((s) => `${s.url.pathname}${s.url.search}`)).toEqual(["/bigin/v2/Events/deleted?type=all&page=2&per_page=200", "/bigin/v2/Pipelines/deleted?type=all&page=1&per_page=200"]);
+  });
+
   it("takes no content as no records", async () => {
     expect(await setup({ status: 204 }).crm.page("Accounts", ALL)).toEqual({ records: [], next: null });
   });
@@ -65,10 +72,11 @@ describe("reading from Bigin", () => {
   });
 });
 
-it("nothing here can write to Bigin: it can only read a page, and every request to Bigin's data is a GET", async () => {
-  const { crm, seen } = setup({ status: 401, body: {} }, { status: 204 }, { status: 204 });
-  expect(Object.keys(crm).sort()).toEqual(["page", "ready"]);
+it("nothing here can write to Bigin: it can only read, and every request to Bigin's data is a GET", async () => {
+  const { crm, seen } = setup({ status: 401, body: {} }, { status: 204 }, { status: 204 }, { status: 204 });
+  expect(Object.keys(crm).sort()).toEqual(["deleted", "page", "ready"]);
   await crm.page("Contacts", ALL);
   await crm.page("Accounts", { since: 5, token: "t" });
+  await crm.deleted("Events", 1);
   for (const { method, url } of seen) expect(`${method} ${url.host}`).toMatch(/^(GET www\.zohoapis\.com|POST accounts\.zoho\.com)$/);
 });

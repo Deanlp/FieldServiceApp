@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-/** Copying contacts and companies from a made-up Bigin (#38, ADR 0015). */
+/** Copying contacts and companies from a made-up Bigin (#38, ADR 0015). Jobs and visits are in bigin-jobs.test.ts. */
 
 async function setup() {
   const h = harness({ biginCopy: true });
@@ -32,7 +32,9 @@ async function setup() {
   const find = async (q: string) => (await call("GET", `/contacts?q=${encodeURIComponent(q)}`)).body as any[];
   const open = async (q: string) => (await call("GET", `/contacts/${(await find(q))[0].id}`)).body;
   const add = async (body: object) => (await call("POST", "/contacts", { kind: "person", ...body })).body.contact;
-  return { h, call, act, bigin, clock, person, company, finish, check, copyAll, quarter, find, open, add };
+  /** The pages of records that were asked for. */
+  const asked = () => h.deps.calls.crm.flatMap((c) => ("module" in c ? [c] : []));
+  return { h, asked, call, act, bigin, clock, person, company, finish, check, copyAll, quarter, find, open, add };
 }
 
 /** Everything about contacts, to show that nothing changed. */
@@ -164,14 +166,15 @@ describe("the copy", () => {
 
     t.clock.advanceMinutes(60);
     t.bigin.change("Contacts", nandi, { Mobile: "084 555 0133", Mailing_Street: null, Description: null, Account_Name: { id: next } });
-    await t.quarter(2);
+    await t.quarter(1);
 
     const now = (await t.call("GET", `/contacts/${id}`)).body;
     expect(now).toMatchObject({ phones: ["+27845550133"], addresses: [], notes: null, company: { name: "New Company" } });
     expect((await t.open("Old Company")).people).toEqual([]);
-    const lastAsked = t.h.deps.calls.crm.at(-1)!;
-    expect(lastAsked).toMatchObject({ module: "Contacts", token: null });
-    expect(lastAsked.since).toBeGreaterThan(t.clock.now() - 30 * 60_000);
+    await t.quarter(2);
+    const lastAsked = t.asked().filter((c) => c.module === "Contacts").at(-1)!;
+    expect(lastAsked.token).toBeNull();
+    expect(lastAsked.since).toBeGreaterThan(t.clock.now() - 45 * 60_000);
     expect((await t.call("GET", "/bigin-copy")).body.last).toMatchObject({ everything: false });
   });
 
@@ -249,7 +252,8 @@ describe("a copy that stops halfway", () => {
     expect(failed.running).toMatchObject({ people: 2, lastError: "Bigin: Internal server error (INTERNAL_ERROR)", lastErrorAt: t.clock.now() });
     expect(await count("contact")).toBe(2);
     await t.quarter(2);
-    expect(t.h.deps.calls.crm.slice(-4).map((c) => c.token)).toEqual(["2", "4", "6", "8"]);
+    expect(t.asked().filter((c) => c.module === "Contacts").slice(-4).map((c) => c.token)).toEqual(["2", "4", "6", "8"]);
+    await t.quarter(1);
     expect((await t.call("GET", "/bigin-copy")).body).toMatchObject({ running: null, last: { people: 9, added: 9, lastError: null } });
     expect(await count("contact")).toBe(9);
   });

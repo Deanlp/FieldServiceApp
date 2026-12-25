@@ -22,7 +22,18 @@ const FROM_BIGIN = `
     ('copied', 'happy-appliances', 'person', 'Peter Sample', 'peter@milkwood.example', 'Call first. The gate sticks.', 0, 0);
   INSERT INTO contact_phone (contact_id, position, e164, as_typed, national) VALUES ('copied', 0, '+27835550122', NULL, '0835550122'), ('copied', 1, NULL, '072 555 014 (old)', '072555014');
   INSERT INTO contact_bigin (contact_id, business_id, module, bigin_id, hash, copied_at) VALUES ('company', 'happy-appliances', 'Accounts', '1', '', 0), ('copied', 'happy-appliances', 'Contacts', '2', '', 0);
-  INSERT INTO contact_company (contact_id, business_id, company_id) VALUES ('copied', 'happy-appliances', 'company');`;
+  INSERT INTO contact_company (contact_id, business_id, company_id) VALUES ('copied', 'happy-appliances', 'company');
+  INSERT INTO contact_address (contact_id, position, line, suburb) VALUES ('copied', 0, '31 Protea Close', 'Fynbos Park');
+  INSERT INTO app_user (id, business_id, name, email, role, is_owner, active, is_system, created_at) VALUES ('copy', 'happy-appliances', 'Bigin copy', 'copy@happy-appliances.invalid', 'office', 0, 0, 1, 0);
+  INSERT INTO job (id, business_id, number, status, customer_id, payer_id, partner_id, service_line, service_suburb, partner_reference, warranty, appliance_type, brand, model, reported_fault, created_at, created_by)
+    SELECT id, 'happy-appliances', number, 'Waiting for parts', 'copied', 'copied', (SELECT id FROM partner WHERE name = 'SMEG'), '31 Protea Close', 'Fynbos Park', '000111', 1, 'Electric oven / hob', 'Other', 'OV-DEMO75', 'The oven trips the power.', 0, 'copy'
+    FROM (SELECT 'bigin1' AS id, 501 AS number UNION ALL SELECT 'bigin2', 502);
+  INSERT INTO job_event (id, job_id, at, by_user, to_status, note) SELECT id, id, 0, 'copy', 'Waiting for parts', 'Copied from Bigin' FROM job;
+  INSERT INTO job_bigin (job_id, business_id, bigin_id, stage, part_status, service_report, note, hash, copied_at)
+    SELECT id, 'happy-appliances', id, 'Parts Ordered', 'Ordered', 'The element is burnt through. Ordered a new one.', 'Make in Bigin: Demotech', '', 0 FROM job;
+  INSERT INTO visit (id, business_id, job_id, technician_id, date, start_time, duration_minutes, status, work_notes, created_at, created_by)
+    SELECT job.id || value, 'happy-appliances', job.id, 'copy', date('now', '+2 hours', value), '', 0, iif(value = '+0 days', 'Scheduled', 'Done'), iif(value = '+0 days', NULL, 'Tested the element.' || char(10) || 'Result in Bigin: Assessed - Parts needed'), 0, 'copy' FROM job, json_each('["-6 days", "+0 days"]');
+  INSERT INTO visit_bigin (visit_id, business_id, bigin_id, technician_name, hash, copied_at) SELECT id, 'happy-appliances', id, 'Old Hand', '', 0 FROM visit;`;
 
 /** Runs the built app with a database of its own, and a browser. Emails are printed instead of sent. */
 export async function startApp(): Promise<App> {

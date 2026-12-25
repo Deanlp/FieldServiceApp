@@ -14,12 +14,10 @@ const unconnectedLedger: Ledger = {
   listItems: ledgerNotConnected,
 };
 
-const unconnectedCrm: Crm = {
-  ready: false,
-  page: async () => {
-    throw new CrmError("Bigin is not connected yet. See the README section on connecting Bigin.", false);
-  },
+const crmNotConnected = async () => {
+  throw new CrmError("Bigin is not connected yet. See the README section on connecting Bigin.", false);
 };
+const unconnectedCrm: Crm = { ready: false, page: crmNotConnected, deleted: crmNotConnected };
 
 /** Production adapters until each real integration ticket lands. */
 export function unconfiguredAdapters(): Adapters {

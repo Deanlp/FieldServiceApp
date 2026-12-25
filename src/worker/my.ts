@@ -6,7 +6,7 @@ import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
 import { itemsById } from "./ledger";
 import { canonicalPicklistValue } from "./picklists";
 import { InvalidKm, parseKm } from "./travel";
-import { describeSlot, stampsFor, type Stamp } from "./visits";
+import { describeSlot, stampsFor, TECHNICIAN_NAME, type Stamp } from "./visits";
 
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 const MAX_PHOTOS_PER_VISIT = 12;
@@ -108,7 +108,7 @@ export function myRoutes() {
       results.map((v) => ({
         id: v.id,
         date: v.date,
-        startTime: v.start_time,
+        startTime: v.start_time || null,
         durationMinutes: v.duration_minutes,
         status: v.status,
         jobNumber: v.number,
@@ -303,7 +303,7 @@ export function myRoutes() {
     const v = await db
       .prepare(
         `SELECT v.id, v.job_id, v.date, v.start_time, v.duration_minutes, v.status,
-                v.round_trip_km, v.km_source,
+                v.round_trip_km, v.km_source, EXISTS (SELECT 1 FROM job_bigin WHERE job_id = v.job_id AND here_at IS NULL) AS from_bigin,
                 j.number, j.customer_id, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.model,
                 j.serial_number, j.purchase_date, j.reported_fault, j.fault_category, cu.name AS customer_name
          FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
@@ -317,9 +317,9 @@ export function myRoutes() {
       db.prepare("SELECT COALESCE(e164, as_typed) AS phone FROM contact_phone WHERE contact_id = ? ORDER BY position").bind(v.customer_id),
       db
         .prepare(
-          `SELECT pv.id, pv.date, pv.start_time, pv.status, u.name AS technician_name
-           FROM visit pv JOIN app_user u ON u.id = pv.technician_id
-           WHERE pv.job_id = ? AND pv.id != ? AND pv.business_id = :business ORDER BY pv.date, pv.start_time`,
+          `SELECT v.id, v.date, v.start_time, v.status, ${TECHNICIAN_NAME} AS technician_name
+           FROM visit v JOIN app_user u ON u.id = v.technician_id
+           WHERE v.job_id = ? AND v.id != ? AND v.business_id = :business ORDER BY v.date, v.start_time`,
         )
         .bind(v.job_id, v.id),
     ]);
@@ -329,10 +329,12 @@ export function myRoutes() {
     return c.json({
       id: v.id,
       date: v.date,
-      startTime: v.start_time,
+      startTime: v.start_time || null,
       durationMinutes: v.duration_minutes,
       status: v.status,
-      nextStatus: state.nextStatus,
+      // Until the switch, what happens on a copied Visit is written in Bigin (ADR 0016).
+      fromBigin: v.from_bigin === 1,
+      nextStatus: v.from_bigin === 1 ? null : state.nextStatus,
       canUndo: state.canUndo,
       jobNumber: v.number,
       customer: { name: v.customer_name, phones: (phones!.results as { phone: string }[]).map((p) => p.phone) },
@@ -345,7 +347,7 @@ export function myRoutes() {
       pastVisits: (past!.results as { id: string; date: string; start_time: string; status: string; technician_name: string }[]).map((p) => ({
         id: p.id,
         date: p.date,
-        startTime: p.start_time,
+        startTime: p.start_time || null,
         status: p.status,
         technicianName: p.technician_name,
         ...(history.get(p.id) ?? { workNotes: null, partsUsed: [], partsNeeded: [], photos: [] }),

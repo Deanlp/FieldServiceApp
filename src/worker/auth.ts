@@ -70,7 +70,7 @@ async function sendCode(db: D1Database, deps: Deps, email: string, now: number) 
  * have been typed wrong, or the mail not work yet. Answers who it was made for, if anyone.
  */
 async function firstLogin(db: D1Database): Promise<{ open: boolean; id?: string }> {
-  const { results } = await db.prepare("SELECT id, last_sign_in_at FROM app_user LIMIT 2").all<{ id: string; last_sign_in_at: number | null }>();
+  const { results } = await db.prepare("SELECT id, last_sign_in_at FROM app_user WHERE is_system = 0 LIMIT 2").all<{ id: string; last_sign_in_at: number | null }>();
   return { open: results.length === 0 || (results.length === 1 && results[0]!.last_sign_in_at === null), id: results[0]?.id };
 }
 

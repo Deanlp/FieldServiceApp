@@ -6,8 +6,8 @@ import { sendJson, zohoOAuth, type TokenStore, type ZohoOAuthConfig } from "./zo
 const PER_PAGE = 200;
 
 /**
- * Reads contacts and companies from the Bigin API v2 (docs/research/bigin-api.md), and only reads: there is one
- * call to Bigin's data here and it is a GET (ADR 0015). Never add one that writes.
+ * Reads contacts, companies, jobs and visits from the Bigin API v2 (docs/research/bigin-api.md), and only reads: there is
+ * one way to Bigin's data here and it is a GET (ADR 0015). Never add one that writes.
  */
 export function biginCrm(config: ZohoOAuthConfig, store: TokenStore, opts: { fetch?: typeof fetch; now?: () => number } = {}): Crm {
   const doFetch = opts.fetch ?? ((input, init) => fetch(input, init));
@@ -38,6 +38,11 @@ export function biginCrm(config: ZohoOAuthConfig, store: TokenStore, opts: { fet
 
   return {
     ready: true,
+    /** Bigin keeps these for 60 days, or 120 when they were deleted for good. */
+    async deleted(module, page) {
+      const body = await get(`/${module}/deleted`, { type: "all", page: String(page), per_page: String(PER_PAGE) });
+      return { ids: ((body.data ?? []) as { id: unknown }[]).map((r) => String(r.id)), more: (body.info as { more_records?: boolean } | undefined)?.more_records === true };
+    },
     /**
      * Newest change first, so that "changed since" can stop at the first older record. A record that changes while
      * the pages are being read moves to the front: it may be read twice, and the next pass always reads it.

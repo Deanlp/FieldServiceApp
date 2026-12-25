@@ -8,7 +8,7 @@ import { JobPartsSection } from "./Parts";
 import { Link, navigate, setQuery, useAddress } from "./router";
 import { dayLabel, JobVisits } from "./Schedule";
 import { km } from "./Travel";
-import { ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
+import { applianceName, ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
 import { WarrantySection } from "./Warranty";
 
 type Picklists = { applianceType: string[]; brand: string[]; faultCategory: string[] };
@@ -47,6 +47,9 @@ export interface Job {
   partsIn: boolean;
   travel: { totalKm: number; visitsMissingKm: number };
   createdAt: number;
+  /** Copied from Bigin and still changed there. */
+  fromBigin: boolean;
+  bigin: { stage: string; serviceReport: string | null; note: string | null; parts: string | null } | null;
 }
 
 interface TimelineEntry {
@@ -95,6 +98,7 @@ const ERRORS: Record<string, string> = {
   invalid_purchase_date: "The purchase date isn't a real date.",
   payer_not_found: "The billing contact couldn't be found. Choose one again.",
   reason_required: "Choose a reason.",
+  change_in_bigin: "This job comes from Bigin. Change it there, or press Work on this job here.",
   serial_and_purchase_date_required: "Add the serial number and purchase date under SMEG warranty first. SMEG rejects claims without them.",
 };
 
@@ -347,7 +351,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
   return (
     <Page
       title={jobRef(job.number)}
-      sub={[a.brand, a.type].filter(Boolean).join(" ") + `, ${job.customer.name}`}
+      sub={`${applianceName(a)}, ${job.customer.name}`}
       back={{ to: "/jobs", label: "Jobs" }}
       pills={
         <>
@@ -358,7 +362,11 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
         </>
       }
     >
-      <NextStep key={`${job.status}-${job.labels.join()}`} job={job} error={error} onSave={save} />
+      {job.fromBigin ? (
+        <FromBigin job={job} onHere={(j) => { setJob(j); void loadTimeline(); }} />
+      ) : (
+        <NextStep key={`${job.status}-${job.labels.join()}`} job={job} error={error} onSave={save} />
+      )}
       <div className="columns">
         <div>
           <section>
@@ -367,8 +375,14 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
             {job.faultCategory && <p className="muted small">Fault category: {job.faultCategory}</p>}
           </section>
           {FEATURES.warranty && job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
-          <JobVisits jobId={job.id} open={isOpen(job.status)} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
-          <JobPartsSection jobId={job.id} status={job.status} onChanged={load} />
+          {job.bigin?.serviceReport && (
+            <section>
+              <h2>Service report from Bigin</h2>
+              <p className="notes">{job.bigin.serviceReport}</p>
+            </section>
+          )}
+          <JobVisits jobId={job.id} open={isOpen(job.status) && !job.fromBigin} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
+          <JobPartsSection jobId={job.id} status={job.status} fromBigin={job.fromBigin} bigin={job.bigin?.parts ?? null} onChanged={load} />
         </div>
         <div>
           <section>
@@ -407,6 +421,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
               <dt>Serial number</dt><dd>{a.serialNumber ?? "Not set"}</dd>
               {a.purchaseDate && <><dt>Bought</dt><dd>{a.purchaseDate}</dd></>}
             </dl>
+            {job.bigin?.note && <p className="notes muted small">{job.bigin.note}</p>}
           </section>
         </div>
       </div>
@@ -441,8 +456,8 @@ function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => voi
   const [line, setLine] = useState(job.serviceAddress.line);
   const [suburb, setSuburb] = useState(job.serviceAddress.suburb);
   const [error, setError] = useState<string | null>(null);
-  const open = isOpen(job.status);
-  const text = [job.serviceAddress.line, job.serviceAddress.suburb].filter(Boolean).join(", ");
+  const open = isOpen(job.status) && !job.fromBigin;
+  const text = [job.serviceAddress.line, job.serviceAddress.suburb].filter(Boolean).join(", ") || "No address";
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -483,6 +498,28 @@ function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => voi
         <button>Save address</button>
       </div>
     </form>
+  );
+}
+
+/** A job that is still worked on in Bigin: what it says there, and the way to take the job over. */
+function FromBigin({ job, onHere }: { job: Job; onHere: (job: Job) => void }) {
+  const [error, setError] = useState<string | null>(null);
+  async function workHere() {
+    if (!confirm(`Work on ${jobRef(job.number)} here from now on? What changes in Bigin after this no longer reaches it, and you can't undo this.`)) return;
+    try {
+      onHere(await api<Job>("POST", `/jobs/${job.id}/work-here`));
+      say("You work on this job here now");
+    } catch (err) {
+      setError(explain(err, "That didn't work."));
+    }
+  }
+  return (
+    <section className="next stack">
+      <h2>This job comes from Bigin</h2>
+      <p>In Bigin it's in "{job.bigin!.stage}". Change it there, and it shows here within 30 minutes.</p>
+      <div className="row fit"><button className="secondary" onClick={workHere}>Work on this job here</button></div>
+      <ErrorText>{error}</ErrorText>
+    </section>
   );
 }
 

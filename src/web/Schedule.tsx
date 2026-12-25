@@ -12,7 +12,8 @@ export interface Visit {
   jobId: string;
   technician: { id: string; name: string };
   date: string;
-  startTime: string;
+  /** Null: it came from Bigin, which has a day and no time. */
+  startTime: string | null;
   durationMinutes: number;
   status: string;
   travel: VisitTravel;
@@ -40,7 +41,7 @@ interface BoardVisit {
   jobId: string;
   technicianId: string;
   date: string;
-  startTime: string;
+  startTime: string | null;
   durationMinutes: number;
   status: string;
   jobNumber: number;
@@ -62,6 +63,9 @@ const endTime = (start: string, mins: number) => {
   const m = Number(start.slice(0, 2)) * 60 + Number(start.slice(3)) + mins;
   return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 };
+
+/** "08:00 to 10:00", or nothing when only the day is known. */
+export const times = (v: { startTime: string | null; durationMinutes: number }) => (v.startTime ? `${v.startTime} to ${endTime(v.startTime, v.durationMinutes)}` : "");
 
 const ERRORS: Record<string, string> = {
   technician_required: "Choose a technician.",
@@ -96,13 +100,15 @@ export function VisitForm({
   const [technicianId, setTechnicianId] = useState(initial?.technicianId ?? "");
   const [date, setDate] = useState(initial?.date ?? todayInCapeTown());
   const [startTime, setStartTime] = useState(initial?.startTime ?? "08:00");
-  const [duration, setDuration] = useState(initial?.durationMinutes ?? 120);
+  const [duration, setDuration] = useState(initial?.durationMinutes || 120);
   const [overlaps, setOverlaps] = useState<Overlap[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api<Tech[]>("GET", "/technicians").then((t) => {
       setTechs(t);
+      // A visit from Bigin may be with somebody who has no login here.
+      if (technicianId && !t.some((x) => x.id === technicianId)) setTechnicianId("");
       if (!technicianId && t.length === 1) setTechnicianId(t[0]!.id);
     }, (err) => setError(explain(err, "Couldn't load the technicians.")));
   }, []);
@@ -154,7 +160,7 @@ export function VisitForm({
   );
 }
 
-/** Visits on a Job, with booking and moving. */
+/** Visits on a Job, with booking and moving while it is `open`. */
 export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; open: boolean; feeDue: boolean; onChanged: () => void }) {
   const { data, reload: load, waiting } = useLoad<Visit[]>(`/jobs/${jobId}/visits`, "Couldn't load the visits.");
   const visits = data ?? [];
@@ -198,7 +204,7 @@ export function JobVisits({ jobId, open, feeDue, onChanged }: { jobId: string; o
           ) : (
             <li key={v.id}>
               <div>
-                <strong>{dayLabel(v.date)}, {v.startTime} to {endTime(v.startTime, v.durationMinutes)}</strong>
+                <strong>{[dayLabel(v.date), times(v)].filter(Boolean).join(", ")}</strong>
                 <div className="muted small">{v.technician.name}, {v.status.toLowerCase()}</div>
                 {FEATURES.travelKm && <TravelLine visitId={v.id} travel={v.travel} onChanged={kmChanged} />}
                 {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
@@ -294,7 +300,7 @@ export function Planner() {
                       vs.map((v) => (
                         <Link key={v.id} className={`board-visit${v.status === "Done" ? " done" : ""}`} to={`/jobs/${jobRef(v.jobNumber)}`}>
                           <strong>{jobRef(v.jobNumber)} {v.applianceType}</strong>
-                          <span className="small">{v.startTime} to {endTime(v.startTime, v.durationMinutes)}, {v.status.toLowerCase()}</span>
+                          <span className="small">{[times(v), v.status.toLowerCase()].filter(Boolean).join(", ")}</span>
                           <span className="muted small">{[v.suburb, v.customerName].filter(Boolean).join(", ")}</span>
                         </Link>
                       ))

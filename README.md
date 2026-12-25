@@ -25,7 +25,7 @@ These parts are built but left out of the agreed first version. They are switche
 | `stats` | The Stats screen and its downloads |
 | `itemSearch` | Searching the Zoho Books item list for parts, and the nightly copy of that list |
 | `contactPush` | Sending contacts to Zoho Books |
-| `biginCopy` | Copying contacts and companies from Bigin, and the owner's screen for it |
+| `biginCopy` | Copying contacts, companies, jobs and visits from Bigin, and the owner's screen for it |
 
 While a part is off, its screens don't show, its API routes answer 404 and its background work doesn't run. Its tables and its tests stay. To bring one back, set its switch to `true`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy. A test of a part that is off switches it on for itself: `harness({ stats: true })`.
 
@@ -120,13 +120,13 @@ With those parts switched on, until this is done the app works, but Contacts can
 
 ### Connect Bigin (not yet)
 
-For `biginCopy`, which copies contacts and companies from Bigin until the switch (ADR 0015). **Only after the privacy check (#44) is done and the owner has said yes**, because from then on the app holds real people's details. The app only reads Bigin.
+For `biginCopy`, which copies contacts, companies, jobs and visits from Bigin until the switch (ADR 0015 and 0016). **Only after the privacy check (#44) is done and the owner has said yes**, because from then on the app holds real people's details. The app only reads Bigin.
 
 1. **Create a Self Client** in Zoho's API console, on the same data centre as your Bigin: `api-console.zoho.com` when Bigin opens at `bigin.zoho.com`, `api-console.zoho.eu` when it opens at `bigin.zoho.eu`. Copy the **Client ID** and **Client Secret**.
 2. **Generate a code** in its **Generate Code** tab, with exactly this scope, which can read and nothing else. Set the time to 10 minutes and choose your **Bigin** organisation.
 
    ```
-   ZohoBigin.modules.contacts.READ,ZohoBigin.modules.accounts.READ
+   ZohoBigin.modules.contacts.READ,ZohoBigin.modules.accounts.READ,ZohoBigin.modules.pipelines.READ,ZohoBigin.modules.events.READ
    ```
 
 3. **Swap the code for a refresh token** within those 10 minutes, on your computer (use your own accounts server if it isn't `.com`):
@@ -138,10 +138,10 @@ For `biginCopy`, which copies contacts and companies from Bigin until the switch
    Copy `refresh_token` from the reply. It doesn't expire, so treat it like a password.
 4. **Add the Worker secrets** `BIGIN_CLIENT_ID`, `BIGIN_CLIENT_SECRET` and `BIGIN_REFRESH_TOKEN`. If your accounts server isn't `https://accounts.zoho.com`, also add `ZOHO_ACCOUNTS_URL`.
 5. **Switch `biginCopy` on** in `src/domain/features.ts`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy.
-6. **Check first.** As the owner, open **Menu → Copy from Bigin → Check first**. It adds nobody. Compare the counts with Bigin's, and look through the lists.
-7. **Start the copy** once the check looks right. Compare a few contacts with Bigin, change one in Bigin, and see it change here within 30 minutes.
+6. **Check first.** As the owner, open **Menu → Copy from Bigin → Check first**. It adds nothing. Compare the counts with Bigin's, and look through the lists: jobs without a number, stages and partners that the app doesn't know, and technicians without a login. Add the partners and the logins first, then check again.
+7. **Start the copy** once the check looks right. Compare a few contacts and jobs with Bigin, change one in Bigin, and see it change here within 30 minutes.
 
-**How it behaves.** An error shows on that screen and the copy tries again at the next quarter of an hour, from the same page. **Read everything again** also picks up records that were left out and have been cleared up since. **Stop the copy** keeps the people who are here.
+**How it behaves.** An error shows on that screen and the copy tries again at the next quarter of an hour, from the same page. **Read everything again** also picks up records that were left out and have been cleared up since. **Stop the copy** keeps what is here. **Work on this job here**, on a job, ends the copy for that one job.
 
 ### Connect Geoapify (not needed now)
 

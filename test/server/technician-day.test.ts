@@ -117,6 +117,7 @@ describe("a Visit's detail", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       id: second.id,
+      fromBigin: false,
       date: "2026-12-08",
       startTime: "10:00",
       durationMinutes: 120,

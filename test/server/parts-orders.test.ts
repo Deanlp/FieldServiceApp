@@ -237,6 +237,7 @@ describe("the list of Jobs waiting for parts", () => {
     expect(res.body.map((j: { jobNumber: number }) => j.jobNumber)).toEqual([late.number, soon.number, noDate.number]);
     expect(res.body[0]).toEqual({
       jobId: late.id,
+      fromBigin: false,
       jobNumber: late.number,
       customerName: "Nandi Example",
       suburb: "Milkwood",
