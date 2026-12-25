@@ -13,7 +13,8 @@ export interface Visit {
   jobId: string;
   technician: { id: string; name: string };
   date: string;
-  startTime: string;
+  /** Null on a Visit that was copied from Bigin, which has a day and no time. */
+  startTime: string | null;
   durationMinutes: number;
   status: string;
   travel: VisitTravel;
@@ -28,13 +29,15 @@ export interface OverlapWarning {
 
 const DEFAULT_DURATION = 120;
 type VisitRow = TravelRow & { id: string; job_id: string; technician_id: string; technician_name: string; date: string; start_time: string; duration_minutes: number; status: string };
-const VISIT_SELECT = `SELECT v.*, u.name AS technician_name, ${KM_SET_BY_NAME} FROM visit v JOIN app_user u ON u.id = v.technician_id ${KM_SET_BY_JOIN}`;
+/** Whoever Bigin says goes there may have no login here: then only their name is known. */
+export const TECHNICIAN_NAME = "COALESCE((SELECT technician_name FROM visit_bigin WHERE visit_id = v.id), u.name)";
+const VISIT_SELECT = `SELECT v.*, ${TECHNICIAN_NAME} AS technician_name, ${KM_SET_BY_NAME} FROM visit v JOIN app_user u ON u.id = v.technician_id ${KM_SET_BY_JOIN}`;
 const toVisit = (r: VisitRow): Visit => ({
   id: r.id,
   jobId: r.job_id,
   technician: { id: r.technician_id, name: r.technician_name },
   date: r.date,
-  startTime: r.start_time,
+  startTime: r.start_time || null,
   durationMinutes: r.duration_minutes,
   status: r.status,
   travel: toTravel(r),
@@ -62,15 +65,12 @@ const minutes = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.sl
 const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-export function describeSlot(date: string, start: string) {
-  const d = new Date(`${date}T00:00:00Z`);
-  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${start}`;
-}
+export const describeSlot = (date: string, start: string | null) => [describeDay(date), start].filter(Boolean).join(" ");
 export function describeDay(date: string) {
   const d = new Date(`${date}T00:00:00Z`);
   return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
-function describe(date: string, start: string, techName: string) {
+function describe(date: string, start: string | null, techName: string) {
   return `${describeSlot(date, start)} with ${techName}`;
 }
 
@@ -101,9 +101,10 @@ async function technician(db: BusinessDb, id: unknown) {
   return t;
 }
 
-async function overlaps(db: BusinessDb, techId: string, date: string, start: string, duration: number, exceptId: string): Promise<OverlapWarning[]> {
+async function overlaps(db: BusinessDb, techId: string, date: string, start: string | null, duration: number, exceptId: string): Promise<OverlapWarning[]> {
+  if (!start) return [];
   const { results } = await db
-    .prepare("SELECT v.id, v.start_time, v.duration_minutes, j.number FROM visit v JOIN job j ON j.id = v.job_id WHERE v.technician_id = ? AND v.date = ? AND v.id != ? AND v.business_id = :business")
+    .prepare("SELECT v.id, v.start_time, v.duration_minutes, j.number FROM visit v JOIN job j ON j.id = v.job_id WHERE v.technician_id = ? AND v.date = ? AND v.id != ? AND v.start_time != '' AND v.business_id = :business")
     .bind(techId, date, exceptId)
     .all<{ id: string; start_time: string; duration_minutes: number; number: number }>();
   const s = minutes(start);
@@ -188,10 +189,11 @@ export function visitRoutes() {
     const duration = b.durationMinutes !== undefined ? validDuration(b.durationMinutes) : before.durationMinutes;
 
     const warnings = await overlaps(db, tech.id, date, start, duration, before.id);
-    await db
-      .prepare("UPDATE visit SET technician_id = ?, date = ?, start_time = ?, duration_minutes = ? WHERE id = ? AND business_id = :business")
-      .bind(tech.id, date, start, duration, before.id)
-      .run();
+    await db.batch([
+      db.prepare("UPDATE visit SET technician_id = ?, date = ?, start_time = ?, duration_minutes = ? WHERE id = ? AND business_id = :business").bind(tech.id, date, start ?? "", duration, before.id),
+      // It has a technician of ours now, so the name from Bigin no longer counts.
+      ...(b.technicianId !== undefined ? [db.prepare("UPDATE visit_bigin SET technician_name = NULL WHERE visit_id = ? AND business_id = :business").bind(before.id)] : []),
+    ]);
     const was = describe(before.date, before.startTime, before.technician.name);
     const now = describe(date, start, tech.name);
     if (was !== now) await recordJobNote(c, before.jobId, "visit", `Visit moved: ${was} → ${now}`);
@@ -252,23 +254,27 @@ export function visitRoutes() {
       // Someone whose login was switched off stays on the days that they still have visits.
       db
         .prepare(
-          `SELECT id, name FROM app_user u WHERE business_id = :business
+          `SELECT id, name FROM app_user u WHERE business_id = :business AND is_system = 0
              AND ((role = 'technician' AND active = 1) OR EXISTS (SELECT 1 FROM visit v WHERE v.technician_id = u.id AND v.date BETWEEN ? AND ?)) ORDER BY name`,
         )
         .bind(from, to),
       db
         .prepare(
-          `SELECT v.id, v.job_id, v.technician_id, v.date, v.start_time, v.duration_minutes, v.status,
+          `SELECT v.id, v.job_id, v.technician_id, v.date, v.start_time, v.duration_minutes, v.status, vb.technician_name,
                   j.number, j.service_suburb, j.appliance_type, cu.name AS customer_name
-           FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
+           FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id LEFT JOIN visit_bigin vb ON vb.visit_id = v.id
            WHERE v.date BETWEEN ? AND ? AND v.business_id = :business ORDER BY v.date, v.start_time`,
         )
         .bind(from, to),
     ]);
+    // Someone in Bigin without a login here gets a list of their own, under their name.
+    const planned = visits!.results as Record<string, any>[];
+    const byName = (name: string) => `bigin:${name}`;
+    const names = [...new Set(planned.flatMap((v) => v.technician_name ?? []))].sort();
     return c.json({
-      technicians: techs!.results,
-      visits: (visits!.results as Record<string, any>[]).map((v) => ({
-        id: v.id, jobId: v.job_id, technicianId: v.technician_id, date: v.date, startTime: v.start_time,
+      technicians: [...techs!.results, ...names.map((name) => ({ id: byName(name), name }))],
+      visits: planned.map((v) => ({
+        id: v.id, jobId: v.job_id, technicianId: v.technician_name ? byName(v.technician_name) : v.technician_id, date: v.date, startTime: v.start_time || null,
         durationMinutes: v.duration_minutes, status: v.status, jobNumber: v.number, customerName: v.customer_name,
         suburb: v.service_suburb, applianceType: v.appliance_type,
       })),

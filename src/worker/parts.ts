@@ -118,6 +118,8 @@ export function jobPartRoutes() {
           )
           .bind(ids[i], jobId, supplier, supplierRef, p.partNumber, p.description, p.quantity, orderDate, expectedDate, now, c.var.user.id),
       ),
+      // On a Job from Bigin, the real order takes the place of the one "Parts from Bigin".
+      db.prepare("UPDATE job_bigin SET part_status = NULL WHERE job_id = ? AND business_id = :business").bind(jobId),
       ...parts.flatMap((p, i) => (p.visitPartId ? [db.prepare("UPDATE visit_part SET part_order_id = ? WHERE id = ? AND business_id = :business").bind(ids[i], p.visitPartId)] : [])),
     ]);
 
@@ -191,10 +193,10 @@ export function partRoutes() {
     const today = capeTownDate(c.var.deps.clock.now());
     const { results: jobs } = await db
       .prepare(
-        `SELECT j.id, j.number, j.service_suburb, j.appliance_type, cu.name AS customer_name
-         FROM job j JOIN contact cu ON cu.id = j.customer_id WHERE j.status = 'Waiting for parts' AND j.business_id = :business ORDER BY j.number`,
+        `SELECT j.id, j.number, j.service_suburb, j.appliance_type, cu.name AS customer_name, bi.part_status
+         FROM job j JOIN contact cu ON cu.id = j.customer_id LEFT JOIN job_bigin bi ON bi.job_id = j.id WHERE j.status = 'Waiting for parts' AND j.business_id = :business ORDER BY j.number`,
       )
-      .all<{ id: string; number: number; service_suburb: string; appliance_type: string; customer_name: string }>();
+      .all<{ id: string; number: number; service_suburb: string; appliance_type: string; customer_name: string; part_status: string | null }>();
 
     const parts = await partsForJobs(db, jobs.map((j) => j.id));
     const rows = [];
@@ -213,7 +215,9 @@ export function partRoutes() {
         customerName: j.customer_name,
         suburb: j.service_suburb,
         applianceType: j.appliance_type,
-        ordered: orders.length > 0,
+        ordered: orders.length > 0 || j.part_status === "Ordered",
+        /** Bigin says only that there are parts, not which. */
+        fromBigin: j.part_status !== null,
         partsIn: allIn(orders),
         arrivedCount: orders.length - outstanding.length,
         earliestExpected: dates[0] ?? null,

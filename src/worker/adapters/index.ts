@@ -83,8 +83,10 @@ export interface BiginPage {
 export interface Crm {
   /** Whether the app is connected to Bigin. */
   ready: boolean;
-  /** Contacts or companies that changed after `since`, or all of them when it is null, newest change first. */
+  /** Records of one kind that changed after `since`, or all of them when it is null, newest change first. */
   page(module: BiginModule, from: { since: number | null; token: string | null }): Promise<BiginPage>;
+  /** The ids of records that were deleted in Bigin, a page at a time, in no order. Pages count from 1. */
+  deleted(module: BiginModule, page: number): Promise<{ ids: string[]; more: boolean }>;
 }
 
 /** A failed distance lookup (Geoapify). */

@@ -49,6 +49,8 @@ interface WaitingRow {
   suburb: string;
   applianceType: string;
   ordered: boolean;
+  /** Bigin says only that there are parts, not which. */
+  fromBigin: boolean;
   partsIn: boolean;
   arrivedCount: number;
   earliestExpected: string | null;
@@ -67,14 +69,14 @@ const ERRORS: Record<string, string> = {
 const partText = (p: { quantity: number; partNumber: string; description: string }) => `${p.quantity} × ${p.partNumber} ${p.description}`;
 
 /** Parts ordered for one Job, with ordering, arrival and the "parts in" banner. */
-export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; status: string; onChanged: () => void }) {
+export function JobPartsSection({ jobId, status, fromBigin, bigin, onChanged }: { jobId: string; status: string; fromBigin: boolean; bigin: string | null; onChanged: () => void }) {
   const { data, reload: load, waiting } = useLoad<JobParts>(`/jobs/${jobId}/parts-orders`, "Couldn't load the parts.");
   const [ordering, setOrdering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!data) return <section><h2>Parts</h2>{waiting}</section>;
 
   const today = todayInCapeTown();
-  const open = isOpen(status);
+  const open = isOpen(status) && !fromBigin;
 
   async function change(method: "PATCH" | "DELETE", id: string, body: object | undefined, saved: string) {
     setError(null);
@@ -92,7 +94,8 @@ export function JobPartsSection({ jobId, status, onChanged }: { jobId: string; s
     <section>
       <h2>Parts</h2>
       {data.partsIn && data.needed.length === 0 && status === "To book" && <p className="note good">All parts are here. Book the return visit.</p>}
-      {data.orders.length === 0 && data.needed.length === 0 && <p className="muted">No parts on this job.</p>}
+      {data.orders.length === 0 && data.needed.length === 0 && !bigin && <p className="muted">No parts on this job.</p>}
+      {bigin && <p><strong>Parts from Bigin</strong> <Pill tone={bigin === "Needed" ? "warn" : undefined}>{bigin}</Pill></p>}
       {data.needed.length > 0 && (
         <div className="note">
           <strong>The technician still needs</strong>
@@ -301,6 +304,7 @@ export function WaitingForParts() {
                     <span key={o.id} className="line">{partText(o)}, {o.supplier}, {o.expectedDate ? (o.overdue ? `was due ${dayLabel(o.expectedDate)}` : `due ${dayLabel(o.expectedDate)}`) : "no date"}</span>
                   ))}
                   {r.needed.map((n) => <span key={n.id} className="line">Needed: {partText(n)}</span>)}
+                  {r.fromBigin && <span className="line">Parts from Bigin</span>}
                 </span>
               </Link>
             </li>

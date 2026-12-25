@@ -30,7 +30,7 @@ function emailOf(v: unknown) {
 const phoneOf = (v: unknown) => (typeof v !== "string" || !v.trim() ? null : (normaliseSaPhone(v) ?? fail("invalid_phone")));
 const roleOf = (v: unknown): readonly [Role, number] => (typeof v === "string" && Object.hasOwn(ROLES, v) ? ROLES[v as RoleChoice] : fail("role_required"));
 
-const load = (db: BusinessDb, id: string) => db.prepare("SELECT * FROM app_user WHERE id = ? AND business_id = :business").bind(id).first<Row>();
+const load = (db: BusinessDb, id: string) => db.prepare("SELECT * FROM app_user WHERE id = ? AND is_system = 0 AND business_id = :business").bind(id).first<Row>();
 
 /** Signs someone out everywhere, and makes a code that is on its way worthless. */
 const endSignIns = (db: BusinessDb, id: string) =>
@@ -46,7 +46,7 @@ export function userRoutes() {
   const emailTaken = async (all: D1Database, email: string, selfId = "") => (await all.prepare("SELECT 1 FROM app_user WHERE email = ? AND id != ?").bind(email, selfId).first()) !== null;
 
   r.get("/", async (c) => {
-    const { results } = await c.var.db.prepare("SELECT * FROM app_user WHERE business_id = :business ORDER BY active DESC, created_at, email").all<Row>();
+    const { results } = await c.var.db.prepare("SELECT * FROM app_user WHERE business_id = :business AND is_system = 0 ORDER BY active DESC, created_at, email").all<Row>();
     return c.json(results.map(toListed));
   });
 

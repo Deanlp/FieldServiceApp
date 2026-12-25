@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { PartStatus } from "../domain/bigin-job";
 import { applyEvent, isOpen, jobLabels, type ClosingReason, type JobEvent, type JobState, type JobStatus } from "../domain/job-lifecycle";
 import { parseJobRef } from "../domain/job-number";
 import type { AppContext } from "./app";
@@ -48,6 +49,10 @@ export interface Job {
   /** Round-trip km added up across the Job's Visits, and how many Visits have no km yet. */
   travel: { totalKm: number; visitsMissingKm: number };
   createdAt: number;
+  /** Copied from Bigin and still changed there, so it is read-only here (ADR 0016). */
+  fromBigin: boolean;
+  /** What Bigin says about a copied Job, also after it is worked on here. */
+  bigin: { stage: string; serviceReport: string | null; note: string | null; parts: PartStatus | null } | null;
 }
 
 /** Sent to listeners after every status change. */
@@ -77,16 +82,21 @@ export function isoDate(v: unknown): string | null {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : fail("invalid_purchase_date");
 }
 
+/** The Technician still needs a part, or Bigin says so of a copied Job. Needs `job_bigin bi` in the query. */
+const PARTS_NEEDED = `(EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) OR bi.part_status IS 'Needed')`;
+
 const JOB_SELECT = `
   SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name, pt.shows_release_form, pt.joins_smeg_claim,
-    EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed,
+    bi.stage AS bigin_stage, bi.service_report, bi.note AS bigin_note, bi.part_status, (bi.job_id IS NOT NULL AND bi.here_at IS NULL) AS from_bigin,
+    ${PARTS_NEEDED} AS parts_needed,
     (EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id) AND NOT EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id AND o.arrived_at IS NULL)) AS parts_in,
     (SELECT COALESCE(SUM(round_trip_km), 0) FROM visit WHERE job_id = j.id) AS travel_km,
     (SELECT COUNT(*) FROM visit WHERE job_id = j.id AND round_trip_km IS NULL) AS visits_missing_km
   FROM job j
   JOIN contact cu ON cu.id = j.customer_id
   JOIN contact pa ON pa.id = j.payer_id
-  LEFT JOIN partner pt ON pt.id = j.partner_id`;
+  LEFT JOIN partner pt ON pt.id = j.partner_id
+  LEFT JOIN job_bigin bi ON bi.job_id = j.id`;
 
 /** The columns that `toState` reads. */
 const STATE_COLUMNS = "j.status, j.warranty, pt.joins_smeg_claim, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome";
@@ -101,6 +111,7 @@ type JobRow = Record<string, unknown> & StateRow & {
   partner_reference: string | null; payer_reference: string | null; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
   closed_on: string | null; parts_needed: number; parts_in: number; travel_km: number; visits_missing_km: number; created_at: number;
+  from_bigin: number; bigin_stage: string | null; service_report: string | null; bigin_note: string | null; part_status: PartStatus | null;
 };
 
 const toJob = (r: JobRow): Job => ({
@@ -127,6 +138,8 @@ const toJob = (r: JobRow): Job => ({
   partsIn: r.parts_in === 1,
   travel: { totalKm: Math.round(r.travel_km * 10) / 10, visitsMissingKm: r.visits_missing_km },
   createdAt: r.created_at,
+  fromBigin: r.from_bigin === 1,
+  bigin: r.bigin_stage === null ? null : { stage: r.bigin_stage, serviceReport: r.service_report, note: r.bigin_note, parts: r.part_status },
 });
 
 export async function loadJob(db: BusinessDb, id: string): Promise<Job | null> {
@@ -209,8 +222,8 @@ export function jobRoutes() {
     if (open) where.push("j.status != 'Closed'");
     const { results } = await c.var.db.prepare(
       `SELECT j.id, j.number, j.status, j.warranty, NULL AS joins_smeg_claim, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name,
-              EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed
-       FROM job j JOIN contact cu ON cu.id = j.customer_id
+              ${PARTS_NEEDED} AS parts_needed
+       FROM job j JOIN contact cu ON cu.id = j.customer_id LEFT JOIN job_bigin bi ON bi.job_id = j.id
        WHERE ${where.join(" AND ")} ORDER BY j.number DESC LIMIT 200`,
     )
       .bind(...binds)
@@ -256,6 +269,15 @@ export function jobRoutes() {
   const saved = async (c: Ctx, id: string, res: EventOutcome) =>
     res.ok ? c.json(await loadJob(c.var.db, id)) : c.json({ error: res.error }, res.error === "not_found" ? 404 : res.error === "conflict" ? 409 : 400);
 
+  /** Ends the copy from Bigin for this one Job, so that it can be worked on here. There is no way back (ADR 0016). */
+  r.post("/:id/work-here", async (c) => {
+    const id = c.req.param("id");
+    if (!(await loadJob(c.var.db, id))) return c.json({ error: "not_found" }, 404);
+    const done = await c.var.db.prepare("UPDATE job_bigin SET here_at = ? WHERE job_id = ? AND here_at IS NULL AND business_id = :business").bind(c.var.deps.clock.now(), id).run();
+    if (done.meta.changes > 0) await recordJobNote(c, id, "bigin", "Worked on here from now on. Changes in Bigin no longer reach this job");
+    return c.json(await loadJob(c.var.db, id));
+  });
+
   /** The Office moves a Job by hand, to any status. */
   r.post("/:id/transition", async (c) => {
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; reason?: unknown; note?: unknown };
@@ -291,6 +313,24 @@ export function jobRoutes() {
 
   return r;
 }
+
+/** What a Job or Visit is asked through: `job` by the Job's own id, `visit` and `part_order` by one of theirs. */
+type Through = "job" | "visit" | "part_order";
+/**
+ * Refuses any change to a Job that is still copied from Bigin, whichever route asks for it (ADR 0016).
+ * It goes before the routes, so that a new one is covered without anybody thinking of it.
+ */
+export const unlessFromBigin = (through: Through): import("hono").MiddlewareHandler<AppContext> => async (c, next) => {
+  if (c.req.method === "GET" || ALLOWED_ON_COPIES.some((end) => c.req.path.endsWith(end))) return next();
+  const column = through === "job" ? "id" : "job_id";
+  const copied = await c.var.db
+    .prepare(`SELECT 1 FROM job_bigin WHERE here_at IS NULL AND job_id = (SELECT ${column} FROM ${through} WHERE id = ? AND business_id = :business) AND business_id = :business`)
+    .bind(c.req.param("id"))
+    .first();
+  return copied ? c.json({ error: "change_in_bigin" }, 409) : next();
+};
+/** Messages to the client will go here too (#42). */
+const ALLOWED_ON_COPIES = ["/work-here"];
 
 /** Jobs a Contact appears on, newest first, with the role(s) they play. */
 export async function jobsForContact(db: BusinessDb, contactId: string) {
@@ -334,7 +374,8 @@ async function officeStep(db: BusinessDb, jobId: string, step: unknown, reason: 
       const waiting = await db
         .prepare(
           `SELECT EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = ?1 AND v.business_id = :business AND vp.kind = 'needed' AND vp.part_order_id IS NULL)
-             OR EXISTS (SELECT 1 FROM part_order WHERE job_id = ?1 AND business_id = :business AND arrived_at IS NULL) AS parts`,
+             OR EXISTS (SELECT 1 FROM part_order WHERE job_id = ?1 AND business_id = :business AND arrived_at IS NULL)
+             OR EXISTS (SELECT 1 FROM job_bigin WHERE job_id = ?1 AND business_id = :business AND part_status IS NOT NULL) AS parts`,
         )
         .bind(jobId)
         .first<{ parts: number }>();

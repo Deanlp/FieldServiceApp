@@ -43,9 +43,10 @@ export function fakeAdapters(features: Partial<Features> = {}) {
   const failures: LedgerError[] = [];
 
   // Bigin: records as its API gives them, a page at a time and the newest change first. `crmCalls` records every page asked for.
-  type CrmCall = { module: BiginModule; since: number | null; token: string | null };
+  type CrmCall = { module: BiginModule; since: number | null; token: string | null } | { deleted: BiginModule; page: number };
   const crmCalls: CrmCall[] = [];
-  const crmRecords: Record<BiginModule, Map<string, BiginRecord>> = { Accounts: new Map(), Contacts: new Map() };
+  const crmRecords: Record<BiginModule, Map<string, BiginRecord>> = { Accounts: new Map(), Contacts: new Map(), Pipelines: new Map(), Events: new Map() };
+  const crmDeleted: Record<BiginModule, string[]> = { Accounts: [], Contacts: [], Pipelines: [], Events: [] };
   const crmFailures: CrmError[] = [];
   let nextCrmId = 1;
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -61,6 +62,11 @@ export function fakeAdapters(features: Partial<Features> = {}) {
       const id = `b${String(nextCrmId++).padStart(5, "0")}`;
       crmRecords[module].set(id, { id, Modified_Time: iso(now), ...fields });
       return id;
+    },
+    /** Somebody deletes a record in Bigin. */
+    remove(module: BiginModule, id: string) {
+      crmRecords[module].delete(id);
+      crmDeleted[module].push(id);
     },
     /** Somebody changes a record in Bigin. */
     change(module: BiginModule, id: string, fields: Record<string, unknown>) {
@@ -122,6 +128,12 @@ export function fakeAdapters(features: Partial<Features> = {}) {
     },
     crm: {
       ready: true,
+      async deleted(module, page) {
+        crmCalls.push({ deleted: module, page });
+        crmMaybeFail();
+        const to = page * bigin.pageSize;
+        return { ids: crmDeleted[module].slice(to - bigin.pageSize, to), more: to < crmDeleted[module].length };
+      },
       async page(module, { since, token }) {
         crmCalls.push({ module, since, token });
         crmMaybeFail();

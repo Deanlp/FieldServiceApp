@@ -6,12 +6,13 @@ import { PhoneLine } from "./Contacts";
 import { api } from "./api";
 import { ItemSearch } from "./ItemSearch";
 import { Link, navigate, setQuery, useAddress } from "./router";
-import { dayLabel, todayInCapeTown } from "./Schedule";
-import { ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
+import { dayLabel, times, todayInCapeTown } from "./Schedule";
+import { applianceName, ErrorText, explain, Page, Pill, say, StatusPill, useLoad } from "./ui";
 
 interface DayVisit {
   id: string;
-  startTime: string;
+  /** Null: it came from Bigin, which has a day and no time. */
+  startTime: string | null;
   durationMinutes: number;
   status: string;
   jobNumber: number;
@@ -23,9 +24,11 @@ interface DayVisit {
 interface VisitDetail {
   id: string;
   date: string;
-  startTime: string;
+  startTime: string | null;
   durationMinutes: number;
   status: string;
+  /** The visit is still written up in Bigin. */
+  fromBigin: boolean;
   nextStatus: string | null;
   canUndo: boolean;
   jobNumber: number;
@@ -38,7 +41,7 @@ interface VisitDetail {
   pastVisits: {
     id: string;
     date: string;
-    startTime: string;
+    startTime: string | null;
     status: string;
     technicianName: string;
     workNotes: string | null;
@@ -59,10 +62,6 @@ const addDays = (iso: string, n: number) => {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
-};
-const endTime = (start: string, mins: number) => {
-  const m = Number(start.slice(0, 2)) * 60 + Number(start.slice(3)) + mins;
-  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 };
 
 /**
@@ -114,7 +113,7 @@ export function MyDay() {
           {visits.map((v) => (
             <li key={v.id} className={v.status === "Done" ? "done" : ""}>
               <Link className="item" to={`/visits/${v.id}`}>
-                <strong>{v.startTime} {v.customerName}</strong>
+                <strong>{[v.startTime, v.customerName].filter(Boolean).join(" ")}</strong>
                 <span className="pills">
                   {v === next && <Pill tone="main">Next</Pill>}
                   {v.status !== "Scheduled" && <Pill tone={v.status === "Done" ? "good" : "warn"}>{v.status}</Pill>}
@@ -156,7 +155,7 @@ export function MyJobs() {
               <Link className="item" to={`/visits/${j.lastVisit.id}`}>
                 <strong>{jobRef(j.number)} {j.customerName}</strong>
                 <span className="pills"><StatusPill status={j.status} /></span>
-                <span>{[[j.brand, j.applianceType].filter(Boolean).join(" "), j.suburb].filter(Boolean).join(", ")}</span>
+                <span>{[applianceName({ brand: j.brand, type: j.applianceType }), j.suburb].filter(Boolean).join(", ")}</span>
                 <span className="muted small">Your last visit: {dayLabel(j.lastVisit.date)}</span>
               </Link>
             </li>
@@ -286,13 +285,13 @@ export function VisitView({ id, finishing = false }: { id: string; finishing?: b
   return (
     <Page
       title={jobRef(v.jobNumber)}
-      sub={`${[a.brand, a.type].filter(Boolean).join(" ")}, ${v.customer.name}`}
+      sub={`${applianceName(a)}, ${v.customer.name}`}
       back={back}
       pills={<Pill tone={v.status === "Done" ? "good" : v.status === "Scheduled" ? undefined : "warn"}>{v.status}</Pill>}
     >
       <section className="next stack">
-        <h2>{dayLabel(v.date)}, {v.startTime} to {endTime(v.startTime, v.durationMinutes)}</h2>
-        <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} />
+        <h2>{[dayLabel(v.date), times(v)].filter(Boolean).join(", ")}</h2>
+        {v.fromBigin ? <p className="note">Write this visit up in Bigin for now. It shows here within 30 minutes.</p> : <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} />}
       </section>
       <div className="columns">
         <div>

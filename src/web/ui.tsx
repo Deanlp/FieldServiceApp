@@ -127,3 +127,6 @@ export function Toast() {
   }, []);
   return <div className={`toast${on ? " on" : ""}`} role="status">{on ? text : ""}</div>;
 }
+
+/** "SMEG Oven". A make that isn't on the list says nothing. */
+export const applianceName = (a: { brand: string | null; type: string }) => [a.brand !== "Other" && a.brand, a.type].filter(Boolean).join(" ");

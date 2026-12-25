@@ -88,6 +88,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["People", () => "/people?q=example", () => "People", "Nandi Example"],
     ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
     ["a contact from Bigin", () => "/people/copied", () => "Peter Sample", "Change this in Bigin"],
+    ["a job from Bigin", () => "/jobs/AR501", () => "AR501", "Service report from Bigin"],
     ["a company", () => "/people/company", () => "Milkwood Rentals", "Peter Sample"],
     ["a new contact", () => "/people/new", () => "New contact"],
     ["the job form", () => `/people/${contact.id}/new-job`, () => "New job", "For Nandi Example"],
@@ -201,6 +202,21 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await expect.poll(() => heading(office).textContent()).toBe("Milkwood Rentals");
     await office.getByRole("link", { name: "Peter Sample" }).click();
     await expect.poll(() => at(office)).toBe("/people/copied");
+  });
+
+  it("leaves changing a job from Bigin to Bigin, until somebody works on it here", async () => {
+    await office.goto("/jobs/AR502");
+    await office.getByText("This job comes from Bigin").waitFor();
+    await office.getByText("Old Hand, done").waitFor();
+    for (const name of ["Move by hand", "Book another visit", "Order parts", "Edit address", "Move"]) expect([name, await office.getByRole("button", { name, exact: true }).count()]).toEqual([name, 0]);
+    office.once("dialog", (d) => d.accept());
+    await office.getByRole("button", { name: "Work on this job here" }).click();
+    for (const name of ["Move by hand", "Book another visit", "Order parts", "Edit address", "Move"]) await office.getByRole("button", { name, exact: true }).waitFor();
+    expect(await office.getByText("This job comes from Bigin").count()).toBe(0);
+    // The visit gets a technician of ours, and only then a time.
+    await office.getByRole("button", { name: "Move", exact: true }).click();
+    await expect.poll(() => office.getByLabel("Technician").inputValue()).not.toBe("copy");
+    expect(await flaws(office)).toEqual([]);
   });
 
   it("saves a contact without a number, and one with an odd number once asked", async () => {

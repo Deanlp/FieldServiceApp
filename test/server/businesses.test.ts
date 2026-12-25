@@ -100,6 +100,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "PATCH /jobs/:id/service-address": (id) => ["office", `/jobs/${id.job}/service-address`, { line: "Changed", suburb: "Changed" }],
   "POST /jobs/:id/transition": (id) => ["office", `/jobs/${id.job}/transition`, { to: "Closed", reason: "Cancelled" }],
   "POST /jobs/:id/step": (id) => ["office", `/jobs/${id.job}/step`, { step: "takenToWorkshop" }],
+  "POST /jobs/:id/work-here": (id) => ["office", `/jobs/${id.job}/work-here`],
   "GET /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`],
   "POST /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`, { technicianId: id.tech, date: TODAY, startTime: "16:00" }],
   "GET /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`],
@@ -267,7 +268,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "contact", "contact_bigin", "contact_company", "job", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_part", "visit_photo"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "contact", "contact_bigin", "contact_company", "job", "job_bigin", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_bigin", "visit_part", "visit_photo"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
@@ -286,6 +287,8 @@ describe("the database itself", () => {
     await link(company, FIRST_BUSINESS, first.ids.contact, second.ids.contact);
     await link(company, OTHER, first.ids.contact, second.ids.contact);
     await link("INSERT INTO contact_bigin (business_id, contact_id, module, bigin_id, hash, copied_at) VALUES (?, ?, 'Contacts', 'b1', 'x', 0)", FIRST_BUSINESS, second.ids.contact);
+    await link("INSERT INTO job_bigin (business_id, job_id, bigin_id, stage, hash, copied_at) VALUES (?, ?, 'b1', 'Doing', 'x', 0)", FIRST_BUSINESS, second.ids.job);
+    await link("INSERT INTO visit_bigin (business_id, visit_id, bigin_id, hash, copied_at) VALUES (?, ?, 'b1', 'x', 0)", FIRST_BUSINESS, second.ids.planned);
     await link("UPDATE visit_photo SET visit_id = ? WHERE id = ?", second.ids.done, first.ids.photo);
   });
 });

@@ -2,10 +2,10 @@
 
 Agreed on 25 December 2026 (#38). Builds on ADR 0006: until the switch (#58), Bigin is right and the app only reads it.
 
-- **No code can write to Bigin.** The push of contacts to Bigin is taken out, not only switched off. `src/worker/adapters/bigin.ts` has one call to Bigin's data and it is a GET. The key it uses gets a reading scope only, so Bigin itself would refuse anything else.
+- **No code can write to Bigin.** The push of contacts to Bigin is taken out, not only switched off. `src/worker/adapters/bigin.ts` has one way to Bigin's data and it is a GET. The key it uses gets a reading scope only, so Bigin itself would refuse anything else.
 - **Switched off for now.** `biginCopy` in `src/domain/features.ts` stays off until the privacy check (#44) is done and the owner says so.
 - **Check first.** A check reads all of Bigin and adds or changes no contact. It shows how many would be added, joined or left out, and what a person should look at. The copy can only be started by the owner, after a check of at most a week old.
-- **A page at a time.** A pass reads companies, then people, newest change first. Each page's changes and the place to go on from are saved together, so a pass that stops goes on from the same page. While the owner's screen is open it asks for one page after the other. Otherwise the schedule does two pages every 15 minutes, which stays inside the limits of Cloudflare's smallest plan.
+- **A page at a time.** A pass reads companies, then people, newest change first, and then jobs and visits (ADR 0016). Each page's changes and the place to go on from are saved together, so a pass that stops goes on from the same page. While the owner's screen is open it asks for one page after the other. Otherwise the schedule does a few pages every 15 minutes, as many as stay inside the limits of Cloudflare's smallest plan.
 - **After the first pass** each run asks only for what changed since ten minutes before the last one began.
 - **Who is who.** Bigin's own id is kept with the contact (`contact_bigin`). Without one, a contact that was already here is joined when exactly one has the same number or email. With two, the Bigin record is left out and listed for a person. Two Bigin records are never joined to each other: the screen lists the numbers and emails that they share.
 - **A copied contact is read-only here**, and says "Change this in Bigin".

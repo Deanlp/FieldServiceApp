@@ -20,7 +20,14 @@ From [Get records](https://www.bigin.com/developer/docs/apis/v2/get-records.html
 - The scope for reading alone is `ZohoBigin.modules.{module}.READ`.
 - The page names no "changed since" parameter. The app sorts by `Modified_Time`, newest first, and stops at the first record that is older.
 
-Not confirmed against the live account yet: that sorting by `Modified_Time` works together with `page_token`. The app stops with an error if the order is wrong, and the first check will show it.
+Jobs and visits (#39), from the same page and from [Get deleted records](https://www.bigin.com/developer/docs/apis/v2/get-deleted-records.html):
+
+- The modules are `Pipelines` and `Events`. An event names its record in `Related_To`, and its host in `Owner` with an email address.
+- `GET /bigin/v2/{module}/deleted` takes `type`, `page` and `per_page`, and gives ids only. Records in the bin are listed for 60 days, and ones deleted for good for 120. The page names no order.
+- A list's stored value can differ from what the screen shows, after somebody renamed it. The field list has both (`actual_value` and `display_value`).
+- The [scopes page](https://www.bigin.com/developer/docs/apis/v2/scopes.html) names `pipelines` among the modules and doesn't list `events`. The pages about records do, so ask for both and check the reply.
+
+Not confirmed against the live account yet: which of the two a list field gives in a record (the app knows both), whether `Owner` always brings the email address, and that sorting by `Modified_Time` works together with `page_token`. The app stops with an error if the order is wrong, and the first check will show it.
 
 ---
 
