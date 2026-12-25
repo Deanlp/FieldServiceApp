@@ -12,6 +12,9 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - Every record belongs to a business (ADR 0010). A new table gets `business_id TEXT NOT NULL REFERENCES business(id)` and a place in `OWNED` in `src/worker/business.ts`, unless its rows only hang off a parent that has one. A link to another such record includes the business: `FOREIGN KEY (business_id, job_id) REFERENCES job(business_id, id)`.
 - After sign-in, routes use `c.var.db`, never `c.env.DB`, and write `:business` in their queries. Never take the business from the request. Check that a parent belongs to the business before reading or changing rows that only hang off it.
 - A Job's status and labels change in one place: `applyJobEvent` in `src/worker/jobs.ts`, which asks `src/domain/job-lifecycle.ts` (ADR 0011). Never write `job.status` anywhere else, except in the copy from Bigin (`src/worker/bigin-jobs.ts`, ADR 0016).
+- What is known about a Job changes through `PATCH /jobs/:id`. `readDetails` in `src/worker/jobs.ts` checks it for a new Job and for a change alike, and the history says what each thing was and is now. A new field goes in both, and in `WORDS`.
+- The line that says what happens next comes from `src/domain/next-line.ts`, for the list and the Job's page. Write a day in words with `dayInWords`.
+- A gate code never goes in the history, a message or a log. `applyJobEvent` wipes it when the Job closes.
 - Never test a partner's name. What a partner needs is a rule on the `partner` table that the owner can tick (ADR 0012).
 - Fees, names and message wording come from `loadSettings` in `src/worker/settings.ts`, read each time. Leave real amounts out of the code and tests.
 - Who may do what is guarded in the worker with `requireOwner` and `requireRole`, never only by hiding a button (ADR 0013).

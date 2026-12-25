@@ -188,7 +188,7 @@ describe("when the service address changes", () => {
     await book(j.id);
     h.deps.maps.legs.set("7 Harbour Steps, Seaview, South Africa", { outboundKm: 17.5, returnKm: 18.25 });
 
-    const res = await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "7 Harbour Steps", suburb: "Seaview" });
+    const res = await call("PATCH", `/api/jobs/${j.id}`, { serviceAddress: { line: "7 Harbour Steps", suburb: "Seaview" } });
     expect(res.status).toBe(200);
     expect(res.body.serviceAddress).toEqual({ line: "7 Harbour Steps", suburb: "Seaview" });
     expect(h.deps.calls.distanceLookups.at(-1)).toEqual({ base: BASE, address: "7 Harbour Steps, Seaview, South Africa" });
@@ -196,7 +196,7 @@ describe("when the service address changes", () => {
     expect((await job(j.id)).travel.totalKm).toBe(35.8);
 
     const timeline = (await call("GET", `/api/jobs/${j.id}/timeline`)).body;
-    expect(timeline.at(-1)).toMatchObject({ kind: "address", note: "Service address changed: 14 Kettle Lane, Milkwood → 7 Harbour Steps, Seaview" });
+    expect(timeline.at(-1)).toMatchObject({ kind: "edit", note: "Address: 14 Kettle Lane, Milkwood → 7 Harbour Steps, Seaview" });
   });
 
   it("keeps km a person typed in", async () => {
@@ -204,7 +204,7 @@ describe("when the service address changes", () => {
     const j = await newJob();
     const visit = await book(j.id);
     await call("PATCH", `/api/visits/${visit.id}/km`, { roundTripKm: 44 });
-    await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "7 Harbour Steps", suburb: "Seaview" });
+    await call("PATCH", `/api/jobs/${j.id}`, { serviceAddress: { line: "7 Harbour Steps", suburb: "Seaview" } });
     expect(h.deps.calls.distanceLookups).toHaveLength(1);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 44, source: "office" });
   });
@@ -217,7 +217,7 @@ describe("when the service address changes", () => {
     await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here }, techCookie);
     for (const step of ["checked", "claimed"]) expect((await call("POST", `/api/jobs/${j.id}/step`, { step })).status).toBe(200);
 
-    await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "7 Harbour Steps", suburb: "Seaview" });
+    await call("PATCH", `/api/jobs/${j.id}`, { serviceAddress: { line: "7 Harbour Steps", suburb: "Seaview" } });
     expect(h.deps.calls.distanceLookups).toHaveLength(1);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 25, source: "calculated" });
     expect((await call("PATCH", `/api/visits/${visit.id}/km`, { roundTripKm: null })).body).toEqual({ error: "km_frozen" });
@@ -226,7 +226,7 @@ describe("when the service address changes", () => {
   it("needs a line or a suburb", async () => {
     const { call, newJob } = await setup();
     const j = await newJob();
-    expect((await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: " ", suburb: "" })).body).toEqual({ error: "service_address_required" });
+    expect((await call("PATCH", `/api/jobs/${j.id}`, { serviceAddress: { line: " ", suburb: "" } })).body).toEqual({ error: "service_address_required" });
   });
 });
 

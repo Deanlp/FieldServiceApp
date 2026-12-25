@@ -143,7 +143,7 @@ describe("a copied job", () => {
       bigin: { stage: "SMEG tickets to be submitted", serviceReport: "Element replaced", note: null, parts: null },
     });
     expect(await t.get(`/jobs/${job.id}/timeline`)).toEqual([expect.objectContaining({ by: "Bigin copy", from: null, to: "To submit to SMEG", note: "Copied from Bigin" })]);
-    expect(await t.get("/jobs?open=true")).toEqual([expect.objectContaining({ number: 5001, customerName: "Nandi Example" })]);
+    expect((await t.get("/jobs?open=true")).jobs).toEqual([expect.objectContaining({ number: 5001, customerName: "Nandi Example" })]);
     expect(await t.get(`/contacts/${nandi.id}/jobs`)).toHaveLength(1);
   });
 
@@ -376,7 +376,7 @@ describe("a job from Bigin is read-only here", () => {
     const tries: [string, string, object, string?][] = [
       ["POST", `/jobs/${job.id}/transition`, { to: "To check" }],
       ["POST", `/jobs/${job.id}/step`, { step: "takenToWorkshop" }],
-      ["PATCH", `/jobs/${job.id}/service-address`, { line: "Changed", suburb: "" }],
+      ["PATCH", `/jobs/${job.id}`, { reportedFault: "Changed" }],
       ["POST", `/jobs/${job.id}/visits`, { technicianId: tumi.id, date: TODAY, startTime: "08:00" }],
       ["POST", `/jobs/${job.id}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1 }] }],
       ["PATCH", `/visits/${visit.id}`, { date: TODAY }],
