@@ -108,7 +108,8 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "DELETE /parts-orders/:id": (id) => ["office", `/parts-orders/${id.order}`],
   "PATCH /visits/:id": (id) => ["office", `/visits/${id.planned}`, { startTime: "15:00" }],
   "PATCH /visits/:id/km": (id) => ["office", `/visits/${id.done}/km`, { roundTripKm: 5 }],
-  "POST /users/:id/deactivate": (id) => ["office", `/users/${id.tech}/deactivate`],
+  "PATCH /users/:id": (id) => ["office", `/users/${id.tech}`, { name: "Changed", active: false }],
+  "POST /users/:id/sign-out": (id) => ["office", `/users/${id.tech}/sign-out`],
   "PATCH /settings/partners/:id": (id) => ["office", `/settings/partners/${id.partner}`, { name: "Changed" }],
   "GET /photos/:id": (id) => ["office", `/photos/${id.photo}`],
   "GET /my/visits/:id": (id) => ["technician", `/my/visits/${id.planned}`],
@@ -142,7 +143,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
 
 /** Checked in a test of their own below, or with nothing of a business in them. */
 const OTHERWISE = [
-  "GET /health", "GET /me", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
+  "GET /health", "GET /me", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
   "POST /contacts", "POST /jobs", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
 ];
 

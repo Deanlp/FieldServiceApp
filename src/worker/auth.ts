@@ -25,8 +25,10 @@ const MAX_CODES_PER_HOUR = 5;
 const MAX_FAILED_ATTEMPTS = 5;
 const SESSION_LIFETIME: Record<Role, number> = { technician: 90 * DAY, office: 14 * DAY };
 const COOKIE = "hh_session";
+/** A setup key has to be long enough that nobody can guess it. */
+const MIN_SETUP_KEY = 20;
 
-type UserRow = { id: string; business_id: string; name: string; email: string; role: Role; is_owner: number; active: number };
+export type UserRow = { id: string; business_id: string; name: string; email: string; role: Role; is_owner: number; active: number };
 
 export const toUser = (r: UserRow): User => ({
   id: r.id,
@@ -62,30 +64,61 @@ async function sendCode(db: D1Database, deps: Deps, email: string, now: number) 
   });
 }
 
+/**
+ * The first login can be made until somebody has signed in: until then, the email address may
+ * have been typed wrong, or the mail not work yet. Answers who it was made for, if anyone.
+ */
+async function firstLogin(db: D1Database): Promise<{ open: boolean; id?: string }> {
+  const { results } = await db.prepare("SELECT id, last_sign_in_at FROM app_user LIMIT 2").all<{ id: string; last_sign_in_at: number | null }>();
+  return { open: results.length === 0 || (results.length === 1 && results[0]!.last_sign_in_at === null), id: results[0]?.id };
+}
+
 /** Routes that work without a session: setup, request a code, verify it, sign out. */
 export function authRoutes() {
   const r = new Hono<AppContext>();
 
+  /** Whether the sign-in page should offer to make the first login. */
+  r.get("/setup", async (c) => c.json({ open: (await firstLogin(c.env.DB)).open }));
+
   r.post("/setup", async (c) => {
+    const now = c.var.deps.clock.now();
+    const network = networkOf(c.req.header("cf-connecting-ip"));
+    if (await isLimited(c.env.DB, network, now)) return c.json({ error: "too_many_tries" }, 429);
     const token = c.req.header("x-setup-token");
     if (!c.env.SETUP_TOKEN || !token || !constantTimeEqual(token, c.env.SETUP_TOKEN)) {
+      await countTry(c.env.DB, network, now);
       return c.json({ error: "forbidden" }, 403);
     }
-    const existing = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM app_user").first<{ n: number }>();
-    if ((existing?.n ?? 0) > 0) return c.json({ error: "already_set_up" }, 409);
+    if (c.env.SETUP_TOKEN.length < MIN_SETUP_KEY) return c.json({ error: "setup_key_too_short" }, 403);
+    const first = await firstLogin(c.env.DB);
+    if (!first.open) return c.json({ error: "already_set_up" }, 409);
 
     const body = await c.req.json<{ name?: string; email?: string }>().catch(() => ({}) as { name?: string; email?: string });
     const email = normaliseEmail(body.email);
     const name = (body.name ?? "").trim();
-    if (!email.includes("@") || !name) return c.json({ error: "name_and_email_required" }, 400);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !name) return c.json({ error: "name_and_email_required" }, 400);
 
-    const id = crypto.randomUUID();
-    await c.env.DB.prepare(
-      "INSERT INTO app_user (id, business_id, name, email, role, is_owner, active, created_at) VALUES (?, ?, ?, ?, 'office', 1, 1, ?)",
-    )
-      .bind(id, FIRST_BUSINESS, name, email, c.var.deps.clock.now())
-      .run();
-    return c.json({ id }, 201);
+    const id = first.id ?? crypto.randomUUID();
+    await c.env.DB.batch(
+      first.id
+        ? [
+            c.env.DB.prepare("UPDATE app_user SET name = ?, email = ? WHERE id = ?").bind(name, email, id),
+            c.env.DB.prepare("DELETE FROM sign_in_code WHERE user_id = ?").bind(id),
+          ]
+        : [
+            c.env.DB.prepare("INSERT INTO app_user (id, business_id, name, email, role, is_owner, active, created_at) VALUES (?, ?, ?, ?, 'office', 1, 1, ?)").bind(id, FIRST_BUSINESS, name, email, now),
+          ],
+    );
+    // Sent now and not afterwards, so that the owner hears it straight away when the mail doesn't work.
+    if (!c.var.deps.mailer.ready) return c.json({ id, code: "email_not_set_up" }, 201);
+    const code = await sendCode(c.env.DB, c.var.deps, email, now).then(
+      () => "sent",
+      (err) => {
+        console.error("Couldn't send the first sign-in code", err);
+        return "refused";
+      },
+    );
+    return c.json({ id, code }, 201);
   });
 
   r.post("/auth/request-code", async (c) => {
@@ -94,6 +127,7 @@ export function authRoutes() {
     if ((await countTry(c.env.DB, networkOf(c.req.header("cf-connecting-ip")), now)) > MAX_TRIES_PER_HOUR) {
       return c.json({ error: "too_many_tries" }, 429);
     }
+    if (!c.var.deps.mailer.ready) return c.json({ error: "email_not_set_up" }, 503); // the same for everyone, so it says nothing about who has a login
     // Answer first, the same way for every address, and look it up afterwards.
     await afterResponse(c, () => sendCode(c.env.DB, c.var.deps, normaliseEmail(raw), now));
     return c.json({ ok: true });
@@ -111,7 +145,7 @@ export function authRoutes() {
     const user = await c.env.DB.prepare(
       `SELECT u.*, k.id AS code_id, k.code_hash, k.expires_at, k.used_at, k.failed_attempts
        FROM app_user u LEFT JOIN sign_in_code k
-         ON k.id = (SELECT id FROM sign_in_code WHERE user_id = u.id ORDER BY created_at DESC LIMIT 1)
+         ON k.id = (SELECT id FROM sign_in_code WHERE user_id = u.id ORDER BY created_at DESC, rowid DESC LIMIT 1)
        WHERE u.email = ? AND u.active = 1`,
     )
       .bind(email)
@@ -136,6 +170,7 @@ export function authRoutes() {
         now,
         now + lifetime,
       ),
+      c.env.DB.prepare("UPDATE app_user SET last_sign_in_at = ? WHERE id = ?").bind(now, user.id),
     ]);
     setCookie(c, COOKIE, token, {
       httpOnly: true,

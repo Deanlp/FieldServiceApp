@@ -52,6 +52,8 @@ export function createApp(deps: Deps) {
     c.set("deps", deps);
     c.set("jobListeners", jobListeners);
     await next();
+    // Client details are never kept on the phone or the computer.
+    c.res.headers.set("cache-control", "no-store");
   });
 
   app.get("/health", async (c) => {

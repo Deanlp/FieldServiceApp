@@ -78,6 +78,7 @@ export function fakeAdapters(features: Partial<Features> = {}) {
 
   const adapters: Adapters = {
     mailer: {
+      ready: true,
       async send(email) {
         sentEmails.push(email);
       },

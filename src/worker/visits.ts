@@ -249,7 +249,13 @@ export function visitRoutes() {
     const to = validDate(c.req.query("to"));
     const db = c.var.db;
     const [techs, visits] = await db.batch([
-      db.prepare("SELECT id, name FROM app_user WHERE role = 'technician' AND active = 1 AND business_id = :business ORDER BY name"),
+      // Someone whose login was switched off stays on the days that they still have visits.
+      db
+        .prepare(
+          `SELECT id, name FROM app_user u WHERE business_id = :business
+             AND ((role = 'technician' AND active = 1) OR EXISTS (SELECT 1 FROM visit v WHERE v.technician_id = u.id AND v.date BETWEEN ? AND ?)) ORDER BY name`,
+        )
+        .bind(from, to),
       db
         .prepare(
           `SELECT v.id, v.job_id, v.technician_id, v.date, v.start_time, v.duration_minutes, v.status,

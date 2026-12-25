@@ -156,10 +156,10 @@ describe("access and the Job", () => {
     expect((await tap("On my way", here, techTwo.cookie, "missing")).status).toBe(404);
   });
 
-  it("Office users cannot use the Technician status endpoints", async () => {
+  it("Office users cannot tap a status on a Visit that isn't theirs", async () => {
     const { owner, tap, here } = await setup();
 
-    expect((await tap("On my way", here, owner)).status).toBe(403);
+    expect((await tap("On my way", here, owner)).status).toBe(404);
   });
 
   it("a Visit's status taps don't move the Job's own status", async () => {

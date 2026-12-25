@@ -143,3 +143,6 @@ a.button.secondary { color: var(--brand); border: 1px solid var(--border); }
 .travel .tag { margin-left: 0; }
 form.row.small input { width: 6rem; flex: none; }
 form.row.small label { flex: none; }
+
+/* The setup key: covered like a password, without the phone offering to save it. */
+input.covered { -webkit-text-security: disc; }

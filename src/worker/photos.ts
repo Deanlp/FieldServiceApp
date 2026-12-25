@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 
-/** Serves a Visit photo to signed-in users with access to its Job. Photos are private: never cached by shared caches. */
+/** Serves a Visit photo to signed-in users with access to its Job. Photos are private, and never kept on the device (see app.ts). */
 export function photoRoutes() {
   const r = new Hono<AppContext>();
 
@@ -24,7 +24,6 @@ export function photoRoutes() {
     return new Response(object.body, {
       headers: {
         "content-type": photo.content_type,
-        "cache-control": "private, max-age=3600",
         "x-content-type-options": "nosniff",
         "content-disposition": "inline",
       },
