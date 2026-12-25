@@ -8,4 +8,4 @@ This ends the push of new and changed **Contacts** to Bigin. The push to Zoho Bo
 
 ## Consequences
 
-Until the switch, Bigin is right wherever the two differ, and a copy may overwrite what the app holds. The push code stays in the repository, switched off (`contactPush` in `src/domain/features.ts`).
+Until the switch, Bigin is right wherever the two differ, and a copy may overwrite what the app holds. The code that pushed to Bigin has since been taken out (ADR 0015). The push to Zoho Books stays in the repository, switched off (`contactPush` in `src/domain/features.ts`).

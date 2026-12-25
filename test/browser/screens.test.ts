@@ -87,6 +87,8 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["Parts", () => "/parts", () => "Parts", "Overdue"],
     ["People", () => "/people?q=example", () => "People", "Nandi Example"],
     ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
+    ["a contact from Bigin", () => "/people/copied", () => "Peter Sample", "Change this in Bigin"],
+    ["a company", () => "/people/company", () => "Milkwood Rentals", "Peter Sample"],
     ["a new contact", () => "/people/new", () => "New contact"],
     ["the job form", () => `/people/${contact.id}/new-job`, () => "New job", "For Nandi Example"],
     ["Settings", () => "/settings", () => "Settings", "Partners"],
@@ -188,6 +190,31 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await expect.poll(() => heading(office).textContent()).toMatch(/^AR\d+$/);
     await office.getByText(/AR\d+ is saved/).waitFor();
     expect(at(office)).toMatch(/^\/jobs\/AR\d+$/);
+  });
+
+  it("shows a contact from Bigin with its company, and leaves changing it to Bigin", async () => {
+    await office.goto("/people/copied");
+    await office.getByText("Check this number").waitFor();
+    expect(await office.getByRole("button", { name: "Edit" }).count()).toBe(0);
+    expect(await office.locator('a[href^="tel:"]').count()).toBe(1);
+    await office.getByRole("link", { name: "Milkwood Rentals" }).click();
+    await expect.poll(() => heading(office).textContent()).toBe("Milkwood Rentals");
+    await office.getByRole("link", { name: "Peter Sample" }).click();
+    await expect.poll(() => at(office)).toBe("/people/copied");
+  });
+
+  it("saves a contact without a number, and one with an odd number once asked", async () => {
+    await office.goto("/people/new");
+    await office.getByLabel("Name").fill("Lindiwe Demo");
+    await office.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => heading(office).textContent()).toBe("Lindiwe Demo");
+    await office.getByRole("button", { name: "Edit" }).click();
+    await office.getByLabel("Phone", { exact: true }).fill("+44 20 7946 0958");
+    await office.getByRole("button", { name: "Save", exact: true }).click();
+    await office.getByText("Check it, or save it as it is.").waitFor();
+    expect(await flaws(office)).toEqual([]);
+    await office.getByRole("button", { name: "Save it as it is" }).click();
+    await office.getByText("Check this number").waitFor();
   });
 
   it("opens Settings and Users from the menu, and only for the owner", async () => {

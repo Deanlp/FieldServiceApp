@@ -21,6 +21,9 @@ export function normaliseSaPhone(input: string): string | null {
   return /^[1-8]\d{8}$/.test(subscriber) ? `+27${subscriber}` : null;
 }
 
+/** Whether this is a valid South African number in the form the app keeps, "+27821234567". */
+export const isSaPhone = (value: string) => normaliseSaPhone(value) === value;
+
 /** "+27821234567" -> "0821234567" */
 export function nationalForm(e164: string): string {
   return `0${e164.slice(3)}`;

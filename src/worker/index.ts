@@ -25,7 +25,7 @@ function ledgerFor(env: Env, fallback: Ledger): Ledger {
   );
 }
 
-/** Bigin, once its refresh token is set. It can share the Zoho Books Self Client (see README, "Connect Bigin"). */
+/** Bigin, once its refresh token is set: it is only read. It can share the Zoho Books Self Client (see README, "Connect Bigin"). */
 function crmFor(env: Env, fallback: Crm): Crm {
   const clientId = env.BIGIN_CLIENT_ID || env.ZOHO_CLIENT_ID;
   const clientSecret = env.BIGIN_CLIENT_SECRET || env.ZOHO_CLIENT_SECRET;

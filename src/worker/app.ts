@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import type { Features } from "../domain/features";
 import type { Adapters } from "./adapters";
 import { authRoutes, requireUser, type User } from "./auth";
+import { biginCopyRoutes } from "./bigin-copy";
 import { hasOutsideAccounts, type BusinessDb } from "./business";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
@@ -36,7 +37,11 @@ const FEATURE_ROUTES: Record<keyof Features, string[]> = {
   stats: ["/stats/*"],
   itemSearch: ["/items/*"],
   contactPush: ["/contacts/:id/sync/*"],
+  biginCopy: ["/bigin-copy/*"],
 };
+
+/** Parts that use the business's own account somewhere else. */
+const OUTSIDE = new Set<string>(["contactPush", "itemSearch", "biginCopy"] satisfies (keyof Features)[]);
 
 const notFound: MiddlewareHandler<AppContext> = async (c) => c.json({ error: "not_found" }, 404);
 const withOutsideAccounts: MiddlewareHandler<AppContext> = async (c, next) => (hasOutsideAccounts(c.var.db) ? next() : c.json({ error: "not_found" }, 404));
@@ -69,7 +74,7 @@ export function createApp(deps: Deps) {
   // First, so that a part that is off answers the same to everyone, whatever their role.
   for (const [feature, paths] of Object.entries(FEATURE_ROUTES)) {
     if (!deps.features[feature as keyof Features]) for (const path of paths) app.use(path, notFound);
-    else if (feature === "contactPush" || feature === "itemSearch") for (const path of paths) app.use(path, withOutsideAccounts);
+    else if (OUTSIDE.has(feature)) for (const path of paths) app.use(path, withOutsideAccounts);
   }
   app.route("/users", userRoutes());
   app.route("/my", myRoutes());
@@ -78,6 +83,7 @@ export function createApp(deps: Deps) {
   app.route("/photos", photoRoutes());
   app.route("/stats", statsRoutes());
   app.route("/contacts", contactRoutes());
+  app.route("/bigin-copy", biginCopyRoutes());
   app.route("/partners", partnerRoutes());
   app.route("/settings/base-address", baseAddressRoutes());
   app.route("/settings", settingsRoutes());

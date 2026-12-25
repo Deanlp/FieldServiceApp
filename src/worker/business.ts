@@ -16,6 +16,7 @@ export const hasOutsideAccounts = (db: BusinessDb) => db.businessId === FIRST_BU
 /** Tables with a business_id. The others hang off one of these, or hold nothing of a business. */
 const OWNED = new Set([
   "app_user", "contact", "job", "visit", "visit_part", "visit_photo", "part_order", "picklist_item", "app_setting", "ledger_item", "partner",
+  "contact_company", "contact_bigin", "bigin_run", "bigin_note", "bigin_seen",
 ]);
 
 /** The database as one business sees it. */

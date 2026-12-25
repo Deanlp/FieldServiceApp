@@ -4,7 +4,7 @@ import { FEATURES, type Features } from "../../src/domain/features";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const OFF: Features = { liveMap: false, warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false };
+const OFF: Features = { liveMap: false, warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false };
 const here = { lat: -34.5, lng: 18.5, accuracyMeters: 12 };
 
 async function setup(features: Partial<Features> = {}) {
@@ -37,7 +37,8 @@ const ROUTES: Record<keyof Features, (ids: Ids) => [method: string, path: string
   travelKm: ({ visit }) => [["GET", "/settings/base-address"], ["PUT", "/settings/base-address", { baseAddress: "5 Beacon Hill" }], ["PATCH", `/visits/${visit}/km`, { roundTripKm: 10 }]],
   stats: () => [["GET", "/stats"], ["GET", "/stats/csv/brands"]],
   itemSearch: () => [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"]],
-  contactPush: ({ contact }) => [["POST", `/contacts/${contact}/sync/bigin`], ["POST", `/contacts/${contact}/sync/zoho-books`]],
+  contactPush: ({ contact }) => [["POST", `/contacts/${contact}/sync/zoho-books`]],
+  biginCopy: () => [["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/step"], ["POST", "/bigin-copy/start"], ["POST", "/bigin-copy/stop"]],
 };
 const parts = Object.keys(ROUTES) as (keyof Features)[];
 
@@ -111,7 +112,7 @@ describe("while they are off", () => {
     const { h, contact, visit, outsideCalls } = await setup();
     await env.DB.batch([
       env.DB.prepare("INSERT INTO contact_sync (contact_id, system, status, next_attempt_at) VALUES (?, 'bigin', 'pending', 0), (?, 'zoho_books', 'failed', 0)").bind(contact.id, contact.id),
-      env.DB.prepare("INSERT INTO app_setting (business_id, key, value) VALUES ('happy-appliances', 'base_address', '5 Beacon Hill')"),
+      env.DB.prepare("INSERT INTO app_setting (business_id, key, value) VALUES ('happy-appliances', 'base_address', '5 Beacon Hill'), ('happy-appliances', 'bigin_copy_on', '1')"),
       env.DB.prepare("UPDATE visit SET km_next_attempt_at = 0 WHERE id = ?").bind(visit.id),
     ]);
 

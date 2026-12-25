@@ -7,7 +7,7 @@ import { harness } from "../support/auth";
 
 /** Two businesses in one database: neither may ever see or change anything of the other (#33, ADR 0010). */
 
-const ON: Features = { liveMap: true, warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true };
+const ON: Features = { liveMap: true, warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true };
 const OTHER = "other-business";
 const here = { lat: -34.5, lng: 18.5, accuracyMeters: 12 };
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -92,7 +92,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /contacts/:id": (id) => ["office", `/contacts/${id.contact}`],
   "GET /contacts/:id/jobs": (id) => ["office", `/contacts/${id.contact}/jobs`],
   "PATCH /contacts/:id": (id) => ["office", `/contacts/${id.contact}`, { kind: "person", name: "Changed", phones: ["082 123 4567"] }],
-  "POST /contacts/:id/sync/:system": (id) => ["office", `/contacts/${id.contact}/sync/bigin`],
+  "POST /contacts/:id/sync/:system": (id) => ["office", `/contacts/${id.contact}/sync/zoho-books`],
   "GET /jobs/:id": (id) => ["office", `/jobs/${id.job}`],
   "GET /jobs/:id/timeline": (id) => ["office", `/jobs/${id.job}/timeline`],
   "GET /jobs/:id/warranty": (id) => ["office", `/jobs/${id.job}/warranty`],
@@ -146,6 +146,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
 const OTHERWISE = [
   "GET /health", "GET /me", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
   "POST /contacts", "POST /jobs", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
+  "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
 ];
 
 describe("two businesses in one app", () => {
@@ -233,17 +234,20 @@ describe("two businesses in one app", () => {
   });
 
   it("only the first uses the Zoho Books and Bigin accounts", async () => {
-    const { h, second } = await setup();
+    const { h, first, second } = await setup();
     const sent = () => JSON.stringify([h.deps.calls.crm, h.deps.calls.ledger]);
+    await h.call("POST", `/api/contacts/${first.ids.contact}/sync/zoho-books`, undefined, first.owner);
     expect(sent()).toContain("First Person");
     expect((await h.call("POST", `/api/contacts/${second.ids.contact}/sync/bigin`, undefined, second.owner)).status).toBe(404);
-    for (const [method, path] of [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"]] as const) {
+    for (const [method, path] of [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"], ["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/start"]] as const) {
       expect((await h.call(method, `/api${path}`, undefined, second.owner)).status).toBe(404);
     }
-    await env.DB.prepare("INSERT INTO contact_sync (contact_id, system, status, next_attempt_at) VALUES (?, 'bigin', 'pending', 0)").bind(second.ids.contact).run();
+    await env.DB.prepare("INSERT INTO contact_sync (contact_id, system, status, next_attempt_at) VALUES (?, 'zoho_books', 'pending', 0)").bind(second.ids.contact).run();
+    await env.DB.prepare("INSERT INTO app_setting (business_id, key, value) VALUES (?, 'bigin_copy_on', '1')").bind(OTHER).run();
     await h.scheduled(EVERY_15_MINUTES);
     await h.scheduled(NIGHTLY);
     expect(sent()).not.toContain("Second");
+    expect(h.deps.calls.crm).toEqual([]);
   });
 
   it("travel km is worked out from each one's own base address, on schedule too", async () => {
@@ -263,7 +267,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "contact", "job", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_part", "visit_photo"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "contact", "contact_bigin", "contact_company", "job", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_part", "visit_photo"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
@@ -278,6 +282,10 @@ describe("the database itself", () => {
     await link("UPDATE visit SET job_id = ? WHERE id = ?", second.ids.job, first.ids.planned);
     await link("UPDATE part_order SET job_id = ? WHERE id = ?", second.ids.job, first.ids.order);
     await link("UPDATE visit_part SET part_order_id = ? WHERE id = ?", second.ids.order, first.ids.needed);
+    const company = "INSERT INTO contact_company (business_id, contact_id, company_id) VALUES (?, ?, ?)";
+    await link(company, FIRST_BUSINESS, first.ids.contact, second.ids.contact);
+    await link(company, OTHER, first.ids.contact, second.ids.contact);
+    await link("INSERT INTO contact_bigin (business_id, contact_id, module, bigin_id, hash, copied_at) VALUES (?, ?, 'Contacts', 'b1', 'x', 0)", FIRST_BUSINESS, second.ids.contact);
     await link("UPDATE visit_photo SET visit_id = ? WHERE id = ?", second.ids.done, first.ids.photo);
   });
 });

@@ -15,12 +15,23 @@ export interface App {
   stop(): Promise<void>;
 }
 
-/** Runs the built app with an empty database of its own, and a browser. Emails are printed instead of sent. */
+/** A made-up company and one of its people, as the copy from Bigin leaves them. The copy itself is switched off in this build. */
+const FROM_BIGIN = `
+  INSERT INTO contact (id, business_id, kind, name, email, notes, created_at, updated_at) VALUES
+    ('company', 'happy-appliances', 'organisation', 'Milkwood Rentals', NULL, NULL, 0, 0),
+    ('copied', 'happy-appliances', 'person', 'Peter Sample', 'peter@milkwood.example', 'Call first. The gate sticks.', 0, 0);
+  INSERT INTO contact_phone (contact_id, position, e164, as_typed, national) VALUES ('copied', 0, '+27835550122', NULL, '0835550122'), ('copied', 1, NULL, '072 555 014 (old)', '072555014');
+  INSERT INTO contact_bigin (contact_id, business_id, module, bigin_id, hash, copied_at) VALUES ('company', 'happy-appliances', 'Accounts', '1', '', 0), ('copied', 'happy-appliances', 'Contacts', '2', '', 0);
+  INSERT INTO contact_company (contact_id, business_id, company_id) VALUES ('copied', 'happy-appliances', 'company');`;
+
+/** Runs the built app with a database of its own, and a browser. Emails are printed instead of sent. */
 export async function startApp(): Promise<App> {
   const state = mkdtempSync(join(tmpdir(), "app-"));
   const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
-  const migrated = spawnSync("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local", "--persist-to", state], { env, encoding: "utf8" });
-  if (migrated.status !== 0) throw new Error(migrated.stdout + migrated.stderr);
+  for (const args of [["migrations", "apply", "DB"], ["execute", "DB", "--command", FROM_BIGIN]]) {
+    const done = spawnSync("npx", ["wrangler", "d1", ...args, "--local", "--persist-to", state], { env, encoding: "utf8" });
+    if (done.status !== 0) throw new Error(done.stdout + done.stderr);
+  }
 
   let log = "";
   const server: ChildProcess = spawn(

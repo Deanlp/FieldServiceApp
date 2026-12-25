@@ -6,6 +6,22 @@ Sources: only Zoho's own pages (bigin.com developer docs, Zoho Accounts OAuth do
 
 Terminology: Bigin calls organisations **Companies** in the UI and `Accounts` in the API. Its `Contacts` module holds people. Under our glossary both are **Contacts**: a person **Contact** maps to a Bigin Contact, and an organisation **Contact** (such as a managing agent or a **Partner**) maps to a Bigin Company.
 
+> Since 25 December 2026 the app only reads Bigin (ADR 0015), so the push that this note recommends was taken out. What reading rests on is in the next section. The limits in section 5 still apply.
+
+---
+
+## 0. Reading records (added 2026-12-25)
+
+From [Get records](https://www.bigin.com/developer/docs/apis/v2/get-records.html):
+
+- `GET /bigin/v2/{Contacts|Accounts}` with `fields` (required, at most 50 field API names), `per_page` (at most 200), `sort_by` and `sort_order`.
+- `page` reaches 2,000 records at most. `page_token`, from `info.next_page_token`, goes on past that. `info.more_records` says whether there is another page, and `info.page_token_expiry` until when the token works.
+- Lookup fields, such as a contact's `Account_Name`, come as `{ "name", "id" }`.
+- The scope for reading alone is `ZohoBigin.modules.{module}.READ`.
+- The page names no "changed since" parameter. The app sorts by `Modified_Time`, newest first, and stops at the first record that is older.
+
+Not confirmed against the live account yet: that sorting by `Modified_Time` works together with `page_token`. The app stops with an error if the order is wrong, and the first check will show it.
+
 ---
 
 ## TL;DR

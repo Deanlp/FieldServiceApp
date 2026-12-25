@@ -24,7 +24,8 @@ These parts are built but left out of the agreed first version. They are switche
 | `travelKm` | Travel km on visits and jobs, and the base address in Settings |
 | `stats` | The Stats screen and its downloads |
 | `itemSearch` | Searching the Zoho Books item list for parts, and the nightly copy of that list |
-| `contactPush` | Sending contacts to Bigin and Zoho Books |
+| `contactPush` | Sending contacts to Zoho Books |
+| `biginCopy` | Copying contacts and companies from Bigin, and the owner's screen for it |
 
 While a part is off, its screens don't show, its API routes answer 404 and its background work doesn't run. Its tables and its tests stay. To bring one back, set its switch to `true`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy. A test of a part that is off switches it on for itself: `harness({ stats: true })`.
 
@@ -117,29 +118,30 @@ With those parts switched on, until this is done the app works, but Contacts can
 
 **How it behaves.** A Contact goes to Zoho Books only when a Quote or invoice needs it, or when the Office taps **Send to Zoho Books now** (ADR 0005). The first time, the app links to an existing Zoho contact with the same phone number or email instead of creating a duplicate. After that, every edit in the app is pushed to Zoho straight after saving, overwriting changes made there. A failed push is shown on the Contact and retried automatically (after 5 min, 15 min, 1 h, 3 h, 12 h and 24 h); if Zoho rejected the details, it waits for the Office to tap **Retry now**. The parts list is copied from Zoho Books every night at 03:00 and on **Update now**. Its prices are never shown to Technicians.
 
-### Connect Bigin (not needed now)
+### Connect Bigin (not yet)
 
-Only for `contactPush`, which is switched off (ADR 0006). #38 connects the app to Bigin to read from it, with a scope of its own. Don't use the steps below for that.
+For `biginCopy`, which copies contacts and companies from Bigin until the switch (ADR 0015). **Only after the privacy check (#44) is done and the owner has said yes**, because from then on the app holds real people's details. The app only reads Bigin.
 
-Every new or edited Contact is pushed one way to Bigin, as ADR 0005 first had it. Until this is done, each Contact shows "Bigin is not connected yet". Background: `docs/research/bigin-api.md`.
-
-1. **Turn off Zoho's own Bigin ↔ Books contact sync**, if it is on (in Bigin's settings, under the Zoho Books integration). Pausing or disabling its Contacts and Companies sync leaves existing Books records alone. Otherwise Bigin edits and deletions flow into the ledger behind the app's back.
-2. **Add the matching field in Bigin.** In Bigin's settings, where modules and fields are customised, add a single-line field named exactly **App Contact ID** to **Contacts** and to **Companies**, and tick **Do not allow duplicate values** on both. Check its API name is `App_Contact_ID` (it is shown when you edit the field).
-3. **Generate a code** in the same Self Client you made for Zoho Books (Generate Code tab, 10 minutes, choose your **Bigin** organisation), with this scope:
+1. **Create a Self Client** in Zoho's API console, on the same data centre as your Bigin: `api-console.zoho.com` when Bigin opens at `bigin.zoho.com`, `api-console.zoho.eu` when it opens at `bigin.zoho.eu`. Copy the **Client ID** and **Client Secret**.
+2. **Generate a code** in its **Generate Code** tab, with exactly this scope, which can read and nothing else. Set the time to 10 minutes and choose your **Bigin** organisation.
 
    ```
-   ZohoBigin.modules.contacts.ALL,ZohoBigin.modules.accounts.ALL,ZohoSearch.securesearch.READ,ZohoBigin.settings.fields.READ
+   ZohoBigin.modules.contacts.READ,ZohoBigin.modules.accounts.READ
    ```
 
-4. **Swap it for a refresh token** with the same `curl` as for Zoho Books, step 4, and copy `refresh_token`.
-5. **Add the Worker secret** `BIGIN_REFRESH_TOKEN`. It uses the Zoho Books client id and secret and accounts server; only if you made a separate Self Client for Bigin, also add `BIGIN_CLIENT_ID` and `BIGIN_CLIENT_SECRET`.
-6. **Check it works** (once, and note the date in issue #25):
-   - Create a test Contact with your own phone number. Within a few seconds its Contact screen should show Bigin "Up to date", and it should appear in Bigin under Contacts with the name, mobile, email and suburb (no street address).
-   - Edit its name in the app. Bigin should show the change, with no second record.
-   - Create a test organisation Contact. It should appear under Companies.
-   - Delete both test records in Bigin by hand.
+3. **Swap the code for a refresh token** within those 10 minutes, on your computer (use your own accounts server if it isn't `.com`):
 
-**How it behaves.** The push runs straight after saving, so saving never waits for Bigin. The first time, the app links to an existing Bigin record with the same phone number (or, for a person, email) instead of creating a duplicate; after that it updates that record, overwriting edits made in Bigin. Nothing is read back. Only name, phone numbers, email and suburb are sent. Failures show on the Contact and are retried like Zoho Books pushes. Contacts saved before Bigin was connected are not sent until they are next edited or the Office taps **Retry now**; the launch import (issue #27) sends the rest.
+   ```bash
+   curl -X POST https://accounts.zoho.com/oauth/v2/token -d grant_type=authorization_code -d client_id=<Client ID> -d client_secret=<Client Secret> -d code=<the code>
+   ```
+
+   Copy `refresh_token` from the reply. It doesn't expire, so treat it like a password.
+4. **Add the Worker secrets** `BIGIN_CLIENT_ID`, `BIGIN_CLIENT_SECRET` and `BIGIN_REFRESH_TOKEN`. If your accounts server isn't `https://accounts.zoho.com`, also add `ZOHO_ACCOUNTS_URL`.
+5. **Switch `biginCopy` on** in `src/domain/features.ts`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy.
+6. **Check first.** As the owner, open **Menu → Copy from Bigin → Check first**. It adds nobody. Compare the counts with Bigin's, and look through the lists.
+7. **Start the copy** once the check looks right. Compare a few contacts with Bigin, change one in Bigin, and see it change here within 30 minutes.
+
+**How it behaves.** An error shows on that screen and the copy tries again at the next quarter of an hour, from the same page. **Read everything again** also picks up records that were left out and have been cleared up since. **Stop the copy** keeps the people who are here.
 
 ### Connect Geoapify (not needed now)
 

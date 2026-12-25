@@ -1,3 +1,4 @@
+import type { BiginModule, BiginRecord } from "../../domain/bigin-record";
 /**
  * Outside systems the app talks to. Each sits behind an interface so tests can
  * swap in a recording fake and assert on what the app *tried* to do.
@@ -72,29 +73,18 @@ export interface Ledger {
   listItems(): Promise<LedgerItem[]>;
 }
 
-/** A Contact as Bigin receives it: only what marketing needs (POPIA minimality). */
-export interface CrmContact {
-  appId: string;
-  kind: "person" | "organisation";
-  name: string;
-  email: string | null;
-  /** E.164. The first is the main number. */
-  phones: string[];
-  suburb: string | null;
+/** One page of records from Bigin, and the way to the next one. */
+export interface BiginPage {
+  records: BiginRecord[];
+  next: { token: string; expiresAt: number | null } | null;
 }
 
-/**
- * Bigin: receives Contacts one way (ADR 0005), per docs/research/bigin-api.md.
- * A person is a Bigin Contact; an organisation is a Bigin Company. Nothing is read back
- * except the record id, when linking an existing record the first time.
- */
+/** Bigin, which the app only ever reads (ADR 0015). There is nothing here that writes, and nothing may be added. */
 export interface Crm {
-  /** Looks for an existing Bigin record of this kind with one of these phone numbers or this email. */
-  findContact(kind: CrmContact["kind"], match: { phones: string[]; email: string | null }): Promise<string | null>;
-  /** Creates the record (idempotently, keyed on the app's Contact id) and returns its Bigin id. */
-  createContact(contact: CrmContact): Promise<string>;
-  /** Overwrites the Bigin record with the app's details; returns its id (a new one if it had been deleted in Bigin). */
-  updateContact(recordId: string, contact: CrmContact): Promise<string>;
+  /** Whether the app is connected to Bigin. */
+  ready: boolean;
+  /** Contacts or companies that changed after `since`, or all of them when it is null, newest change first. */
+  page(module: BiginModule, from: { since: number | null; token: string | null }): Promise<BiginPage>;
 }
 
 /** A failed distance lookup (Geoapify). */

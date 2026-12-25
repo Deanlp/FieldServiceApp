@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { APP_NAME } from "../domain/app-name";
 import { FEATURES } from "../domain/features";
 import { api, ApiError, roleName, SESSION_ENDED, type User } from "./api";
+import { BiginCopy } from "./BiginCopy";
 import { ContactForm, ContactSearch, ContactView } from "./Contacts";
 import { JobList, JobView, NewJob } from "./Jobs";
 import { WaitingForParts } from "./Parts";
@@ -42,6 +43,7 @@ const OFFICE: Screens = {
 const OWNER: Screens = {
   ...OFFICE,
   "/settings": () => <Settings />,
+  ...(FEATURES.biginCopy && { "/bigin-copy": () => <BiginCopy /> }),
   "/users": (_, user) => <Users me={user} />,
 };
 const TECHNICIAN: Screens = {
@@ -127,6 +129,7 @@ function Menu({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           <p className="small"><strong>{user.name}</strong><br /><span className="muted">{roleName(user)}</span></p>
           {user.role === "office" && EXTRAS.map((x) => <Link key={x.to} to={x.to} onClick={close}>{x.label}</Link>)}
           {user.isOwner && <Link to="/settings" onClick={close}>Settings</Link>}
+          {user.isOwner && FEATURES.biginCopy && <Link to="/bigin-copy" onClick={close}>Copy from Bigin</Link>}
           {user.isOwner && <Link to="/users" onClick={close}>Users</Link>}
           <button className="link" onClick={onSignOut}>Sign out</button>
         </div>
