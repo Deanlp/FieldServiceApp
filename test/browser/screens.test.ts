@@ -332,7 +332,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     const opened = await whatsApp(technician);
     await technician.goto(`/visits/${visit.id}`);
     await technician.getByRole("link", { name: "Tell the client you're on the way" }).click();
-    expect(await technician.getByRole("group", { name: "Which message" }).getByRole("button").allTextContents()).toEqual(["On the way", "Job finished"]);
+    await expect.poll(() => technician.getByRole("group", { name: "Which message" }).getByRole("button").allTextContents()).toEqual(["On the way", "Job finished"]);
     await technician.getByRole("button", { name: "On the way" }).click();
     const [tab] = await Promise.all([technician.waitForEvent("popup"), technician.getByRole("link", { name: "Open in WhatsApp" }).click()]);
     await tab.close();
