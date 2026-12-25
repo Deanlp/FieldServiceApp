@@ -41,13 +41,13 @@ function setup(replies: ((req: Seen) => Reply | undefined)[] = []) {
   return { ledger, seen, api, advance: (ms: number) => void (now += ms) };
 }
 
-const carin: LedgerContact = {
+const nandi: LedgerContact = {
   appId: "app-1",
   kind: "person",
-  name: "Carin van der Merwe",
-  email: "carin@example.co.za",
+  name: "Nandi van der Demo",
+  email: "nandi@example.co.za",
   phones: ["+27821234567", "+27215550000"],
-  address: { line: "12 Oak Road", suburb: "Bergvliet" },
+  address: { line: "14 Kettle Lane", suburb: "Milkwood" },
 };
 
 describe("signing in to Zoho", () => {
@@ -87,43 +87,43 @@ describe("contacts", () => {
     const { ledger, api } = setup([
       (r) => (r.method === "POST" ? { status: 201, body: { code: 0, contact: { contact_id: "z1", contact_persons: [{ contact_person_id: "p1", is_primary_contact: true }] } } } : undefined),
     ]);
-    expect(await ledger.createContact(carin)).toEqual({ contactId: "z1", personId: "p1" });
+    expect(await ledger.createContact(nandi)).toEqual({ contactId: "z1", personId: "p1" });
     expect(api()[0]!.url.pathname).toBe("/books/v3/contacts");
     expect(api()[0]!.body).toEqual({
-      contact_name: "Carin van der Merwe",
+      contact_name: "Nandi van der Demo",
       contact_type: "customer",
       customer_sub_type: "individual",
-      billing_address: { address: "12 Oak Road", street2: "Bergvliet", country: "South Africa" },
-      contact_persons: [{ first_name: "Carin van der", last_name: "Merwe", email: "carin@example.co.za", phone: "+27821234567", mobile: "+27215550000", is_primary_contact: true }],
+      billing_address: { address: "14 Kettle Lane", street2: "Milkwood", country: "South Africa" },
+      contact_persons: [{ first_name: "Nandi van der", last_name: "Demo", email: "nandi@example.co.za", phone: "+27821234567", mobile: "+27215550000", is_primary_contact: true }],
     });
   });
 
   it("creates an organisation as a business, with its company name", async () => {
     const { ledger, api } = setup([() => ({ body: { code: 0, contact: { contact_id: "z2", contact_persons: [] } } })]);
-    await ledger.createContact({ ...carin, kind: "organisation", name: "Rawson Rentals" });
-    expect(api()[0]!.body).toMatchObject({ contact_name: "Rawson Rentals", customer_sub_type: "business", company_name: "Rawson Rentals" });
+    await ledger.createContact({ ...nandi, kind: "organisation", name: "Milkwood Rentals" });
+    expect(api()[0]!.body).toMatchObject({ contact_name: "Milkwood Rentals", customer_sub_type: "business", company_name: "Milkwood Rentals" });
   });
 
   it("updates the contact without sending its contact persons, then updates the primary person on its own", async () => {
     const { ledger, api } = setup();
-    expect(await ledger.updateContact({ contactId: "z1", personId: "p1" }, carin)).toEqual({ contactId: "z1", personId: "p1" });
+    expect(await ledger.updateContact({ contactId: "z1", personId: "p1" }, nandi)).toEqual({ contactId: "z1", personId: "p1" });
     expect(api().map((s) => `${s.method} ${s.url.pathname}`)).toEqual(["PUT /books/v3/contacts/z1", "PUT /books/v3/contacts/contactpersons/p1"]);
     expect(api()[0]!.body).not.toHaveProperty("contact_persons"); // a partial list would delete Zoho's other people
-    expect(api()[1]!.body).toMatchObject({ contact_id: "z1", email: "carin@example.co.za", phone: "+27821234567" });
+    expect(api()[1]!.body).toMatchObject({ contact_id: "z1", email: "nandi@example.co.za", phone: "+27821234567" });
   });
 
   it("looks up the primary person when linking an existing Zoho contact", async () => {
     const { ledger, api } = setup([
       (r) => (r.method === "GET" ? { body: { code: 0, contact: { contact_persons: [{ contact_person_id: "other" }, { contact_person_id: "main", is_primary_contact: true }] } } } : undefined),
     ]);
-    expect(await ledger.updateContact({ contactId: "z9", personId: null }, carin)).toEqual({ contactId: "z9", personId: "main" });
+    expect(await ledger.updateContact({ contactId: "z9", personId: null }, nandi)).toEqual({ contactId: "z9", personId: "main" });
     expect(api().map((s) => `${s.method} ${s.url.pathname}`)).toEqual(["PUT /books/v3/contacts/z9", "GET /books/v3/contacts/z9", "PUT /books/v3/contacts/contactpersons/main"]);
   });
 
   it("searches by each phone number in both formats, then by email", async () => {
     const { ledger, api } = setup([(r) => (r.url.searchParams.get("email") ? { body: { code: 0, contacts: [{ contact_id: "z7" }] } } : { body: { code: 0, contacts: [] } })]);
-    expect(await ledger.findContact({ phones: ["+27821234567"], email: "carin@example.co.za" })).toBe("z7");
-    expect(api().map((s) => s.url.searchParams.get("phone") ?? s.url.searchParams.get("email"))).toEqual(["+27821234567", "0821234567", "carin@example.co.za"]);
+    expect(await ledger.findContact({ phones: ["+27821234567"], email: "nandi@example.co.za" })).toBe("z7");
+    expect(api().map((s) => s.url.searchParams.get("phone") ?? s.url.searchParams.get("email"))).toEqual(["+27821234567", "0821234567", "nandi@example.co.za"]);
   });
 });
 
@@ -160,7 +160,7 @@ describe("errors", () => {
 
   it("treats a rejected request as not retryable, with Zoho's message", async () => {
     const { ledger } = setup([() => ({ status: 400, body: { code: 3062, message: "The contact name already exists." } })]);
-    const e = await ledger.createContact(carin).catch((x) => x);
+    const e = await ledger.createContact(nandi).catch((x) => x);
     expect(e).toMatchObject({ retryable: false, message: "Zoho Books: The contact name already exists. (code 3062)" });
   });
 });

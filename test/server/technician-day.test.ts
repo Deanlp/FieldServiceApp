@@ -11,9 +11,9 @@ async function setup() {
   };
   const contact = async (body: Record<string, unknown>) => (await call("POST", "/api/contacts", body)).body.contact;
 
-  const customer = await contact({ kind: "person", name: "Carin Brown", phones: ["082 123 4567", "021 555 0199"], email: "carin@example.co.za", addresses: [{ line: "12 Oak Road", suburb: "Bergvliet" }] });
-  const agent = await contact({ kind: "organisation", name: "Pam Golding Rentals", phones: ["021 555 0000"], email: "rentals@pg.example.co.za" });
-  const smeg = await contact({ kind: "organisation", name: "SMEG SA", phones: ["011 656 0025"], isPartner: true });
+  const customer = await contact({ kind: "person", name: "Nandi Example", phones: ["082 123 4567", "021 555 0199"], email: "nandi@example.co.za", addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }] });
+  const agent = await contact({ kind: "organisation", name: "Seaview Rentals", phones: ["021 555 0000"], email: "rentals@seaview.example.co.za" });
+  const smeg = await contact({ kind: "organisation", name: "SMEG SA", phones: ["011 555 0025"], isPartner: true });
 
   const newJob = async () =>
     (
@@ -22,10 +22,10 @@ async function setup() {
         payerId: agent.id,
         partnerId: smeg.id,
         leadChannel: "Partner",
-        partnerReference: "SMEG-636522",
+        partnerReference: "SMEG-000052",
         payerReference: "WO-88-SECRET",
         warranty: true,
-        serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
+        serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         appliance: { type: "Oven", brand: "SMEG", model: "sf6341gvx", serialNumber: "abc123", purchaseDate: "2025-03-01" },
         reportedFault: "Lower oven burner cutting out",
         faultCategory: "Ignition",
@@ -39,17 +39,17 @@ async function setup() {
 describe("a Technician's day", () => {
   it("lists only their own Visits for the day, in time order", async () => {
     const { call, addTech, newJob, book } = await setup();
-    const sipho = await addTech("Sipho");
-    const thandi = await addTech("Thandi");
+    const techOne = await addTech("TechOne");
+    const techTwo = await addTech("TechTwo");
     const j1 = await newJob();
     const j2 = await newJob();
     const j3 = await newJob();
-    const later = await book(j1.id, sipho.user.id, "2026-12-03", "13:00");
-    const earlier = await book(j2.id, sipho.user.id, "2026-12-03", "08:00");
-    await book(j3.id, thandi.user.id, "2026-12-03", "09:00");
-    await book(j1.id, sipho.user.id, "2026-12-04", "08:00");
+    const later = await book(j1.id, techOne.user.id, "2026-12-03", "13:00");
+    const earlier = await book(j2.id, techOne.user.id, "2026-12-03", "08:00");
+    await book(j3.id, techTwo.user.id, "2026-12-03", "09:00");
+    await book(j1.id, techOne.user.id, "2026-12-04", "08:00");
 
-    const res = await call("GET", "/api/my/visits?date=2026-12-03", undefined, sipho.cookie);
+    const res = await call("GET", "/api/my/visits?date=2026-12-03", undefined, techOne.cookie);
 
     expect(res.status).toBe(200);
     expect(res.body.map((v: { id: string }) => v.id)).toEqual([earlier.id, later.id]);
@@ -60,8 +60,8 @@ describe("a Technician's day", () => {
       durationMinutes: 120,
       status: "Scheduled",
       jobNumber: j2.number,
-      customerName: "Carin Brown",
-      suburb: "Bergvliet",
+      customerName: "Nandi Example",
+      suburb: "Milkwood",
       applianceType: "Oven",
       reportedFault: "Lower oven burner cutting out",
     });
@@ -69,26 +69,26 @@ describe("a Technician's day", () => {
 
   it("defaults to today in Cape Town", async () => {
     const { h, call, addTech, newJob, book } = await setup();
-    const sipho = await addTech("Sipho");
+    const techOne = await addTech("TechOne");
     const job = await newJob();
     // The test clock starts at 2026-11-02 08:00 UTC, which is 10:00 in Cape Town.
-    await book(job.id, sipho.user.id, "2026-11-02", "08:00");
+    await book(job.id, techOne.user.id, "2026-11-02", "08:00");
     h.deps.clock.advanceMinutes(15 * 60); // 01:00 on 3 Nov in Cape Town, but still 2 Nov in UTC
 
-    expect((await call("GET", "/api/my/visits", undefined, sipho.cookie)).body).toEqual([]);
+    expect((await call("GET", "/api/my/visits", undefined, techOne.cookie)).body).toEqual([]);
   });
 });
 
 describe("a Visit's detail", () => {
   it("shows everything needed on site: customer, address, appliance, fault and past Visits", async () => {
     const { call, addTech, newJob, book } = await setup();
-    const sipho = await addTech("Sipho");
-    const thandi = await addTech("Thandi");
+    const techOne = await addTech("TechOne");
+    const techTwo = await addTech("TechTwo");
     const job = await newJob();
-    const first = await book(job.id, thandi.user.id, "2026-12-01", "08:00");
-    const second = await book(job.id, sipho.user.id, "2026-12-08", "10:00");
+    const first = await book(job.id, techTwo.user.id, "2026-12-01", "08:00");
+    const second = await book(job.id, techOne.user.id, "2026-12-08", "10:00");
 
-    const res = await call("GET", `/api/my/visits/${second.id}`, undefined, sipho.cookie);
+    const res = await call("GET", `/api/my/visits/${second.id}`, undefined, techOne.cookie);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
@@ -100,29 +100,29 @@ describe("a Visit's detail", () => {
       nextStatus: "On my way",
       canUndo: false,
       jobNumber: job.number,
-      customer: { name: "Carin Brown", phones: ["+27821234567", "+27215550199"] },
-      address: { line: "12 Oak Road", suburb: "Bergvliet" },
+      customer: { name: "Nandi Example", phones: ["+27821234567", "+27215550199"] },
+      address: { line: "14 Kettle Lane", suburb: "Milkwood" },
       appliance: { type: "Oven", brand: "SMEG", model: "SF6341GVX", serialNumber: "ABC123", purchaseDate: "2025-03-01" },
       reportedFault: "Lower oven burner cutting out",
       faultCategory: "Ignition",
       travel: { roundTripKm: null, source: null },
       pastVisits: [
-        { id: first.id, date: "2026-12-01", startTime: "08:00", status: "Scheduled", technicianName: "Thandi", workNotes: null, partsUsed: [], partsNeeded: [], photos: [] },
+        { id: first.id, date: "2026-12-01", startTime: "08:00", status: "Scheduled", technicianName: "TechTwo", workNotes: null, partsUsed: [], partsNeeded: [], photos: [] },
       ],
     });
   });
 
   it("never includes the Payer, Partner, references, prices or the Customer's email", async () => {
     const { call, addTech, newJob, book } = await setup();
-    const sipho = await addTech("Sipho");
+    const techOne = await addTech("TechOne");
     const job = await newJob();
-    const visit = await book(job.id, sipho.user.id, "2026-12-03", "08:00");
+    const visit = await book(job.id, techOne.user.id, "2026-12-03", "08:00");
 
-    const detail = JSON.stringify((await call("GET", `/api/my/visits/${visit.id}`, undefined, sipho.cookie)).body);
-    const day = JSON.stringify((await call("GET", "/api/my/visits?date=2026-12-03", undefined, sipho.cookie)).body);
+    const detail = JSON.stringify((await call("GET", `/api/my/visits/${visit.id}`, undefined, techOne.cookie)).body);
+    const day = JSON.stringify((await call("GET", "/api/my/visits?date=2026-12-03", undefined, techOne.cookie)).body);
 
     for (const raw of [detail, day]) {
-      for (const secret of ["Pam Golding", "SMEG SA", "SMEG-636522", "WO-88-SECRET", "rentals@pg", "carin@example", "011 656", "+27116560025"]) {
+      for (const secret of ["Seaview", "SMEG SA", "SMEG-000052", "WO-88-SECRET", "rentals@pg", "nandi@example", "011 656", "+27115550025"]) {
         expect(raw).not.toContain(secret);
       }
       for (const key of ["payer", "partner", "reference", "price", "warranty", "leadChannel", "email", "estimate", "invoice"]) {
@@ -133,22 +133,22 @@ describe("a Visit's detail", () => {
 
   it("returns not found for a Visit assigned to another Technician", async () => {
     const { call, addTech, newJob, book } = await setup();
-    const sipho = await addTech("Sipho");
-    const thandi = await addTech("Thandi");
+    const techOne = await addTech("TechOne");
+    const techTwo = await addTech("TechTwo");
     const job = await newJob();
-    const theirs = await book(job.id, thandi.user.id, "2026-12-03", "08:00");
+    const theirs = await book(job.id, techTwo.user.id, "2026-12-03", "08:00");
 
-    expect((await call("GET", `/api/my/visits/${theirs.id}`, undefined, sipho.cookie)).status).toBe(404);
-    expect((await call("GET", "/api/my/visits/missing", undefined, sipho.cookie)).status).toBe(404);
+    expect((await call("GET", `/api/my/visits/${theirs.id}`, undefined, techOne.cookie)).status).toBe(404);
+    expect((await call("GET", "/api/my/visits/missing", undefined, techOne.cookie)).status).toBe(404);
   });
 
   it("keeps Technicians out of the Office's Job, Contact and board endpoints", async () => {
     const { call, addTech, newJob } = await setup();
-    const sipho = await addTech("Sipho");
+    const techOne = await addTech("TechOne");
     const job = await newJob();
 
-    for (const path of [`/api/jobs/${job.id}`, `/api/jobs/${job.id}/visits`, `/api/jobs/${job.id}/timeline`, "/api/schedule?from=2026-12-01&to=2026-12-07", "/api/contacts?q=carin", "/api/technicians"]) {
-      expect((await call("GET", path, undefined, sipho.cookie)).status, path).toBe(403);
+    for (const path of [`/api/jobs/${job.id}`, `/api/jobs/${job.id}/visits`, `/api/jobs/${job.id}/timeline`, "/api/schedule?from=2026-12-01&to=2026-12-07", "/api/contacts?q=nandi", "/api/technicians"]) {
+      expect((await call("GET", path, undefined, techOne.cookie)).status, path).toBe(403);
     }
   });
 });

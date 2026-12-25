@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const here = { lat: -34.0541, lng: 18.4213, accuracyMeters: 12 };
+const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 const MINUTE = 60_000;
 
 async function setup() {
@@ -10,7 +10,7 @@ async function setup() {
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   const newContact = async (body: Record<string, unknown> = {}) =>
-    (await call("POST", "/api/contacts", { kind: "person", name: "Carin Brown", phones: ["082 123 4567"], email: "carin@example.co.za", addresses: [{ line: "12 Oak Road", suburb: "Bergvliet" }], ...body })).body.contact;
+    (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"], email: "nandi@example.co.za", addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }], ...body })).body.contact;
   const sendToZoho = (id: string) => call("POST", `/api/contacts/${id}/sync/zoho-books`);
   const zohoStatus = async (id: string) => (await call("GET", `/api/contacts/${id}`)).body.sync.zohoBooks;
   const edit = (contact: Record<string, unknown>, changes: Record<string, unknown>) => call("PATCH", `/api/contacts/${contact.id}`, { ...contact, ...changes });
@@ -37,17 +37,17 @@ describe("pushing a Contact to Zoho Books", () => {
     expect(ledger.contacts.get("zc_1")).toMatchObject({
       appId: c.id,
       kind: "person",
-      name: "Carin Brown",
-      email: "carin@example.co.za",
+      name: "Nandi Example",
+      email: "nandi@example.co.za",
       phones: ["+27821234567"],
-      address: { line: "12 Oak Road", suburb: "Bergvliet" },
+      address: { line: "14 Kettle Lane", suburb: "Milkwood" },
     });
     expect(await zohoStatus(c.id)).toMatchObject({ status: "ok", externalId: "zc_1" });
   });
 
   it("links to an existing Zoho contact with the same phone number instead of creating a duplicate", async () => {
     const { newContact, sendToZoho, ledger, ledgerCalls } = await setup();
-    const existing = ledger.seed({ appId: "", kind: "person", name: "C Brown", email: null, phones: ["+27821234567"], address: null });
+    const existing = ledger.seed({ appId: "", kind: "person", name: "C Example", email: null, phones: ["+27821234567"], address: null });
     const c = await newContact({ email: null });
 
     const res = await sendToZoho(c.id);
@@ -55,12 +55,12 @@ describe("pushing a Contact to Zoho Books", () => {
     expect(res.body).toMatchObject({ status: "ok", externalId: existing });
     expect(ledgerCalls.map((x) => x.op)).toEqual(["find", "update"]);
     expect(ledger.contacts.size).toBe(1);
-    expect(ledger.contacts.get(existing)!.name).toBe("Carin Brown"); // the app is master (ADR 0005)
+    expect(ledger.contacts.get(existing)!.name).toBe("Nandi Example"); // the app is master (ADR 0005)
   });
 
   it("links on email when no phone number matches", async () => {
     const { newContact, sendToZoho, ledger } = await setup();
-    const existing = ledger.seed({ appId: "", kind: "person", name: "Carin", email: "carin@example.co.za", phones: ["+27215550000"], address: null });
+    const existing = ledger.seed({ appId: "", kind: "person", name: "Nandi", email: "nandi@example.co.za", phones: ["+27215550000"], address: null });
     const c = await newContact();
     expect((await sendToZoho(c.id)).body.externalId).toBe(existing);
   });
@@ -71,26 +71,26 @@ describe("pushing a Contact to Zoho Books", () => {
     await sendToZoho(c.id);
     ledgerCalls.length = 0;
 
-    const res = await edit(c, { name: "Carin Brown-Smith", phones: ["083 999 0000"] });
+    const res = await edit(c, { name: "Nandi Example-Sample", phones: ["083 999 0000"] });
 
     expect(res.status).toBe(200);
     expect(ledgerCalls.map((x) => [x.op, x.contactId])).toEqual([["update", "zc_1"]]);
-    expect(ledger.contacts.get("zc_1")).toMatchObject({ name: "Carin Brown-Smith", phones: ["+27839990000"] });
+    expect(ledger.contacts.get("zc_1")).toMatchObject({ name: "Nandi Example-Sample", phones: ["+27839990000"] });
     expect(ledger.contacts.size).toBe(1);
   });
 
   it("doesn't push edits to a Contact that was never sent", async () => {
     const { newContact, edit, ledgerCalls } = await setup();
     const c = await newContact();
-    await edit(c, { name: "Carin B" });
+    await edit(c, { name: "Nandi B" });
     expect(ledgerCalls).toEqual([]);
   });
 
   it("sends an organisation as a business", async () => {
     const { newContact, sendToZoho, ledger } = await setup();
-    const c = await newContact({ kind: "organisation", name: "Rawson Rentals", phones: ["021 555 1234"], email: "accounts@rawson.example" });
+    const c = await newContact({ kind: "organisation", name: "Milkwood Rentals", phones: ["021 555 1234"], email: "accounts@milkwood.example" });
     await sendToZoho(c.id);
-    expect(ledger.contacts.get("zc_1")).toMatchObject({ kind: "organisation", name: "Rawson Rentals" });
+    expect(ledger.contacts.get("zc_1")).toMatchObject({ kind: "organisation", name: "Milkwood Rentals" });
   });
 
   it("returns 404 for a Contact that doesn't exist", async () => {
@@ -107,17 +107,17 @@ describe("when Zoho Books fails", () => {
     await sendToZoho(c.id);
     ledger.failNext(1);
 
-    const res = await edit(c, { name: "Carin Smith" });
+    const res = await edit(c, { name: "Nandi Sample" });
 
     expect(res.status).toBe(200);
-    expect(res.body.contact.name).toBe("Carin Smith");
+    expect(res.body.contact.name).toBe("Nandi Sample");
     expect(await zohoStatus(c.id)).toMatchObject({
       status: "failed",
       externalId: "zc_1",
       lastError: "Zoho Books: Service unavailable",
       nextAttemptAt: h.deps.clock.now() + 5 * MINUTE,
     });
-    expect(ledger.contacts.get("zc_1")!.name).toBe("Carin Brown");
+    expect(ledger.contacts.get("zc_1")!.name).toBe("Nandi Example");
   });
 
   it("retries on schedule once the retry is due, then shows it as synced", async () => {
@@ -179,8 +179,8 @@ describe("the item list", () => {
     const s = await setup();
     s.ledger.items = ITEMS;
     await s.call("POST", "/api/items/refresh");
-    const tech = (await s.call("POST", "/api/users", { name: "Sipho", email: "sipho@example.co.za", role: "technician" })).body;
-    const techCookie = await s.h.signIn("sipho@example.co.za");
+    const tech = (await s.call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" })).body;
+    const techCookie = await s.h.signIn("techone@example.co.za");
     return { ...s, tech, techCookie };
   }
 
@@ -230,11 +230,11 @@ describe("the item list", () => {
 
   it("prices parts used at close-out for the Office, and keeps prices from the Technician", async () => {
     const { call, tech, techCookie } = await withItems();
-    const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Carin Brown", phones: ["082 123 4567"] })).body.contact;
+    const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
     const job = (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
-        serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
+        serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         leadChannel: "Repeat",
         warranty: false,
         appliance: { type: "Oven" },
@@ -278,8 +278,8 @@ describe("access", () => {
   it("only the Office can send a Contact to Zoho Books", async () => {
     const { call, h, newContact } = await setup();
     const c = await newContact();
-    await call("POST", "/api/users", { name: "Sipho", email: "sipho@example.co.za", role: "technician" });
-    const tech = await h.signIn("sipho@example.co.za");
+    await call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" });
+    const tech = await h.signIn("techone@example.co.za");
     expect((await call("POST", `/api/contacts/${c.id}/sync/zoho-books`, undefined, tech)).status).toBe(403);
   });
 });

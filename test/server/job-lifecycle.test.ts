@@ -5,12 +5,12 @@ async function setup() {
   const h = harness();
   const cookie = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown) => h.call(method, path, body, cookie);
-  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Carin Brown", phones: ["082 123 4567"] })).body.contact;
+  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
   const newJob = async (warranty = false) =>
     (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
-        serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
+        serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         leadChannel: "Repeat",
         warranty,
         // A Warranty Job needs these before it can be Ready to claim (see warranty-readiness.test.ts).
@@ -170,7 +170,7 @@ describe("the Job list", () => {
     const two = await call("GET", "/api/jobs?status=New&status=Scheduled");
 
     expect(all.body.map((j: { number: number }) => j.number)).toEqual([1003, 1002, 1001]);
-    expect(all.body[0]).toMatchObject({ id: c.id, number: 1003, status: "Cancelled", customerName: "Carin Brown", applianceType: "Oven", warranty: false, serviceSuburb: "Bergvliet" });
+    expect(all.body[0]).toMatchObject({ id: c.id, number: 1003, status: "Cancelled", customerName: "Nandi Example", applianceType: "Oven", warranty: false, serviceSuburb: "Milkwood" });
     expect(scheduled.body.map((j: { id: string }) => j.id)).toEqual([b.id]);
     expect(open.body.map((j: { id: string }) => j.id)).toEqual([b.id, a.id]);
     expect(two.body.map((j: { id: string }) => j.id)).toEqual([b.id, a.id]);

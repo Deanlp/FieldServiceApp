@@ -49,7 +49,7 @@ const SELECT = `
   FROM job j JOIN contact cu ON cu.id = j.customer_id
   WHERE j.warranty = 1`;
 
-/** A Partner Reference may hold several SMEG tickets, e.g. "632861 / 637181". */
+/** A Partner Reference may hold several SMEG tickets, e.g. "000010 / 000081". */
 const ticketNumbers = (ref: string | null) => (ref ?? "").split(/[/,]/).map((t) => t.trim()).filter(Boolean);
 
 async function statesFor(db: D1Database, rows: Row[], today: string): Promise<WarrantyState[]> {

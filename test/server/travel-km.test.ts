@@ -2,27 +2,27 @@ import { describe, expect, it } from "vitest";
 import { EVERY_15_MINUTES } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const here = { lat: -34.0541, lng: 18.4213, accuracyMeters: 12 };
-const BASE = "5 Main Road, Plumstead, Cape Town";
-const OAK_ROAD = "12 Oak Road, Bergvliet, South Africa";
+const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
+const BASE = "5 Beacon Hill, Lantern Bay, Cape Town";
+const OAK_ROAD = "14 Kettle Lane, Milkwood, South Africa";
 
 async function setup({ base = BASE as string | null } = {}) {
   const h = harness();
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
-  const tech = (await call("POST", "/api/users", { name: "Sipho", email: "sipho@example.co.za", role: "technician" })).body;
-  const techCookie = await h.signIn("sipho@example.co.za");
-  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Carin Brown", phones: ["082 123 4567"] })).body.contact;
+  const tech = (await call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" })).body;
+  const techCookie = await h.signIn("techone@example.co.za");
+  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
   if (base) await call("PUT", "/api/settings", { baseAddress: base });
 
   const newJob = async (overrides: Record<string, unknown> = {}) =>
     (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
-        serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
+        serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         leadChannel: "Repeat",
         warranty: true,
-        partnerReference: "636522",
+        partnerReference: "000052",
         appliance: { type: "Oven", brand: "SMEG", serialNumber: "ABC123", purchaseDate: "2025-06-01" },
         reportedFault: "Not heating",
         ...overrides,
@@ -44,9 +44,9 @@ describe("base address (Settings)", () => {
     const { call } = await setup({ base: null });
     expect((await call("GET", "/api/settings")).body).toEqual({ baseAddress: null, travel: { visitsMissingKm: 0, lastError: null } });
 
-    const res = await call("PUT", "/api/settings", { baseAddress: "  5 Main Road,   Plumstead  " });
+    const res = await call("PUT", "/api/settings", { baseAddress: "  5 Beacon Hill,   Lantern Bay  " });
     expect(res.status).toBe(200);
-    expect(res.body.baseAddress).toBe("5 Main Road, Plumstead");
+    expect(res.body.baseAddress).toBe("5 Beacon Hill, Lantern Bay");
     expect((await call("PUT", "/api/settings", { baseAddress: " " })).body).toEqual({ error: "base_address_required" });
   });
 
@@ -186,17 +186,17 @@ describe("when the service address changes", () => {
     const { h, call, newJob, book, travelOf, job } = await setup();
     const j = await newJob();
     await book(j.id);
-    h.deps.maps.legs.set("3 Long Street, Cape Town City Centre, South Africa", { outboundKm: 17.5, returnKm: 18.25 });
+    h.deps.maps.legs.set("7 Harbour Steps, Seaview, South Africa", { outboundKm: 17.5, returnKm: 18.25 });
 
-    const res = await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "3 Long Street", suburb: "Cape Town City Centre" });
+    const res = await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "7 Harbour Steps", suburb: "Seaview" });
     expect(res.status).toBe(200);
-    expect(res.body.serviceAddress).toEqual({ line: "3 Long Street", suburb: "Cape Town City Centre" });
-    expect(h.deps.calls.distanceLookups.at(-1)).toEqual({ base: BASE, address: "3 Long Street, Cape Town City Centre, South Africa" });
+    expect(res.body.serviceAddress).toEqual({ line: "7 Harbour Steps", suburb: "Seaview" });
+    expect(h.deps.calls.distanceLookups.at(-1)).toEqual({ base: BASE, address: "7 Harbour Steps, Seaview, South Africa" });
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 35.75, outboundKm: 17.5, returnKm: 18.25, source: "calculated" });
     expect((await job(j.id)).travel.totalKm).toBe(35.8);
 
     const timeline = (await call("GET", `/api/jobs/${j.id}/timeline`)).body;
-    expect(timeline.at(-1)).toMatchObject({ kind: "address", note: "Service address changed: 12 Oak Road, Bergvliet → 3 Long Street, Cape Town City Centre" });
+    expect(timeline.at(-1)).toMatchObject({ kind: "address", note: "Service address changed: 14 Kettle Lane, Milkwood → 7 Harbour Steps, Seaview" });
   });
 
   it("keeps km a person typed in", async () => {
@@ -204,7 +204,7 @@ describe("when the service address changes", () => {
     const j = await newJob();
     const visit = await book(j.id);
     await call("PATCH", `/api/visits/${visit.id}/km`, { roundTripKm: 44 });
-    await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "3 Long Street", suburb: "Cape Town City Centre" });
+    await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "7 Harbour Steps", suburb: "Seaview" });
     expect(h.deps.calls.distanceLookups).toHaveLength(1);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 44, source: "office" });
   });
@@ -217,7 +217,7 @@ describe("when the service address changes", () => {
     await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here }, techCookie);
     for (const to of ["Ready to claim", "Claimed"]) expect((await call("POST", `/api/jobs/${j.id}/transition`, { to })).status).toBe(200);
 
-    await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "3 Long Street", suburb: "Cape Town City Centre" });
+    await call("PATCH", `/api/jobs/${j.id}/service-address`, { line: "7 Harbour Steps", suburb: "Seaview" });
     expect(h.deps.calls.distanceLookups).toHaveLength(1);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 25, source: "calculated" });
     expect((await call("PATCH", `/api/visits/${visit.id}/km`, { roundTripKm: null })).body).toEqual({ error: "km_frozen" });
@@ -240,9 +240,9 @@ describe("Technician override at close-out", () => {
     await reachSite(visit.id);
     const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here, roundTripKm: 31.04 }, techCookie);
     expect(res.status).toBe(200);
-    expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 31, outboundKm: null, returnKm: null, source: "technician", setBy: "Sipho" });
+    expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 31, outboundKm: null, returnKm: null, source: "technician", setBy: "TechOne" });
     const timeline = (await call("GET", `/api/jobs/${j.id}/timeline`)).body;
-    expect(timeline.at(-1)).toMatchObject({ kind: "visit", by: "Sipho", note: "Sipho entered travel km: 31.0 km (Tue 3 Nov 08:00 Visit)" });
+    expect(timeline.at(-1)).toMatchObject({ kind: "visit", by: "TechOne", note: "TechOne entered travel km: 31.0 km (Tue 3 Nov 08:00 Visit)" });
   });
 
   it("leaves the calculated km alone when the Technician doesn't send one", async () => {

@@ -36,21 +36,21 @@ const failure = (p: Promise<unknown>) => p.then(() => { throw new Error("expecte
 describe("a round trip", () => {
   it("geocodes both addresses in South Africa, then routes base → address → base in one request", async () => {
     const { maps, seen } = setup();
-    const trip = await maps.roundTrip("5 Main Road, Plumstead", "12 Oak Road, Bergvliet, South Africa");
+    const trip = await maps.roundTrip("5 Beacon Hill, Lantern Bay", "14 Kettle Lane, Milkwood, South Africa");
 
     expect(trip).toEqual({ outboundKm: 12.345, returnKm: 12.789, method: "Geoapify drive (balanced); address matched to building" });
     expect(seen).toHaveLength(3);
     const [g1, g2, route] = seen;
     expect(g1!.origin).toBe("https://api.geoapify.com");
     expect(Object.fromEntries(g1!.searchParams)).toEqual({
-      text: "5 Main Road, Plumstead",
+      text: "5 Beacon Hill, Lantern Bay",
       filter: "countrycode:za",
       bias: "proximity:18.4241,-33.9249",
       limit: "1",
       format: "json",
       apiKey: "key-123",
     });
-    expect(g2!.searchParams.get("text")).toBe("12 Oak Road, Bergvliet, South Africa");
+    expect(g2!.searchParams.get("text")).toBe("14 Kettle Lane, Milkwood, South Africa");
     expect(route!.pathname).toBe("/v1/routing");
     expect(Object.fromEntries(route!.searchParams)).toEqual({
       waypoints: "-34,18.47|-34.04,18.45|-34,18.47",
@@ -62,7 +62,7 @@ describe("a round trip", () => {
 
   it("accepts a match to the suburb, and says so in how it was worked out", async () => {
     const { maps } = setup({ geocodes: [BASE, { ...OAK, result_type: "suburb" }] });
-    expect((await maps.roundTrip("base", "Bergvliet")).method).toBe("Geoapify drive (balanced); address matched to suburb");
+    expect((await maps.roundTrip("base", "Milkwood")).method).toBe("Geoapify drive (balanced); address matched to suburb");
   });
 });
 
@@ -79,7 +79,7 @@ describe("failures", () => {
 
   it("a rejected key is not retried, and the message never repeats the key or the address", async () => {
     const { maps } = setup({ geocodes: [{ status: 401, body: { statusCode: 401, error: "Unauthorized", message: "Invalid apiKey" } }] });
-    const e = await failure(maps.roundTrip("5 Main Road", "12 Oak Road"));
+    const e = await failure(maps.roundTrip("5 Beacon Hill", "14 Kettle Lane"));
     expect(e.retryable).toBe(false);
     expect(e.message).toBe("Geoapify rejected the API key (Invalid apiKey). Check GEOAPIFY_API_KEY on the Worker.");
     expect(e.message).not.toContain("key-123");

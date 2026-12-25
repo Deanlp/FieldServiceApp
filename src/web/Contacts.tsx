@@ -348,7 +348,7 @@ function ContactForm({
       </label>
       <label>
         Street address
-        <input value={line} onChange={(e) => setLine(e.target.value)} placeholder="e.g. 12 Oak Road, Unit 4 Seaview" />
+        <input value={line} onChange={(e) => setLine(e.target.value)} placeholder="e.g. 14 Kettle Lane, Unit 4 Seaview" />
       </label>
       <label>
         Suburb
