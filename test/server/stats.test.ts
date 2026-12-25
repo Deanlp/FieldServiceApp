@@ -11,15 +11,15 @@ async function setup() {
     h.deps.clock.advanceMinutes(minutes);
     owner = await h.signIn("owner@example.co.za");
   };
-  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Carin Brown", phones: ["082 123 4567"] })).body.contact;
-  const smeg = (await call("POST", "/api/contacts", { kind: "organisation", name: "SMEG SA", phones: ["011 656 0025"], isPartner: true })).body.contact;
+  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
+  const smeg = (await call("POST", "/api/contacts", { kind: "organisation", name: "SMEG SA", phones: ["011 555 0025"], isPartner: true })).body.contact;
   const hirsch = (await call("POST", "/api/contacts", { kind: "organisation", name: "Hirsch's", phones: ["021 555 0101"], isPartner: true })).body.contact;
 
   const job = async (o: { type?: string; brand?: string; model?: string; fault?: string; channel?: string; partner?: { id: string }; warranty?: boolean; cancel?: boolean } = {}) => {
     const created = (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
-        serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
+        serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         leadChannel: o.channel ?? (o.partner ? "Partner" : "Repeat"),
         partnerId: o.partner?.id,
         warranty: o.warranty ?? false,
@@ -204,14 +204,14 @@ describe("CSV downloads", () => {
   it("quotes commas and neutralises spreadsheet formulas in user-entered names", async () => {
     const { h, call, job, owner } = await setup();
     await call("POST", "/api/picklists/brand", { value: '=HYPERLINK("http://evil")' });
-    await call("POST", "/api/picklists/brand", { value: "Smith, Jones & Co" });
+    await call("POST", "/api/picklists/brand", { value: "Sample, Jones & Co" });
     await job({ brand: '=HYPERLINK("http://evil")' });
-    await job({ brand: "Smith, Jones & Co" });
+    await job({ brand: "Sample, Jones & Co" });
 
     const text = await (await h.callRaw("GET", "/api/stats/csv/brands?from=2026-11-01&to=2026-11-30", undefined, {}, owner)).text();
 
     expect(text).toContain(`"'=HYPERLINK(""http://evil"")",1`);
-    expect(text).toContain('"Smith, Jones & Co",1');
+    expect(text).toContain('"Sample, Jones & Co",1');
   });
 
   it("returns 404 for an unknown table", async () => {

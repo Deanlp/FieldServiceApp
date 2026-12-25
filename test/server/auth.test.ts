@@ -132,15 +132,15 @@ describe("managing users", () => {
     const h = harness();
     const owner = await h.setupOwner();
 
-    const added = await h.call("POST", "/api/users", { name: "Sipho", email: "sipho@example.co.za", role: "technician" }, owner);
+    const added = await h.call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" }, owner);
     expect(added.status).toBe(201);
 
-    const tech = await h.signIn("sipho@example.co.za");
+    const tech = await h.signIn("techone@example.co.za");
     const me = await h.call("GET", "/api/me", undefined, tech);
-    expect(me.body).toMatchObject({ name: "Sipho", role: "technician", isOwner: false });
+    expect(me.body).toMatchObject({ name: "TechOne", role: "technician", isOwner: false });
 
     const list = await h.call("GET", "/api/users", undefined, owner);
-    expect(list.body.map((u: { email: string }) => u.email)).toEqual(["owner@example.co.za", "sipho@example.co.za"]);
+    expect(list.body.map((u: { email: string }) => u.email)).toEqual(["owner@example.co.za", "techone@example.co.za"]);
   });
 
   it("refuses a duplicate email", async () => {

@@ -10,9 +10,9 @@ function job(overrides: Partial<ClaimJob> = {}): ClaimJob {
     jobId: "job-1",
     isWarranty: true,
     customerName: "A Customer",
-    ticketNumbers: ["636522"],
+    ticketNumbers: ["000052"],
     repairDescription: "Thermocouple fitted",
-    town: "Bergvliet",
+    town: "Milkwood",
     visits: [{ date: "2026-10-09", roundTripKm: 30 }],
     partsFitted: [{ partNumber: "818650277", description: "Thermocouple" }],
     extras: { amount: 20, note: "" },
@@ -37,9 +37,9 @@ describe("a typical Cape Town warranty job", () => {
         jobId: "job-1",
         date: "2026-10-09",
         client: "A Customer",
-        ticket: "636522",
+        ticket: "000052",
         description: "Thermocouple fitted",
-        town: "Bergvliet",
+        town: "Milkwood",
         rate: 425,
         totalKm: 30,
         band: 0,
@@ -107,11 +107,11 @@ describe("which jobs go on the claim", () => {
 
   it("lists rows in ticket-number order and totals them", () => {
     const claim = claimFor([
-      job({ jobId: "b", ticketNumbers: ["637485"] }),
-      job({ jobId: "a", ticketNumbers: ["632861", "637181"] }),
-      job({ jobId: "c", ticketNumbers: ["636020"] }),
+      job({ jobId: "b", ticketNumbers: ["000085"] }),
+      job({ jobId: "a", ticketNumbers: ["000010", "000081"] }),
+      job({ jobId: "c", ticketNumbers: ["000020"] }),
     ]);
-    expect(claim.rows.map((r) => r.ticket)).toEqual(["632861 / 637181", "636020", "637485"]);
+    expect(claim.rows.map((r) => r.ticket)).toEqual(["000010 / 000081", "000020", "000085"]);
     expect(claim.total).toBe(1335);
   });
 });
@@ -129,7 +129,7 @@ describe("check before adding", () => {
   ] as const)("%s keeps the job off the claim", (reason, overrides) => {
     const claim = buildWarrantyClaim({ jobs: [job(overrides as Partial<ClaimJob>)], settings, period, asOf });
     expect(claim.rows).toEqual([]);
-    expect(claim.exceptions).toEqual([{ jobId: "job-1", ticket: "636522", client: "A Customer", reasons: [reason] }]);
+    expect(claim.exceptions).toEqual([{ jobId: "job-1", ticket: "000052", client: "A Customer", reasons: [reason] }]);
   });
 
   it("Missing SMEG ticket number keeps the job off the claim", () => {

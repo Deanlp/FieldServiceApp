@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { LedgerError, type Ledger } from "./adapters";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import { selectByIds } from "./by-ids";
 
 /** The Zoho Books item list: a local copy for parts entry. (Contact pushes live in contact-sync.ts.) */
 
@@ -55,13 +56,8 @@ export async function refreshItemList(db: D1Database, ledger: Ledger, now: numbe
 /** Price and canonical details of items, by id, for parts entered from the item list. */
 export async function itemsById(db: D1Database, ids: string[]) {
   const out = new Map<string, { rate: number }>();
-  const unique = [...new Set(ids)];
-  if (unique.length === 0) return out;
-  const { results } = await db
-    .prepare(`SELECT item_id, rate FROM ledger_item WHERE item_id IN (${unique.map(() => "?").join(",")})`)
-    .bind(...unique)
-    .all<{ item_id: string; rate: number }>();
-  for (const r of results) out.set(r.item_id, { rate: r.rate });
+  const [items] = await selectByIds<[{ item_id: string; rate: number }[]]>(db, ids, "SELECT item_id, rate FROM ledger_item WHERE item_id IN (:ids)");
+  for (const r of items) out.set(r.item_id, { rate: r.rate });
   return out;
 }
 

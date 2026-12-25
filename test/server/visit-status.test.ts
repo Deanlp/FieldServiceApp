@@ -9,24 +9,24 @@ async function setup() {
     const user = (await call("POST", "/api/users", { name, email: `${name.toLowerCase()}@example.co.za`, role: "technician" })).body;
     return { user, cookie: await h.signIn(`${name.toLowerCase()}@example.co.za`) };
   };
-  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Carin Brown", phones: ["082 123 4567"] })).body.contact;
+  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
   const job = (
     await call("POST", "/api/jobs", {
       customerId: customer.id,
-      serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
+      serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
       leadChannel: "Repeat",
       warranty: false,
       appliance: { type: "Oven" },
       reportedFault: "Not heating",
     })
   ).body;
-  const sipho = await addTech("Sipho");
-  const visit = (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: sipho.user.id, date: "2026-11-02", startTime: "10:00" })).body.visit;
-  const tap = (to: string, location?: unknown, cookie = sipho.cookie, id = visit.id) => call("POST", `/api/my/visits/${id}/status`, { to, location }, cookie);
-  const here = { lat: -34.0541, lng: 18.4213, accuracyMeters: 18 };
+  const techOne = await addTech("TechOne");
+  const visit = (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-02", startTime: "10:00" })).body.visit;
+  const tap = (to: string, location?: unknown, cookie = techOne.cookie, id = visit.id) => call("POST", `/api/my/visits/${id}/status`, { to, location }, cookie);
+  const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 18 };
   const closeOut = (location?: unknown) =>
-    call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Fitted thermocouple", partsUsed: [], partsNeeded: [], location }, sipho.cookie);
-  return { h, owner, call, addTech, job, visit, sipho, tap, here, closeOut };
+    call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Fitted thermocouple", partsUsed: [], partsNeeded: [], location }, techOne.cookie);
+  return { h, owner, call, addTech, job, visit, techOne, tap, here, closeOut };
 }
 
 describe("one-tap Visit status", () => {
@@ -35,7 +35,7 @@ describe("one-tap Visit status", () => {
 
     const a = await tap("On my way", here);
     h.deps.clock.advanceMinutes(20);
-    const b = await tap("On site", { lat: -34.06, lng: 18.43, accuracyMeters: 9 });
+    const b = await tap("On site", { lat: -34.51, lng: 18.51, accuracyMeters: 9 });
     h.deps.clock.advanceMinutes(45);
     const c = await closeOut(here);
 
@@ -45,7 +45,7 @@ describe("one-tap Visit status", () => {
     expect(c.body).toMatchObject({ status: "Done", nextStatus: null });
     expect(c.body.stamps).toEqual([
       { status: "On my way", at: Date.parse("2026-11-02T08:00:00Z"), lat: here.lat, lng: here.lng, accuracyMeters: 18 },
-      { status: "On site", at: Date.parse("2026-11-02T08:20:00Z"), lat: -34.06, lng: 18.43, accuracyMeters: 9 },
+      { status: "On site", at: Date.parse("2026-11-02T08:20:00Z"), lat: -34.51, lng: 18.51, accuracyMeters: 9 },
       { status: "Done", at: Date.parse("2026-11-02T09:05:00Z"), lat: here.lat, lng: here.lng, accuracyMeters: 18 },
     ]);
   });
@@ -104,22 +104,22 @@ describe("one-tap Visit status", () => {
     expect(visits[0]).toMatchObject({ id: visit.id, status: "On site" });
     expect(visits[0].stamps.map((s: { status: string }) => s.status)).toEqual(["On my way", "On site"]);
     expect(timeline.filter((e: { kind: string }) => e.kind === "visit").map((e: { note: string }) => e.note)).toEqual([
-      "Visit booked: Mon 2 Nov 10:00 with Sipho",
-      "Sipho is on the way (Mon 2 Nov 10:00 Visit)",
-      "Sipho arrived on site (Mon 2 Nov 10:00 Visit)",
+      "Visit booked: Mon 2 Nov 10:00 with TechOne",
+      "TechOne is on the way (Mon 2 Nov 10:00 Visit)",
+      "TechOne arrived on site (Mon 2 Nov 10:00 Visit)",
     ]);
   });
 });
 
 describe("undoing an accidental tap", () => {
   it("steps back one status within 2 minutes and removes that stamp", async () => {
-    const { h, call, tap, here, visit, sipho } = await setup();
+    const { h, call, tap, here, visit, techOne } = await setup();
     await tap("On my way", here);
     h.deps.clock.advanceMinutes(10);
     await tap("On site", here);
     h.deps.clock.advanceMinutes(1);
 
-    const res = await call("POST", `/api/my/visits/${visit.id}/undo`, undefined, sipho.cookie);
+    const res = await call("POST", `/api/my/visits/${visit.id}/undo`, undefined, techOne.cookie);
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ status: "On my way", nextStatus: "On site" });
@@ -127,32 +127,32 @@ describe("undoing an accidental tap", () => {
   });
 
   it("goes back to Scheduled from On my way, ready for a fresh tap", async () => {
-    const { call, tap, here, visit, sipho } = await setup();
+    const { call, tap, here, visit, techOne } = await setup();
     await tap("On my way", here);
 
-    const res = await call("POST", `/api/my/visits/${visit.id}/undo`, undefined, sipho.cookie);
+    const res = await call("POST", `/api/my/visits/${visit.id}/undo`, undefined, techOne.cookie);
 
     expect(res.body).toMatchObject({ status: "Scheduled", stamps: [], canUndo: false });
     expect((await tap("On my way", here)).status).toBe(200);
   });
 
   it("is refused after 2 minutes, and when there is nothing to undo", async () => {
-    const { h, call, tap, here, visit, sipho } = await setup();
-    expect((await call("POST", `/api/my/visits/${visit.id}/undo`, undefined, sipho.cookie)).body.error).toBe("nothing_to_undo");
+    const { h, call, tap, here, visit, techOne } = await setup();
+    expect((await call("POST", `/api/my/visits/${visit.id}/undo`, undefined, techOne.cookie)).body.error).toBe("nothing_to_undo");
     await tap("On my way", here);
     h.deps.clock.advanceMinutes(3);
 
-    expect((await call("POST", `/api/my/visits/${visit.id}/undo`, undefined, sipho.cookie)).body.error).toBe("undo_window_passed");
+    expect((await call("POST", `/api/my/visits/${visit.id}/undo`, undefined, techOne.cookie)).body.error).toBe("undo_window_passed");
   });
 });
 
 describe("access and the Job", () => {
   it("a Technician cannot change another Technician's Visit", async () => {
     const { addTech, tap, here, visit } = await setup();
-    const thandi = await addTech("Thandi");
+    const techTwo = await addTech("TechTwo");
 
-    expect((await tap("On my way", here, thandi.cookie)).status).toBe(404);
-    expect((await tap("On my way", here, thandi.cookie, "missing")).status).toBe(404);
+    expect((await tap("On my way", here, techTwo.cookie)).status).toBe(404);
+    expect((await tap("On my way", here, techTwo.cookie, "missing")).status).toBe(404);
   });
 
   it("Office users cannot use the Technician status endpoints", async () => {
@@ -178,11 +178,11 @@ describe("access and the Job", () => {
   });
 
   it("shows the status buttons' state on the Technician's Visit and day list", async () => {
-    const { call, tap, here, visit, sipho } = await setup();
+    const { call, tap, here, visit, techOne } = await setup();
     await tap("On my way", here);
 
-    const detail = (await call("GET", `/api/my/visits/${visit.id}`, undefined, sipho.cookie)).body;
-    const day = (await call("GET", "/api/my/visits?date=2026-11-02", undefined, sipho.cookie)).body;
+    const detail = (await call("GET", `/api/my/visits/${visit.id}`, undefined, techOne.cookie)).body;
+    const day = (await call("GET", "/api/my/visits?date=2026-11-02", undefined, techOne.cookie)).body;
 
     expect(detail).toMatchObject({ status: "On my way", nextStatus: "On site", canUndo: true });
     expect(day[0].status).toBe("On my way");

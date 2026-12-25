@@ -33,18 +33,18 @@ function setup(replies: ((req: Seen) => Reply | undefined)[] = []) {
   return { crm, api: () => seen.filter((s) => s.url.pathname.startsWith("/bigin/v2")) };
 }
 
-const carin: CrmContact = { appId: "app-1", kind: "person", name: "Carin van der Merwe", email: "carin@example.co.za", phones: ["+27821234567"], suburb: "Bergvliet" };
-const rawson: CrmContact = { appId: "app-2", kind: "organisation", name: "Rawson Rentals", email: "accounts@rawson.example", phones: ["+27215551234"], suburb: null };
+const nandi: CrmContact = { appId: "app-1", kind: "person", name: "Nandi van der Demo", email: "nandi@example.co.za", phones: ["+27821234567"], suburb: "Milkwood" };
+const milkwood: CrmContact = { appId: "app-2", kind: "organisation", name: "Milkwood Rentals", email: "accounts@milkwood.example", phones: ["+27215551234"], suburb: null };
 
 describe("creating", () => {
   it("upserts a person into Contacts on App_Contact_ID, without firing Bigin workflows", async () => {
     const { crm, api } = setup();
-    expect(await crm.createContact(carin)).toBe("900");
+    expect(await crm.createContact(nandi)).toBe("900");
     const req = api()[0]!;
     expect(`${req.method} ${req.url.origin}${req.url.pathname}`).toBe("POST https://www.zohoapis.com/bigin/v2/Contacts/upsert");
     expect(req.headers.authorization).toBe("Zoho-oauthtoken tok");
     expect(req.body).toEqual({
-      data: [{ App_Contact_ID: "app-1", First_Name: "Carin van der", Last_Name: "Merwe", Email: "carin@example.co.za", Mobile: "+27821234567", Phone: null, Mailing_City: "Bergvliet", Mailing_Country: "South Africa" }],
+      data: [{ App_Contact_ID: "app-1", First_Name: "Nandi van der", Last_Name: "Demo", Email: "nandi@example.co.za", Mobile: "+27821234567", Phone: null, Mailing_City: "Milkwood", Mailing_Country: "South Africa" }],
       duplicate_check_fields: ["App_Contact_ID"],
       trigger: [],
     });
@@ -52,20 +52,20 @@ describe("creating", () => {
 
   it("upserts an organisation into Accounts (Companies)", async () => {
     const { crm, api } = setup();
-    await crm.createContact(rawson);
+    await crm.createContact(milkwood);
     expect(api()[0]!.url.pathname).toBe("/bigin/v2/Accounts/upsert");
-    expect(api()[0]!.body.data[0]).toEqual({ App_Contact_ID: "app-2", Account_Name: "Rawson Rentals", Phone: "+27215551234", Billing_City: null, Billing_Country: "South Africa" });
+    expect(api()[0]!.body.data[0]).toEqual({ App_Contact_ID: "app-2", Account_Name: "Milkwood Rentals", Phone: "+27215551234", Billing_City: null, Billing_Country: "South Africa" });
   });
 
   it("puts a one-word name in Last_Name, which Bigin requires", async () => {
     const { crm, api } = setup();
-    await crm.createContact({ ...carin, name: "Carin" });
-    expect(api()[0]!.body.data[0]).toMatchObject({ First_Name: null, Last_Name: "Carin" });
+    await crm.createContact({ ...nandi, name: "Nandi" });
+    expect(api()[0]!.body.data[0]).toMatchObject({ First_Name: null, Last_Name: "Nandi" });
   });
 
   it("treats a record-level error in a 202 reply as a failure that won't fix itself", async () => {
     const { crm } = setup([() => ({ status: 202, body: { data: [{ code: "MANDATORY_NOT_FOUND", status: "error", message: "required field not found", details: { api_name: "Last_Name" } }] } })]);
-    const e = await crm.createContact(carin).catch((x) => x);
+    const e = await crm.createContact(nandi).catch((x) => x);
     expect(e).toBeInstanceOf(CrmError);
     expect(e).toMatchObject({ retryable: false, message: "Bigin: required field not found (MANDATORY_NOT_FOUND)" });
   });
@@ -74,16 +74,16 @@ describe("creating", () => {
 describe("updating", () => {
   it("updates the record by id", async () => {
     const { crm, api } = setup([() => ({ body: { data: [{ status: "success", details: { id: "55" } }] } })]);
-    expect(await crm.updateContact("55", carin)).toBe("55");
+    expect(await crm.updateContact("55", nandi)).toBe("55");
     expect(`${api()[0]!.method} ${api()[0]!.url.pathname}`).toBe("PUT /bigin/v2/Contacts");
-    expect(api()[0]!.body).toMatchObject({ data: [{ id: "55", App_Contact_ID: "app-1", Last_Name: "Merwe" }], trigger: [] });
+    expect(api()[0]!.body).toMatchObject({ data: [{ id: "55", App_Contact_ID: "app-1", Last_Name: "Demo" }], trigger: [] });
   });
 
   it("creates the record again if it was deleted in Bigin", async () => {
     const { crm, api } = setup([
       (r) => (r.method === "PUT" ? { status: 202, body: { data: [{ code: "INVALID_DATA", status: "error", message: "the id given seems to be invalid", details: { api_name: "id" } }] } } : undefined),
     ]);
-    expect(await crm.updateContact("55", carin)).toBe("900");
+    expect(await crm.updateContact("55", nandi)).toBe("900");
     expect(api().map((s) => `${s.method} ${s.url.pathname}`)).toEqual(["PUT /bigin/v2/Contacts", "POST /bigin/v2/Contacts/upsert"]);
   });
 });
@@ -91,17 +91,17 @@ describe("updating", () => {
 describe("finding", () => {
   it("searches by phone in both formats, then by email; no content means no match", async () => {
     const { crm, api } = setup([(r) => (r.url.searchParams.get("email") ? { body: { data: [{ id: "77" }] } } : { status: 204 })]);
-    expect(await crm.findContact("person", { phones: ["+27821234567"], email: "carin@example.co.za" })).toBe("77");
+    expect(await crm.findContact("person", { phones: ["+27821234567"], email: "nandi@example.co.za" })).toBe("77");
     expect(api().map((s) => `${s.url.pathname}?${s.url.searchParams}`)).toEqual([
       "/bigin/v2/Contacts/search?phone=%2B27821234567",
       "/bigin/v2/Contacts/search?phone=0821234567",
-      "/bigin/v2/Contacts/search?email=carin%40example.co.za",
+      "/bigin/v2/Contacts/search?email=nandi%40example.co.za",
     ]);
   });
 
   it("searches Companies by phone only", async () => {
     const { crm, api } = setup([() => ({ status: 204 })]);
-    expect(await crm.findContact("organisation", { phones: ["+27215551234"], email: "accounts@rawson.example" })).toBeNull();
+    expect(await crm.findContact("organisation", { phones: ["+27215551234"], email: "accounts@milkwood.example" })).toBeNull();
     expect(api().map((s) => s.url.pathname)).toEqual(["/bigin/v2/Accounts/search", "/bigin/v2/Accounts/search"]);
   });
 });
@@ -109,11 +109,11 @@ describe("finding", () => {
 describe("errors", () => {
   it("treats rate limits and outages as retryable", async () => {
     const { crm } = setup([() => ({ status: 429, body: { code: "TOO_MANY_REQUESTS", message: "too many requests", status: "error" } })]);
-    expect(await crm.createContact(carin).catch((x) => x)).toMatchObject({ retryable: true, message: "Bigin: too many requests (TOO_MANY_REQUESTS)" });
+    expect(await crm.createContact(nandi).catch((x) => x)).toMatchObject({ retryable: true, message: "Bigin: too many requests (TOO_MANY_REQUESTS)" });
   });
 
   it("treats a permission problem as not retryable", async () => {
     const { crm } = setup([() => ({ status: 403, body: { code: "NO_PERMISSION", message: "permission denied", status: "error" } })]);
-    expect(await crm.createContact(carin).catch((x) => x)).toMatchObject({ retryable: false });
+    expect(await crm.createContact(nandi).catch((x) => x)).toMatchObject({ retryable: false });
   });
 });

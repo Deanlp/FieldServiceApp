@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { harness } from "../support/auth";
 
-const here = { lat: -34.0541, lng: 18.4213, accuracyMeters: 12 };
+const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 
 async function setup() {
   const h = harness();
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
-  const siphoUser = (await call("POST", "/api/users", { name: "Sipho", email: "sipho@example.co.za", role: "technician" })).body;
-  const sipho = { user: siphoUser, cookie: await h.signIn("sipho@example.co.za") };
-  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Carin Brown", phones: ["082 123 4567"] })).body.contact;
+  const techOneUser = (await call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" })).body;
+  const techOne = { user: techOneUser, cookie: await h.signIn("techone@example.co.za") };
+  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
   const newJob = async (warranty = false) =>
     (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
-        serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
+        serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         leadChannel: "Repeat",
         warranty,
         appliance: { type: "Oven" },
@@ -32,13 +32,13 @@ async function setup() {
     });
   /** A Visit that finished with parts still needed. */
   const finishedWithNeeds = async (jobId: string, needed: { partNumber: string; description: string; quantity: number }[]) => {
-    const visit = (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: siphoUser.id, date: "2026-11-02", startTime: "08:00" })).body.visit;
-    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On my way", location: here }, sipho.cookie);
-    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On site", location: here }, sipho.cookie);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Assessed", partsUsed: [], partsNeeded: needed, location: here }, sipho.cookie);
+    const visit = (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: techOneUser.id, date: "2026-11-02", startTime: "08:00" })).body.visit;
+    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On my way", location: here }, techOne.cookie);
+    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On site", location: here }, techOne.cookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Assessed", partsUsed: [], partsNeeded: needed, location: here }, techOne.cookie);
     return visit;
   };
-  return { h, owner, call, sipho, newJob, order, finishedWithNeeds };
+  return { h, owner, call, techOne, newJob, order, finishedWithNeeds };
 }
 
 describe("ordering parts for a Job", () => {
@@ -220,8 +220,8 @@ describe("the Awaiting parts list", () => {
     expect(res.body[0]).toEqual({
       jobId: late.id,
       jobNumber: late.number,
-      customerName: "Carin Brown",
-      suburb: "Bergvliet",
+      customerName: "Nandi Example",
+      suburb: "Milkwood",
       applianceType: "Oven",
       ordered: true,
       partsIn: false,
@@ -247,7 +247,7 @@ describe("the Awaiting parts list", () => {
   });
 
   it("flags a Job whose parts are all in, ready for the return Visit, and drops it once rescheduled", async () => {
-    const { call, newJob, order, sipho } = await setup();
+    const { call, newJob, order, techOne } = await setup();
     const job = await newJob();
     const [line] = (await order(job.id, { moveToAwaitingParts: true })).body.orders;
     await call("PATCH", `/api/parts-orders/${line.id}`, { arrived: true });
@@ -255,14 +255,14 @@ describe("the Awaiting parts list", () => {
     const [row] = (await call("GET", "/api/parts/awaiting")).body;
     expect(row).toMatchObject({ jobId: job.id, partsIn: true, arrivedCount: 1, outstanding: [], overdue: false });
 
-    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: sipho.user.id, date: "2026-11-09", startTime: "08:00" });
+    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.user.id, date: "2026-11-09", startTime: "08:00" });
     expect((await call("GET", "/api/parts/awaiting")).body).toEqual([]);
   });
 });
 
 describe("access", () => {
   it("is for the Office only", async () => {
-    const { call, newJob, order, sipho } = await setup();
+    const { call, newJob, order, techOne } = await setup();
     const job = await newJob();
     const [line] = (await order(job.id)).body.orders;
 
@@ -273,7 +273,7 @@ describe("access", () => {
       ["DELETE", `/api/parts-orders/${line.id}`, undefined],
       ["GET", "/api/parts/awaiting", undefined],
     ] as const) {
-      expect((await call(method, path, body, sipho.cookie)).status, `${method} ${path}`).toBe(403);
+      expect((await call(method, path, body, techOne.cookie)).status, `${method} ${path}`).toBe(403);
     }
   });
 });

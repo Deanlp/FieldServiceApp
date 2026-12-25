@@ -11,10 +11,10 @@ async function office() {
 
 const person = {
   kind: "person",
-  name: "Carin Brown",
+  name: "Nandi Example",
   phones: ["082 123 4567"],
-  email: "Carin@Example.co.za",
-  addresses: [{ line: "12 Oak Road", suburb: "Bergvliet" }],
+  email: "Nandi@Example.co.za",
+  addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }],
 };
 
 describe("creating a contact", () => {
@@ -26,10 +26,10 @@ describe("creating a contact", () => {
     expect(res.status).toBe(201);
     expect(res.body.contact).toMatchObject({
       kind: "person",
-      name: "Carin Brown",
+      name: "Nandi Example",
       phones: ["+27821234567"],
-      email: "carin@example.co.za",
-      addresses: [{ line: "12 Oak Road", suburb: "Bergvliet" }],
+      email: "nandi@example.co.za",
+      addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }],
       isPartner: false,
     });
     expect(res.body.warnings).toEqual([]);
@@ -64,12 +64,12 @@ describe("duplicate warnings", () => {
     const { create } = await office();
     const first = await create(person);
 
-    const res = await create({ kind: "person", name: "C. Brown", phones: ["+27 82 123 4567"], email: "carin@example.co.za" });
+    const res = await create({ kind: "person", name: "C. Example", phones: ["+27 82 123 4567"], email: "nandi@example.co.za" });
 
     expect(res.status).toBe(201);
     expect(res.body.warnings).toEqual([
-      { field: "phone", value: "+27821234567", contactId: first.body.contact.id, contactName: "Carin Brown" },
-      { field: "email", value: "carin@example.co.za", contactId: first.body.contact.id, contactName: "Carin Brown" },
+      { field: "phone", value: "+27821234567", contactId: first.body.contact.id, contactName: "Nandi Example" },
+      { field: "email", value: "nandi@example.co.za", contactId: first.body.contact.id, contactName: "Nandi Example" },
     ]);
   });
 
@@ -77,10 +77,10 @@ describe("duplicate warnings", () => {
     const { h, cookie, create } = await office();
     const first = await create(person);
 
-    const res = await h.call("PATCH", `/api/contacts/${first.body.contact.id}`, { ...person, name: "Carin Brown-Smith" }, cookie);
+    const res = await h.call("PATCH", `/api/contacts/${first.body.contact.id}`, { ...person, name: "Nandi Example-Sample" }, cookie);
 
     expect(res.status).toBe(200);
-    expect(res.body.contact.name).toBe("Carin Brown-Smith");
+    expect(res.body.contact.name).toBe("Nandi Example-Sample");
     expect(res.body.warnings).toEqual([]);
   });
 
@@ -96,15 +96,15 @@ describe("finding a contact", () => {
     await create(person);
     await create({ kind: "person", name: "Someone Else", phones: ["083 999 0000"] });
 
-    expect((await search(q)).map((c: { name: string }) => c.name)).toEqual(["Carin Brown"]);
+    expect((await search(q)).map((c: { name: string }) => c.name)).toEqual(["Nandi Example"]);
   });
 
   it("finds by part of the name or email, ignoring case", async () => {
     const { create, search } = await office();
     await create(person);
 
-    expect((await search("brown")).map((c: { name: string }) => c.name)).toEqual(["Carin Brown"]);
-    expect((await search("CARIN@")).map((c: { name: string }) => c.name)).toEqual(["Carin Brown"]);
+    expect((await search("example")).map((c: { name: string }) => c.name)).toEqual(["Nandi Example"]);
+    expect((await search("NANDI@")).map((c: { name: string }) => c.name)).toEqual(["Nandi Example"]);
   });
 
   it("returns nothing for a search shorter than 2 characters", async () => {
@@ -120,7 +120,7 @@ describe("finding a contact", () => {
 
     const res = await h.call("GET", `/api/contacts/${created.body.contact.id}`, undefined, cookie);
 
-    expect(res.body).toMatchObject({ name: "Carin Brown", phones: ["+27821234567"] });
+    expect(res.body).toMatchObject({ name: "Nandi Example", phones: ["+27821234567"] });
     expect((await h.call("GET", "/api/contacts/missing", undefined, cookie)).status).toBe(404);
   });
 });
@@ -131,7 +131,7 @@ describe("access", () => {
     await h.call("POST", "/api/users", { name: "Tech", email: "tech@example.co.za", role: "technician" }, cookie);
     const tech = await h.signIn("tech@example.co.za");
 
-    expect((await h.call("GET", "/api/contacts?q=carin", undefined, tech)).status).toBe(403);
+    expect((await h.call("GET", "/api/contacts?q=nandi", undefined, tech)).status).toBe(403);
     expect((await h.call("POST", "/api/contacts", person, tech)).status).toBe(403);
   });
 });

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
+import { selectByIds } from "./by-ids";
 import { InvalidPart, parseParts } from "./close-out";
 import { recordJobNote, transitionJob } from "./jobs";
 import { capeTownDate } from "./my";
@@ -41,21 +42,25 @@ const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v
 
 const ORDER_COLUMNS = "id, job_id, supplier, supplier_ref, part_number, description, quantity, order_date, expected_date, arrived_at";
 
-async function neededParts(db: D1Database, jobId: string) {
-  const { results } = await db
-    .prepare(
-      `SELECT vp.id, vp.part_number, vp.description, vp.quantity FROM visit_part vp JOIN visit v ON v.id = vp.visit_id
-       WHERE v.job_id = ? AND vp.kind = 'needed' AND vp.part_order_id IS NULL ORDER BY v.date, v.start_time, vp.position`,
-    )
-    .bind(jobId)
-    .all<{ id: string; part_number: string; description: string; quantity: number }>();
-  return results.map((n) => ({ id: n.id, partNumber: n.part_number, description: n.description, quantity: n.quantity }));
+type NeededPart = { id: string; partNumber: string; description: string; quantity: number };
+
+/** What is ordered and what is still needed, for each Job. */
+async function partsForJobs(db: D1Database, jobIds: string[]): Promise<Map<string, { orders: PartOrder[]; needed: NeededPart[] }>> {
+  const out = new Map(jobIds.map((id) => [id, { orders: [] as PartOrder[], needed: [] as NeededPart[] }]));
+  const [orders, needed] = await selectByIds<[OrderRow[], { id: string; job_id: string; part_number: string; description: string; quantity: number }[]]>(
+    db,
+    jobIds,
+    `SELECT ${ORDER_COLUMNS} FROM part_order WHERE job_id IN (:ids) ORDER BY created_at, rowid`,
+    `SELECT vp.id, v.job_id, vp.part_number, vp.description, vp.quantity FROM visit_part vp JOIN visit v ON v.id = vp.visit_id
+     WHERE v.job_id IN (:ids) AND vp.kind = 'needed' AND vp.part_order_id IS NULL ORDER BY v.date, v.start_time, vp.position`,
+  );
+  for (const o of orders) out.get(o.job_id)!.orders.push(toOrder(o));
+  for (const n of needed) out.get(n.job_id)!.needed.push({ id: n.id, partNumber: n.part_number, description: n.description, quantity: n.quantity });
+  return out;
 }
 
-async function ordersFor(db: D1Database, jobId: string): Promise<PartOrder[]> {
-  const { results } = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM part_order WHERE job_id = ? ORDER BY created_at, rowid`).bind(jobId).all<OrderRow>();
-  return results.map(toOrder);
-}
+const neededParts = async (db: D1Database, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.needed;
+const ordersFor = async (db: D1Database, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.orders;
 
 const allIn = (orders: PartOrder[]) => orders.length > 0 && orders.every((o) => o.arrivedAt !== null);
 
@@ -115,8 +120,8 @@ export function jobPartRoutes() {
       statusChanged = (await transitionJob(c, jobId, "Awaiting parts", { note: `Parts ordered from ${supplier}` })).ok;
     }
 
-    const { results } = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM part_order WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY rowid`).bind(...ids).all<OrderRow>();
-    return c.json({ orders: results.map(toOrder), statusChanged }, 201);
+    const [orders] = await selectByIds<[OrderRow[]]>(db, ids, `SELECT ${ORDER_COLUMNS} FROM part_order WHERE id IN (:ids) ORDER BY rowid`);
+    return c.json({ orders: orders.map(toOrder), statusChanged }, 201);
   });
 
   return r;
@@ -183,9 +188,10 @@ export function partRoutes() {
       )
       .all<{ id: string; number: number; service_suburb: string; appliance_type: string; customer_name: string }>();
 
+    const parts = await partsForJobs(db, jobs.map((j) => j.id));
     const rows = [];
     for (const j of jobs) {
-      const orders = await ordersFor(db, j.id);
+      const { orders, needed } = parts.get(j.id)!;
       const outstanding = orders
         .filter((o) => o.arrivedAt === null)
         .map((o) => ({
@@ -205,7 +211,7 @@ export function partRoutes() {
         earliestExpected: dates[0] ?? null,
         overdue: outstanding.some((o) => o.overdue),
         outstanding,
-        needed: await neededParts(db, j.id),
+        needed,
       });
     }
     rows.sort(

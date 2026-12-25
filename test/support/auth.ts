@@ -54,5 +54,5 @@ export function harness() {
   /** Runs the Worker's scheduled jobs as the given cron would. */
   const scheduled = (cron: string) => runScheduled(cron, { ...env, SETUP_TOKEN }, deps);
 
-  return { deps, call, callRaw, signIn, setupOwner, lastCodeSentTo, scheduled };
+  return { app, deps, call, callRaw, signIn, setupOwner, lastCodeSentTo, scheduled };
 }

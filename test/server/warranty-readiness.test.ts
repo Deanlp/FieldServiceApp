@@ -1,25 +1,25 @@
 import { describe, expect, it } from "vitest";
 import { harness } from "../support/auth";
 
-const here = { lat: -34.0541, lng: 18.4213, accuracyMeters: 12 };
+const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 
 /** The test clock starts at 2026-11-02 10:00 in Cape Town. */
 async function setup() {
   const h = harness();
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
-  const tech = (await call("POST", "/api/users", { name: "Sipho", email: "sipho@example.co.za", role: "technician" })).body;
-  const techCookie = await h.signIn("sipho@example.co.za");
-  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Carin Brown", phones: ["082 123 4567"] })).body.contact;
+  const tech = (await call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" })).body;
+  const techCookie = await h.signIn("techone@example.co.za");
+  const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
 
   const newJob = async (overrides: Record<string, unknown> = {}) =>
     (
       await call("POST", "/api/jobs", {
         customerId: customer.id,
-        serviceAddress: { line: "12 Oak Road", suburb: "Bergvliet" },
+        serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         leadChannel: "Repeat",
         warranty: true,
-        partnerReference: "636522",
+        partnerReference: "000052",
         appliance: { type: "Oven", brand: "SMEG", serialNumber: "abc123", purchaseDate: "2025-06-01" },
         reportedFault: "Not heating",
         ...overrides,
@@ -85,7 +85,7 @@ describe("warranty details on a Job", () => {
   it("saves a serial number in capitals and a purchase date added later", async () => {
     const { newJob, update } = await setup();
     const job = await newJob({ appliance: { type: "Oven" } });
-    expect((await update(job.id, { serialNumber: " 21934 0012 ", purchaseDate: "2025-01-31" })).body).toMatchObject({ serialNumber: "21934 0012", purchaseDate: "2025-01-31" });
+    expect((await update(job.id, { serialNumber: " SN000 0012 ", purchaseDate: "2025-01-31" })).body).toMatchObject({ serialNumber: "SN000 0012", purchaseDate: "2025-01-31" });
   });
 
   it("rejects bad values", async () => {
@@ -151,8 +151,8 @@ describe("countdowns", () => {
   it("ignore Visits not finished yet", async () => {
     const { call, newJob, warranty } = await setup();
     const job = await newJob();
-    const sipho = (await call("GET", "/api/technicians")).body[0];
-    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: sipho.id, date: "2026-10-20", startTime: "08:00" });
+    const techOne = (await call("GET", "/api/technicians")).body[0];
+    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.id, date: "2026-10-20", startTime: "08:00" });
     expect((await warranty(job.id)).body).toMatchObject({ interventionDate: null, countdowns: { claimDeadline: null } });
   });
 
@@ -191,7 +191,7 @@ describe("the Office overview", () => {
   async function scenario() {
     const s = await setup();
     // Ready and claimable, apart from travel km (not built yet): blocked only by "Missing km".
-    const a = await s.newJob({ partnerReference: "636001" });
+    const a = await s.newJob({ partnerReference: "000011" });
     await s.finishVisit(a.id, "2026-10-28");
     await s.update(a.id, { sscClosedConfirmed: true, sparesReturned: true });
     await s.move(a.id, "Ready to claim");
@@ -200,7 +200,7 @@ describe("the Office overview", () => {
     await s.finishVisit(b.id, "2026-09-08"); // claim deadline 2026-11-07: 5 days left
     await s.move(b.id, "Ready to claim");
     // Not ready to claim yet: not on the list, but its exchange unit is overdue.
-    const c = await s.newJob({ partnerReference: "636003" });
+    const c = await s.newJob({ partnerReference: "000013" });
     await s.finishVisit(c.id, "2026-10-15"); // exchange due 2026-10-29
     await s.update(c.id, { exchange: true });
     // A Private Job never appears.

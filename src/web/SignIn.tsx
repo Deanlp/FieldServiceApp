@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, type User } from "./api";
 
+const TOO_MANY = "Too many tries from this connection. Wait an hour, then try again.";
+
 export function SignIn({ onSignedIn }: { onSignedIn: (user: User) => void }) {
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
@@ -15,8 +17,8 @@ export function SignIn({ onSignedIn }: { onSignedIn: (user: User) => void }) {
     try {
       await api("POST", "/auth/request-code", { email });
       setStep("code");
-    } catch {
-      setMessage("Couldn't send a code. Check your connection and try again.");
+    } catch (err) {
+      setMessage(err instanceof ApiError && err.status === 429 ? TOO_MANY : "Couldn't send a code. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -32,7 +34,9 @@ export function SignIn({ onSignedIn }: { onSignedIn: (user: User) => void }) {
       setMessage(
         err instanceof ApiError && err.status === 401
           ? "That code didn't work. It may be wrong or older than 10 minutes."
-          : "Couldn't sign in. Check your connection and try again.",
+          : err instanceof ApiError && err.status === 429
+            ? TOO_MANY
+            : "Couldn't sign in. Check your connection and try again.",
       );
     } finally {
       setBusy(false);
