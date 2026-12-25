@@ -1,6 +1,6 @@
 # Happy Home Field Service
 
-Job-management app for Happy Home Appliance Repairs (Pty) Ltd. See `GLOSSARY.md` for the domain language, `docs/adr/` for architecture decisions, and the v1 spec in GitHub issue #1.
+Job-management app for Happy Home Appliance Repairs (Pty) Ltd. See `GLOSSARY.md` for the domain language, `docs/adr/` for architecture decisions, the plan in GitHub issue #29, and `docs/design/screens/` for the agreed screens (open `index.html` in a browser; everything in them is made up).
 
 It is a TypeScript web app, installable to a phone's home screen, running on Cloudflare: Workers (API), D1 (database) and R2 (photos). See ADR 0004.
 
@@ -12,6 +12,21 @@ It is a TypeScript web app, installable to a phone's home screen, running on Clo
 - `migrations/`: D1 database migrations, applied in order.
 - `test/server/`: **Seam 1** tests. Real requests against the API, running in the Workers runtime with a real local D1 database. Outside systems are recording fakes (`test/support/fakes.ts`).
 - `test/modules/`: **Seam 2** tests. Pure domain modules such as the Warranty Claim builder, run in plain Node.
+
+## Parts that are switched off
+
+These parts are built but left out of the agreed first version. They are switched off in one place, `src/domain/features.ts`:
+
+| Switch | What it hides |
+|---|---|
+| `liveMap` | The Live map, and asking a phone for its location |
+| `warranty` | The Warranty screen and the warranty section on a job |
+| `travelKm` | Travel km on visits and jobs, and the Settings screen with the base address |
+| `stats` | The Stats screen and its downloads |
+| `itemSearch` | Searching the Zoho Books item list for parts, and the nightly copy of that list |
+| `contactPush` | Sending contacts to Bigin and Zoho Books |
+
+While a part is off, its screens don't show, its API routes answer 404 and its background work doesn't run. Its tables and its tests stay. To bring one back, set its switch to `true`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy. A test of a part that is off switches it on for itself: `harness({ stats: true })`.
 
 ## Run locally
 
@@ -75,9 +90,11 @@ You need Node 22 and Git. After `npm install`:
 4. `npm run deploy`
 5. `npx wrangler secret put SETUP_TOKEN`, then `RESEND_API_KEY`, then `MAIL_FROM`.
 
-### Connect Zoho Books
+### Connect Zoho Books (not needed now)
 
-Until this is done the app works, but Contacts can't be sent to Zoho Books and the parts list stays empty (Technicians can still type parts in). Background: `docs/research/zoho-books-api.md`.
+Only for `itemSearch` and `contactPush`, which are switched off. #56 connects the app to Zoho Books again, and then only to read, so it needs a smaller scope than the one below.
+
+With those parts switched on, until this is done the app works, but Contacts can't be sent to Zoho Books and the parts list stays empty (Technicians can still type parts in). Background: `docs/research/zoho-books-api.md`.
 
 1. **Find your data centre.** Sign in to Zoho Books and look at the address bar: `books.zoho.com` means accounts server `https://accounts.zoho.com`; `books.zoho.eu` means `https://accounts.zoho.eu`. Also note the **Organization ID** (Settings → Organization Profile, or Manage Organizations).
 2. **Create a Self Client.** Go to the API console on the same data centre (`api-console.zoho.com` or `api-console.zoho.eu`), choose **Self Client**, and copy the **Client ID** and **Client Secret**.
@@ -103,9 +120,11 @@ Until this is done the app works, but Contacts can't be sent to Zoho Books and t
 
 **How it behaves.** A Contact goes to Zoho Books only when a Quote or invoice needs it, or when the Office taps **Send to Zoho Books now** (ADR 0005). The first time, the app links to an existing Zoho contact with the same phone number or email instead of creating a duplicate. After that, every edit in the app is pushed to Zoho straight after saving, overwriting changes made there. A failed push is shown on the Contact and retried automatically (after 5 min, 15 min, 1 h, 3 h, 12 h and 24 h); if Zoho rejected the details, it waits for the Office to tap **Retry now**. The parts list is copied from Zoho Books every night at 03:00 and on **Update now**. Its prices are never shown to Technicians.
 
-### Connect Bigin
+### Connect Bigin (not needed now)
 
-Every new or edited Contact is pushed one way to Bigin, so Bigin stays useful for leads and marketing (ADR 0005). Until this is done, each Contact shows "Bigin is not connected yet". Background: `docs/research/bigin-api.md`.
+Only for `contactPush`, which is switched off (ADR 0006). #38 connects the app to Bigin to read from it, with a scope of its own. Don't use the steps below for that.
+
+Every new or edited Contact is pushed one way to Bigin, as ADR 0005 first had it. Until this is done, each Contact shows "Bigin is not connected yet". Background: `docs/research/bigin-api.md`.
 
 1. **Turn off Zoho's own Bigin ↔ Books contact sync**, if it is on (in Bigin's settings, under the Zoho Books integration). Pausing or disabling its Contacts and Companies sync leaves existing Books records alone. Otherwise Bigin edits and deletions flow into the ledger behind the app's back.
 2. **Add the matching field in Bigin.** In Bigin's settings, where modules and fields are customised, add a single-line field named exactly **App Contact ID** to **Contacts** and to **Companies**, and tick **Do not allow duplicate values** on both. Check its API name is `App_Contact_ID` (it is shown when you edit the field).
@@ -125,7 +144,9 @@ Every new or edited Contact is pushed one way to Bigin, so Bigin stays useful fo
 
 **How it behaves.** The push runs straight after saving, so saving never waits for Bigin. The first time, the app links to an existing Bigin record with the same phone number (or, for a person, email) instead of creating a duplicate; after that it updates that record, overwriting edits made in Bigin. Nothing is read back. Only name, phone numbers, email and suburb are sent. Failures show on the Contact and are retried like Zoho Books pushes. Contacts saved before Bigin was connected are not sent until they are next edited or the Office taps **Retry now**; the launch import (issue #27) sends the rest.
 
-### Connect Geoapify (travel km)
+### Connect Geoapify (not needed now)
+
+Only for `travelKm`, which is switched off.
 
 Each Visit's travel km (the driving round trip from the base address to the service address and back) is worked out by Geoapify and stored on the Visit for the SMEG Warranty Claim. Until this is done, Visits show "km missing" and the Office or Technician types the km in. Background and why Geoapify: `docs/research/maps-distance-provider.md`.
 
