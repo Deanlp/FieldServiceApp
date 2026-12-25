@@ -13,7 +13,8 @@ import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
 import { photoRoutes } from "./photos";
 import { statsRoutes } from "./stats";
-import { settingsRoutes } from "./travel";
+import { partnerRoutes, settingsRoutes } from "./settings";
+import { baseAddressRoutes } from "./travel";
 import { userRoutes } from "./users";
 import { jobVisitRoutes, visitRoutes } from "./visits";
 import { jobWarrantyRoutes, warrantyRoutes } from "./warranty";
@@ -31,8 +32,7 @@ export type AppContext = { Bindings: Env; Variables: { deps: Deps; user: User; d
 const FEATURE_ROUTES: Record<keyof Features, string[]> = {
   liveMap: ["/live", "/my/visits/:id/position"],
   warranty: ["/warranty/*", "/jobs/:id/warranty"],
-  // Settings holds only the base address so far. When it holds more (#35), hide just that part of it.
-  travelKm: ["/settings/*", "/visits/:id/km"],
+  travelKm: ["/settings/base-address", "/visits/:id/km"],
   stats: ["/stats/*"],
   itemSearch: ["/items/*"],
   contactPush: ["/contacts/:id/sync/*"],
@@ -76,6 +76,8 @@ export function createApp(deps: Deps) {
   app.route("/photos", photoRoutes());
   app.route("/stats", statsRoutes());
   app.route("/contacts", contactRoutes());
+  app.route("/partners", partnerRoutes());
+  app.route("/settings/base-address", baseAddressRoutes());
   app.route("/settings", settingsRoutes());
   app.route("/warranty", warrantyRoutes());
   app.route("/jobs", jobWarrantyRoutes());

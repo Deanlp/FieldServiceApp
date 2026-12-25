@@ -17,8 +17,8 @@ async function setup() {
       await call("POST", "/api/jobs", {
         customerId: customer.id,
         serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
-        leadChannel: "Repeat",
         warranty: true,
+        partnerId: "smeg",
         partnerReference: "000052",
         appliance: { type: "Oven", brand: "SMEG", serialNumber: "abc123", purchaseDate: "2025-06-01" },
         reportedFault: "Not heating",

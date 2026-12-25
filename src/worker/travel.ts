@@ -166,7 +166,7 @@ export async function retryDueKm(db: BusinessDb, distance: Distance, now: number
 }
 
 /** Settings (Office): the base address every trip starts and ends at. */
-export function settingsRoutes() {
+export function baseAddressRoutes() {
   const r = new Hono<AppContext>();
   r.use(requireRole("office"));
 

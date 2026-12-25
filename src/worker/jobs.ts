@@ -21,9 +21,11 @@ export interface Job {
   status: string;
   customer: ContactSummary;
   payer: ContactSummary;
-  partner: ContactSummary | null;
+  /** Null when the Job came direct. */
+  partner: { id: string; name: string; showsReleaseForm: boolean; joinsSmegClaim: boolean } | null;
   serviceAddress: { line: string; suburb: string };
-  leadChannel: LeadChannel;
+  /** No longer asked on screen. */
+  leadChannel: LeadChannel | null;
   partnerReference: string | null;
   payerReference: string | null;
   warranty: boolean;
@@ -75,7 +77,7 @@ export function isoDate(v: unknown): string | null {
 }
 
 const JOB_SELECT = `
-  SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name,
+  SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name, pt.shows_release_form, pt.joins_smeg_claim,
     EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed,
     (EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id) AND NOT EXISTS (SELECT 1 FROM part_order o WHERE o.job_id = j.id AND o.arrived_at IS NULL)) AS parts_in,
     (SELECT COALESCE(SUM(round_trip_km), 0) FROM visit WHERE job_id = j.id) AS travel_km,
@@ -83,18 +85,18 @@ const JOB_SELECT = `
   FROM job j
   JOIN contact cu ON cu.id = j.customer_id
   JOIN contact pa ON pa.id = j.payer_id
-  LEFT JOIN contact pt ON pt.id = j.partner_id`;
+  LEFT JOIN partner pt ON pt.id = j.partner_id`;
 
 /** The columns that `toState` reads. */
-const STATE_COLUMNS = "status, warranty, fee_before_visit, fee_paid_at, in_workshop, outcome";
-type StateRow = { status: JobStatus; warranty: number; fee_before_visit: number; fee_paid_at: number | null; in_workshop: number; outcome: ClosingReason | null };
+const STATE_COLUMNS = "j.status, j.warranty, pt.joins_smeg_claim, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome";
+type StateRow = { status: JobStatus; warranty: number; joins_smeg_claim: number | null; fee_before_visit: number; fee_paid_at: number | null; in_workshop: number; outcome: ClosingReason | null };
 const toState = (r: StateRow): JobState => ({
-  status: r.status, warranty: r.warranty === 1, feeBeforeVisit: r.fee_before_visit === 1, feePaid: r.fee_paid_at !== null, inWorkshop: r.in_workshop === 1, reason: r.outcome,
+  status: r.status, joinsClaim: r.warranty === 1 && r.joins_smeg_claim === 1, feeBeforeVisit: r.fee_before_visit === 1, feePaid: r.fee_paid_at !== null, inWorkshop: r.in_workshop === 1, reason: r.outcome,
 });
 
 type JobRow = Record<string, unknown> & StateRow & {
   id: string; number: number; customer_id: string; customer_name: string; payer_id: string; payer_name: string;
-  partner_id: string | null; partner_name: string | null; service_line: string; service_suburb: string; lead_channel: LeadChannel;
+  partner_id: string | null; partner_name: string | null; shows_release_form: number | null; service_line: string; service_suburb: string; lead_channel: LeadChannel | null;
   partner_reference: string | null; payer_reference: string | null; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
   closed_on: string | null; parts_needed: number; parts_in: number; travel_km: number; visits_missing_km: number; created_at: number;
@@ -106,7 +108,7 @@ const toJob = (r: JobRow): Job => ({
   status: r.status,
   customer: { id: r.customer_id, name: r.customer_name },
   payer: { id: r.payer_id, name: r.payer_name },
-  partner: r.partner_id ? { id: r.partner_id, name: r.partner_name ?? "" } : null,
+  partner: r.partner_id ? { id: r.partner_id, name: r.partner_name ?? "", showsReleaseForm: r.shows_release_form === 1, joinsSmegClaim: r.joins_smeg_claim === 1 } : null,
   serviceAddress: { line: r.service_line, suburb: r.service_suburb },
   leadChannel: r.lead_channel,
   partnerReference: r.partner_reference,
@@ -141,18 +143,16 @@ export function jobRoutes() {
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
 
     const contactExists = async (id: unknown) =>
-      typeof id === "string" ? await db.prepare("SELECT id, is_partner FROM contact WHERE id = ? AND business_id = :business").bind(id).first<{ id: string; is_partner: number }>() : null;
+      typeof id === "string" ? await db.prepare("SELECT id FROM contact WHERE id = ? AND business_id = :business").bind(id).first<{ id: string }>() : null;
 
     const customer = (await contactExists(b.customerId)) ?? fail("customer_not_found");
     const payer = b.payerId ? ((await contactExists(b.payerId)) ?? fail("payer_not_found")) : customer;
 
-    const leadChannel = LEAD_CHANNELS.includes(b.leadChannel) ? (b.leadChannel as LeadChannel) : fail("lead_channel_required");
-    let partnerId: string | null = null;
-    if (leadChannel === "Partner") {
-      const partner = await contactExists(b.partnerId);
-      if (!partner || partner.is_partner !== 1) fail("partner_required");
-      partnerId = partner!.id;
-    }
+    const leadChannel = b.leadChannel == null ? null : LEAD_CHANNELS.includes(b.leadChannel) ? (b.leadChannel as LeadChannel) : fail("unknown_lead_channel");
+    const partner = b.partnerId
+      ? ((await db.prepare("SELECT id FROM partner WHERE id = ? AND active = 1 AND business_id = :business").bind(String(b.partnerId)).first<{ id: string }>()) ?? fail("partner_not_available"))
+      : null;
+    const partnerId = partner?.id ?? null;
 
     const line = text(b.serviceAddress?.line) ?? "";
     const suburb = text(b.serviceAddress?.suburb) ?? "";
@@ -169,6 +169,8 @@ export function jobRoutes() {
     const purchaseDate = isoDate(a.purchaseDate);
 
     const warranty = b.warranty === true;
+    // The partner's rule decides whether it joins the monthly claim, so without one it would never be claimed.
+    if (warranty && !partnerId) fail("warranty_partner_required");
     // Unless told otherwise, the client pays first: a partner job or a Warranty Job is booked straight away.
     const feeBeforeVisit = typeof b.feeBeforeVisit === "boolean" ? b.feeBeforeVisit : !warranty && partnerId === null;
 
@@ -205,7 +207,7 @@ export function jobRoutes() {
     }
     if (open) where.push("j.status != 'Closed'");
     const { results } = await c.var.db.prepare(
-      `SELECT j.id, j.number, j.status, j.warranty, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name,
+      `SELECT j.id, j.number, j.status, j.warranty, NULL AS joins_smeg_claim, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome, j.appliance_type, j.reported_fault, j.service_suburb, j.created_at, cu.name AS customer_name,
               EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) AS parts_needed
        FROM job j JOIN contact cu ON cu.id = j.customer_id
        WHERE ${where.join(" AND ")} ORDER BY j.number DESC LIMIT 200`,
@@ -290,11 +292,11 @@ export function jobRoutes() {
 export async function jobsForContact(db: BusinessDb, contactId: string) {
   const { results } = await db
     .prepare(
-      `SELECT id, number, status, created_at, appliance_type, reported_fault, customer_id, payer_id, partner_id FROM job
-       WHERE business_id = :business AND (customer_id = ?1 OR payer_id = ?1 OR partner_id = ?1) ORDER BY number DESC LIMIT 100`,
+      `SELECT id, number, status, created_at, appliance_type, reported_fault, customer_id, payer_id FROM job
+       WHERE business_id = :business AND (customer_id = ?1 OR payer_id = ?1) ORDER BY number DESC LIMIT 100`,
     )
     .bind(contactId)
-    .all<{ id: string; number: number; status: string; created_at: number; appliance_type: string; reported_fault: string; customer_id: string; payer_id: string; partner_id: string | null }>();
+    .all<{ id: string; number: number; status: string; created_at: number; appliance_type: string; reported_fault: string; customer_id: string; payer_id: string }>();
   return results.map((j) => ({
     id: j.id,
     number: j.number,
@@ -302,7 +304,7 @@ export async function jobsForContact(db: BusinessDb, contactId: string) {
     createdAt: j.created_at,
     applianceType: j.appliance_type,
     reportedFault: j.reported_fault,
-    roles: [j.customer_id === contactId && "Customer", j.payer_id === contactId && "Payer", j.partner_id === contactId && "Partner"].filter(
+    roles: [j.customer_id === contactId && "Customer", j.payer_id === contactId && "Payer"].filter(
       (x): x is string => Boolean(x),
     ),
   }));
@@ -363,7 +365,7 @@ function describeEvent(event: JobEvent): string | null {
 export async function applyJobEvent(c: Ctx, id: string, event: JobEvent, note: string | null = null, tries = 3): Promise<EventOutcome> {
   const db = c.var.db;
   const row = await db
-    .prepare(`SELECT ${STATE_COLUMNS}, closed_on, serial_number, purchase_date FROM job WHERE id = ? AND business_id = :business`)
+    .prepare(`SELECT ${STATE_COLUMNS}, j.closed_on, j.serial_number, j.purchase_date FROM job j LEFT JOIN partner pt ON pt.id = j.partner_id WHERE j.id = ? AND j.business_id = :business`)
     .bind(id)
     .first<StateRow & { closed_on: string | null; serial_number: string | null; purchase_date: string | null }>();
   if (!row) return { ok: false, error: "not_found" };

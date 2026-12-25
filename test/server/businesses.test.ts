@@ -23,14 +23,16 @@ async function fill(h: Harness, owner: string, word: string) {
     return res.body;
   };
   const low = word.toLowerCase();
-  await call("PUT", "/settings", { baseAddress: `1 ${word} Street` });
+  await call("PUT", "/settings/base-address", { baseAddress: `1 ${word} Street` });
   await call("POST", "/picklists/fault-category", { value: `${word} fault` });
   const tech = await call("POST", "/users", { name: `${word} Tech`, email: `tech@${low}.example`, role: "technician" });
   const techCookie = await h.signIn(`tech@${low}.example`);
   const { contact } = await call("POST", "/contacts", { kind: "person", name: `${word} Person`, phones: ["082 123 4567"], email: "same@home.example", addresses: [{ line: `2 ${word} Lane`, suburb: "Milkwood" }] });
-  const { contact: partner } = await call("POST", "/contacts", { kind: "organisation", name: `${word} Partner`, phones: ["021 555 0100"], isPartner: true });
+  await call("PATCH", "/settings", { messageName: `${word} name`, fee: "123", coverPeriod: `${word} period` });
+  await call("PUT", "/settings/messages/quote", { text: `${word} wording` });
+  const partner = (await call("POST", "/settings/partners", { name: `${word} Partner`, joinsSmegClaim: true })).partners.at(-1);
   const newJob = () => call("POST", "/jobs", {
-    customerId: contact.id, partnerId: partner.id, leadChannel: "Partner", warranty: true, serviceAddress: { line: `2 ${word} Lane`, suburb: "Milkwood" },
+    customerId: contact.id, partnerId: partner.id, warranty: true, serviceAddress: { line: `2 ${word} Lane`, suburb: "Milkwood" },
     appliance: { type: "Oven", brand: "SMEG", serialNumber: `${word}-1`, purchaseDate: "2026-01-01" }, reportedFault: `${word} oven is cold`,
   });
   const job = await newJob();
@@ -107,6 +109,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "PATCH /visits/:id": (id) => ["office", `/visits/${id.planned}`, { startTime: "15:00" }],
   "PATCH /visits/:id/km": (id) => ["office", `/visits/${id.done}/km`, { roundTripKm: 5 }],
   "POST /users/:id/deactivate": (id) => ["office", `/users/${id.tech}/deactivate`],
+  "PATCH /settings/partners/:id": (id) => ["office", `/settings/partners/${id.partner}`, { name: "Changed" }],
   "GET /photos/:id": (id) => ["office", `/photos/${id.photo}`],
   "GET /my/visits/:id": (id) => ["technician", `/my/visits/${id.planned}`],
   "POST /my/visits/:id/status": (id) => ["technician", `/my/visits/${id.planned}/status`, { to: "On my way" }],
@@ -119,14 +122,16 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
 
 /** Routes that answer with a list, a search or a sum: they hold the business's own records and none of the other's. */
 const LISTS: Record<string, [who: Who, path: string][]> = {
-  "GET /contacts": [["office", "/contacts?q=082"], ["office", "/contacts?q=same@home"], ["office", "/contacts?q=Person"], ["office", "/contacts?partners=true"]],
+  "GET /contacts": [["office", "/contacts?q=082"], ["office", "/contacts?q=same@home"], ["office", "/contacts?q=Person"]],
   "GET /jobs": [["office", "/jobs"], ["office", "/jobs?open=true"], ["office", "/jobs?status=Waiting%20for%20parts"]],
   "GET /parts/awaiting": [["office", "/parts/awaiting"]],
   "GET /schedule": [["office", `/schedule?from=${TODAY}&to=${TODAY}`]],
   "GET /technicians": [["office", "/technicians"]],
   "GET /users": [["office", "/users"]],
   "GET /picklists": [["office", "/picklists"]],
+  "GET /partners": [["office", "/partners"]],
   "GET /settings": [["office", "/settings"]],
+  "GET /settings/base-address": [["office", "/settings/base-address"]],
   "GET /live": [["office", "/live"]],
   "GET /warranty": [["office", "/warranty"]],
   "GET /stats": [["office", `/stats?from=${TODAY}&to=${TODAY}`]],
@@ -138,7 +143,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
 /** Checked in a test of their own below, or with nothing of a business in them. */
 const OTHERWISE = [
   "GET /health", "GET /me", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
-  "POST /contacts", "POST /jobs", "POST /users", "POST /picklists/:list", "PUT /settings", "GET /items", "GET /items/status", "POST /items/refresh",
+  "POST /contacts", "POST /jobs", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
 ];
 
 describe("two businesses in one app", () => {
@@ -200,11 +205,11 @@ describe("two businesses in one app", () => {
 
   it("can't link a new record to one of the other's", async () => {
     const { h, first, second } = await setup();
-    const job = { customerId: first.ids.contact, leadChannel: "Repeat", serviceAddress: { line: "1", suburb: "" }, appliance: { type: "Oven" }, reportedFault: "x", warranty: false };
+    const job = { customerId: first.ids.contact, serviceAddress: { line: "1", suburb: "" }, appliance: { type: "Oven" }, reportedFault: "x", warranty: false };
     const post = async (path: string, body: object) => (await h.call("POST", `/api${path}`, body, first.owner)).body.error;
     expect(await post("/jobs", { ...job, customerId: second.ids.contact })).toBe("customer_not_found");
     expect(await post("/jobs", { ...job, payerId: second.ids.contact })).toBe("payer_not_found");
-    expect(await post("/jobs", { ...job, leadChannel: "Partner", partnerId: second.ids.partner })).toBe("partner_required");
+    expect(await post("/jobs", { ...job, partnerId: second.ids.partner })).toBe("partner_not_available");
     expect(await post("/jobs", { ...job, faultCategory: "Second fault" })).toBe("unknown_fault_category");
     expect(await post(`/jobs/${first.ids.job}/visits`, { technicianId: second.ids.tech, date: TODAY, startTime: "16:00" })).toBe("technician_required");
     expect(await post(`/jobs/${first.ids.job}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1, visitPartId: second.ids.needed }] })).toBe("unknown_needed_part");
@@ -255,7 +260,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "contact", "job", "ledger_item", "part_order", "picklist_item", "visit", "visit_part", "visit_photo"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "contact", "job", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_part", "visit_photo"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
@@ -265,6 +270,7 @@ describe("the database itself", () => {
     const { first, second } = await setup();
     const link = (sql: string, ...values: unknown[]) => expect(env.DB.prepare(sql).bind(...values).run()).rejects.toThrow(/FOREIGN KEY/);
     await link("UPDATE job SET payer_id = ? WHERE id = ?", second.ids.contact, first.ids.job);
+    await link("UPDATE job SET partner_id = ? WHERE id = ?", second.ids.partner, first.ids.job);
     await link("UPDATE visit SET technician_id = ? WHERE id = ?", second.ids.tech, first.ids.planned);
     await link("UPDATE visit SET job_id = ? WHERE id = ?", second.ids.job, first.ids.planned);
     await link("UPDATE part_order SET job_id = ? WHERE id = ?", second.ids.job, first.ids.order);

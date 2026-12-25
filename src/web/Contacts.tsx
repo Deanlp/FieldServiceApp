@@ -14,7 +14,6 @@ export interface Contact {
   phones: string[];
   email: string | null;
   addresses: Address[];
-  isPartner: boolean;
 }
 export interface SyncStatus {
   status: "pending" | "ok" | "failed";
@@ -62,7 +61,7 @@ export function Contacts() {
   if (view.mode === "new")
     return (
       <ContactForm
-        initial={{ kind: "person", name: "", phones: [view.phone], email: null, addresses: [{ line: "", suburb: "" }], isPartner: false }}
+        initial={{ kind: "person", name: "", phones: [view.phone], email: null, addresses: [{ line: "", suburb: "" }] }}
         onCancel={() => setView({ mode: "search" })}
         onSaved={(c, warnings) => setView({ mode: "show", id: c.id, warnings })}
       />
@@ -108,7 +107,6 @@ function ContactSearch({ onOpen, onNew }: { onOpen: (id: string) => void; onNew:
           <li key={c.id} className="clickable" onClick={() => onOpen(c.id)}>
             <div>
               <strong>{c.name}</strong>
-              {c.isPartner && <span className="tag">Partner</span>}
               <div className="muted small">
                 {c.phones.map(displayPhone).join(" · ")}
                 {c.addresses[0]?.suburb ? ` · ${c.addresses[0].suburb}` : ""}
@@ -169,7 +167,7 @@ function ContactView({
       <WarningList warnings={shownWarnings} onOpen={onOpen} />
       <div className="card stack">
         <h2>
-          {contact.name} {contact.isPartner && <span className="tag">Partner</span>}
+          {contact.name}
         </h2>
         <p className="muted small">{contact.kind === "person" ? "Person" : "Organisation"}</p>
         {contact.phones.map((p) => (
@@ -290,7 +288,6 @@ function ContactForm({
   const [email, setEmail] = useState(initial.email ?? "");
   const [line, setLine] = useState(initial.addresses[0]?.line ?? "");
   const [suburb, setSuburb] = useState(initial.addresses[0]?.suburb ?? "");
-  const [isPartner, setIsPartner] = useState(initial.isPartner);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -304,7 +301,6 @@ function ContactForm({
       phones: phones.filter((p) => p.trim()),
       email: email || null,
       addresses: [{ line, suburb }, ...initial.addresses.slice(1)],
-      isPartner: kind === "organisation" && isPartner,
     };
     try {
       const res = initial.id
@@ -357,12 +353,6 @@ function ContactForm({
         Suburb
         <input value={suburb} onChange={(e) => setSuburb(e.target.value)} />
       </label>
-      {kind === "organisation" && (
-        <label className="checkbox">
-          <input type="checkbox" checked={isPartner} onChange={(e) => setIsPartner(e.target.checked)} />
-          This organisation is a Partner (sends us leads)
-        </label>
-      )}
       {error && <p className="error" role="alert">{error}</p>}
       <div className="row">
         <button type="button" className="secondary" onClick={onCancel}>Cancel</button>

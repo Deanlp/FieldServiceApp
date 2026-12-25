@@ -15,7 +15,8 @@ export type VisitResult = (typeof VISIT_RESULTS)[number];
 /** Everything about a Job that its status depends on. */
 export interface JobState {
   status: JobStatus;
-  warranty: boolean;
+  /** A Warranty Job of a Partner whose finished Jobs wait for the monthly claim. */
+  joinsClaim: boolean;
   feeBeforeVisit: boolean;
   feePaid: boolean;
   inWorkshop: boolean;
@@ -109,7 +110,7 @@ export function applyEvent(job: JobState, event: JobEvent): EventResult {
       if (status !== "To check") return refuse;
       const reason = event.reason ?? job.reason;
       if (!isReason(reason)) return { ok: false, error: "reason_required" };
-      return job.warranty ? to("To submit to SMEG", { reason, inWorkshop: false }) : close(reason);
+      return job.joinsClaim ? to("To submit to SMEG", { reason, inWorkshop: false }) : close(reason);
     }
     case "claimed":
       return status === "To submit to SMEG" ? close(job.reason ?? "Repaired") : refuse;

@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { businessDb, FIRST_BUSINESS } from "../../src/worker/business";
 import { selectByIds } from "../../src/worker/by-ids";
+import { loadContacts } from "../../src/worker/contacts";
 import { itemsById } from "../../src/worker/ledger";
 import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
@@ -16,7 +17,7 @@ async function setup(features: Partial<Features> = {}) {
   const cookie = await h.setupOwner();
   const owner = (await h.call("GET", "/api/me", undefined, cookie)).body.id as string;
   const get = (path: string) => h.call("GET", path, undefined, cookie);
-  await each((i) => env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, is_partner, created_at, updated_at) VALUES (?, 'happy-appliances', 'organisation', ?, 1, 0, 0)").bind(`c${nr(i)}`, `Made-up ${nr(i)}`));
+  await each((i) => env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES (?, 'happy-appliances', 'organisation', ?, 0, 0)").bind(`c${nr(i)}`, `Made-up ${nr(i)}`));
   await each((i) => env.DB.prepare("INSERT INTO contact_phone (contact_id, position, e164, national) VALUES (?, 0, ?, ?)").bind(`c${nr(i)}`, `+27215550${nr(i)}`, `0215550${nr(i)}`));
   const job = (i: number, status = "Waiting for parts") =>
     env.DB.prepare(
@@ -37,10 +38,9 @@ async function setup(features: Partial<Features> = {}) {
 
 describe(`lists of ${N}`, () => {
   it("contacts, each with its own phone number, in order", async () => {
-    const { get } = await setup();
-    const res = await get("/api/contacts?partners=true");
-    expect(res.status).toBe(200);
-    expect(res.body.map((c: any) => [c.name, c.phones[0]])).toEqual(Array.from({ length: N }, (_, i) => [`Made-up ${nr(i)}`, `+27215550${nr(i)}`]));
+    await setup();
+    const contacts = await loadContacts(db, Array.from({ length: N }, (_, i) => `c${nr(i)}`));
+    expect(contacts.map((c) => [c.name, c.phones[0]])).toEqual(Array.from({ length: N }, (_, i) => [`Made-up ${nr(i)}`, `+27215550${nr(i)}`]));
   });
 
   it("visits on one job, each with its own note", async () => {

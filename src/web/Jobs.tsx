@@ -8,10 +8,18 @@ import { WarrantySection } from "./Warranty";
 import { dayLabel, JobVisits } from "./Schedule";
 import { km } from "./Travel";
 
-export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
 type Picklists = { applianceType: string[]; brand: string[]; faultCategory: string[] };
 type ListKey = keyof Picklists;
 const LIST_ROUTE: Record<ListKey, string> = { applianceType: "appliance-type", brand: "brand", faultCategory: "fault-category" };
+
+export interface Partner {
+  id: string;
+  name: string;
+  /** The jobs of this partner ask for a photo of the signed release form. */
+  showsReleaseForm: boolean;
+  /** Finished warranty jobs of this partner wait for the monthly claim. */
+  joinsSmegClaim: boolean;
+}
 
 export interface Job {
   id: string;
@@ -19,9 +27,8 @@ export interface Job {
   status: string;
   customer: { id: string; name: string };
   payer: { id: string; name: string };
-  partner: { id: string; name: string } | null;
+  partner: Partner | null;
   serviceAddress: { line: string; suburb: string };
-  leadChannel: string;
   partnerReference: string | null;
   payerReference: string | null;
   warranty: boolean;
@@ -77,8 +84,8 @@ export interface ContactJob {
 }
 
 const ERRORS: Record<string, string> = {
-  lead_channel_required: "Choose how the lead came in.",
-  partner_required: "Choose which Partner sent this lead.",
+  partner_not_available: "That partner has been switched off. Choose another one.",
+  warranty_partner_required: "Choose the partner that pays for the warranty.",
   appliance_type_required: "Choose the appliance type.",
   reported_fault_required: "Describe the reported fault.",
   service_address_required: "Enter the service address.",
@@ -116,14 +123,16 @@ function PicklistSelect({
   );
 }
 
+/** Its finished repair waits for the monthly SMEG claim. */
+const joinsClaim = (job: Job) => job.warranty && job.partner?.joinsSmegClaim === true;
+
 export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; onCancel: () => void; onCreated: (job: Job) => void }) {
   const [lists, setLists] = useState<Picklists>({ applianceType: [], brand: [], faultCategory: [] });
-  const [partners, setPartners] = useState<Contact[]>([]);
+  const [partners, setPartners] = useState<Partner[]>([]);
   const [line, setLine] = useState(customer.addresses[0]?.line ?? "");
   const [suburb, setSuburb] = useState(customer.addresses[0]?.suburb ?? "");
   const [type, setType] = useState("");
   const [fault, setFault] = useState("");
-  const [leadChannel, setLeadChannel] = useState("");
   const [partnerId, setPartnerId] = useState("");
   const [partnerReference, setPartnerReference] = useState("");
   const [warranty, setWarranty] = useState(false);
@@ -139,11 +148,11 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const clientPaysFirst = feeFirst ?? (!warranty && leadChannel !== "Partner");
+  const clientPaysFirst = feeFirst ?? (!warranty && !partnerId);
   const loadLists = () => api<Picklists>("GET", "/picklists").then(setLists);
   useEffect(() => {
     loadLists();
-    api<Contact[]>("GET", "/contacts?partners=true").then(setPartners);
+    api<Partner[]>("GET", "/partners").then(setPartners);
   }, []);
 
   async function save(e: FormEvent) {
@@ -155,9 +164,8 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
         customerId: customer.id,
         payerId: payer.id,
         serviceAddress: { line, suburb },
-        leadChannel,
-        partnerId: leadChannel === "Partner" ? partnerId : undefined,
-        partnerReference,
+        partnerId: partnerId || undefined,
+        partnerReference: partnerId ? partnerReference : undefined,
         payerReference,
         warranty,
         feeBeforeVisit: clientPaysFirst,
@@ -191,33 +199,23 @@ export function NewJob({ customer, onCancel, onCreated }: { customer: Contact; o
         Reported fault
         <textarea required rows={2} value={fault} onChange={(e) => setFault(e.target.value)} />
       </label>
-      <fieldset className="stack">
-        <legend>How did the lead come in?</legend>
-        <div className="chips">
-          {LEAD_CHANNELS.map((ch) => (
-            <button type="button" key={ch} className={leadChannel === ch ? "" : "secondary"} onClick={() => setLeadChannel(ch)}>
-              {ch}
-            </button>
-          ))}
-        </div>
-      </fieldset>
-      {leadChannel === "Partner" && (
-        <div className="row">
+      <div className="row">
+        <label>
+          Partner
+          <select required={warranty} value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
+            <option value="">None, came direct</option>
+            {partners.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
+        {partnerId && (
           <label>
-            Partner
-            <select required value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
-              <option value="">Choose…</option>
-              {partners.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
+            Partner number
+            <input value={partnerReference} onChange={(e) => setPartnerReference(e.target.value)} placeholder="Such as the SMEG ticket" />
           </label>
-          <label>
-            Partner reference
-            <input value={partnerReference} onChange={(e) => setPartnerReference(e.target.value)} placeholder="e.g. SMEG ticket no." />
-          </label>
-        </div>
-      )}
+        )}
+      </div>
       <div className="segmented">
         <button type="button" className={warranty ? "secondary" : ""} onClick={() => setWarranty(false)}>Private Job</button>
         <button type="button" className={warranty ? "" : "secondary"} onClick={() => setWarranty(true)}>Warranty Job</button>
@@ -365,9 +363,8 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
           {job.payerReference ? ` · Ref ${job.payerReference}` : ""}
         </p>
         <p>
-          <strong>Lead:</strong> {job.leadChannel}
-          {job.partner && <> · <button className="link inline" onClick={() => onOpenContact(job.partner!.id)}>{job.partner.name}</button></>}
-          {job.partnerReference ? ` · Ref ${job.partnerReference}` : ""}
+          <strong>Partner:</strong> {job.partner ? job.partner.name : "None, came direct"}
+          {job.partnerReference ? ` · Number ${job.partnerReference}` : ""}
         </p>
         {job.feeBeforeVisit && (
           <p>
@@ -472,7 +469,7 @@ function NextStep({ job, error, onSave }: { job: Job; error: string | null; onSa
       : ["It moves on when the Technician saves the visit report.", <>{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
     "To check": job.partsNeeded
       ? ["The Technician needs parts. Send a quote, or order them below if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}{close}</>]
-      : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{job.warranty ? "Checked, to submit to SMEG" : "Checked, close the Job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
+      : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{joinsClaim(job) ? "Checked, to submit to SMEG" : "Checked, close the Job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
     "Waiting for approval": ["The quote is with the client or the partner.", <>{step("approved", "They said yes", true)}<button className="secondary" onClick={() => setForm("declined")}>They said no…</button></>],
     "Waiting for parts": ["It moves on when the last part arrives.", <>{inWorkshop && step("workshopDone", "Appliance is back with the client")}{close}</>],
     "To submit to SMEG": ["Checked, and waiting for the monthly claim.", step("claimed", "In the claim, close it", true)],
@@ -532,7 +529,7 @@ function MoveForm({ job, kind, onCancel, onConfirm }: { job: Job; kind: MoveKind
       </label>
       <div className="row">
         <button type="button" className="secondary" onClick={onCancel}>Back</button>
-        <button>{kind === "hand" && !closing ? "Move the Job" : job.warranty && kind === "checked" ? "To submit to SMEG" : "Close the Job"}</button>
+        <button>{kind === "hand" && !closing ? "Move the Job" : joinsClaim(job) && kind === "checked" ? "To submit to SMEG" : "Close the Job"}</button>
       </div>
     </form>
   );
