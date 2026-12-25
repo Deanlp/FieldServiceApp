@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyEvent, CLOSING_REASONS, JOB_STATUSES, jobLabels, VISIT_RESULTS, type JobEvent, type JobState, type JobStatus } from "../../src/domain/job-lifecycle";
 
 const job = (status: JobStatus, more: Partial<JobState> = {}): JobState => ({
-  status, joinsClaim: false, feeBeforeVisit: false, feePaid: false, inWorkshop: false, reason: null, ...more,
+  status, joinsClaim: false, feeBeforeVisit: false, feePaid: false, inWorkshop: false, visitPlanned: false, reason: null, ...more,
 });
 /** Where an event takes a Job, or the reason it is refused. */
 const after = (from: JobState, event: JobEvent) => {
@@ -19,6 +19,9 @@ describe("what moves a Job (ADR 0011)", () => {
     ["the fee is paid", { type: "feePaid" }, {}, ["=", "=", "=", "=", "=", "=", NO]],
     ["the fee isn't paid after all", { type: "feeNotPaid" }, { feePaid: true }, ["=", "=", "=", "=", "=", "=", NO]],
     ["a Visit is booked", { type: "visitBooked" }, {}, ["In progress", "=", "In progress", "In progress", "In progress", "In progress", NO]],
+    ["the last planned Visit is taken off its day", { type: "visitTakenOff" }, {}, ["=", "To book", "=", "=", "=", "=", "="]],
+    ["it is taken off, in the workshop", { type: "visitTakenOff" }, { inWorkshop: true }, ["=", "=", "=", "=", "=", "=", "="]],
+    ["it is taken off, with another one planned", { type: "visitTakenOff" }, { visitPlanned: true }, ["=", "=", "=", "=", "=", "=", "="]],
     ["a report: finished", { type: "visitSaved", result: "Finished" }, {}, ["To check", "To check", "=", "To check", "To check", "To check", "="]],
     ["a report: parts needed", { type: "visitSaved", result: "Parts needed" }, {}, ["To check", "To check", "=", "To check", "To check", "To check", "="]],
     ["a report: can't be repaired", { type: "visitSaved", result: "Can't be repaired" }, {}, ["To check", "To check", "=", "To check", "To check", "To check", "="]],
@@ -26,16 +29,19 @@ describe("what moves a Job (ADR 0011)", () => {
     ["a report: taken to the workshop", { type: "visitSaved", result: "Taken to the workshop" }, {}, ["In progress", "=", "In progress", "In progress", "In progress", "In progress", "="]],
     ["the appliance goes to the workshop", { type: "takenToWorkshop" }, {}, ["In progress", "=", "In progress", "=", "=", NO, NO]],
     ["the workshop repair is done", { type: "workshopDone" }, { inWorkshop: true }, ["=", "To book", "=", "=", "=", "=", NO]],
+    ["the workshop repair is done, and bringing it back is planned", { type: "workshopDone" }, { inWorkshop: true, visitPlanned: true }, ["=", "=", "=", "=", "=", "=", NO]],
     ["the workshop repair is done, with nothing there", { type: "workshopDone" }, {}, [NO, NO, NO, NO, NO, NO, NO]],
     ["the quote is sent", { type: "quoteSent" }, {}, [NO, NO, "Waiting for approval", NO, NO, NO, NO]],
     ["the quote is sent, from the workshop", { type: "quoteSent" }, { inWorkshop: true }, [NO, "Waiting for approval", "Waiting for approval", NO, NO, NO, NO]],
     ["a yes, with parts to order", { type: "approved", partsToOrder: true }, {}, [NO, NO, NO, "Waiting for parts", NO, NO, NO]],
     ["a yes, with no parts to order", { type: "approved", partsToOrder: false }, {}, [NO, NO, NO, "To book", NO, NO, NO]],
     ["a yes with no parts, in the workshop", { type: "approved", partsToOrder: false }, { inWorkshop: true }, [NO, NO, NO, "In progress", NO, NO, NO]],
+    ["a yes with no parts, and a Visit planned", { type: "approved", partsToOrder: false }, { visitPlanned: true }, [NO, NO, NO, "In progress", NO, NO, NO]],
     ["parts are ordered", { type: "partsOrdered" }, {}, ["Waiting for parts", "=", "Waiting for parts", "Waiting for parts", "=", "=", NO]],
     ["parts are ordered, for the workshop", { type: "partsOrdered" }, { inWorkshop: true }, ["Waiting for parts", "Waiting for parts", "Waiting for parts", "Waiting for parts", "=", "=", NO]],
     ["the last part arrives", { type: "partsArrived" }, {}, ["=", "=", "=", "=", "To book", "=", NO]],
     ["the last part arrives, in the workshop", { type: "partsArrived" }, { inWorkshop: true }, ["=", "=", "=", "=", "In progress", "=", NO]],
+    ["the last part arrives, with a Visit planned", { type: "partsArrived" }, { visitPlanned: true }, ["=", "=", "=", "=", "In progress", "=", NO]],
     ["a part turns out to be missing", { type: "partsMissing" }, {}, ["Waiting for parts", "=", "=", "=", "=", "=", NO]],
     ["a part turns out to be missing, in the workshop", { type: "partsMissing" }, { inWorkshop: true }, ["Waiting for parts", "Waiting for parts", "=", "=", "=", "=", NO]],
     ["the report is checked", { type: "checked", reason: "Repaired" }, {}, [NO, NO, "Closed", NO, NO, NO, NO]],

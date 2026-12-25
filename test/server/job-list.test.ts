@@ -99,7 +99,7 @@ describe("the Job list", () => {
     const tech = await call("POST", "/users", { name: "Tumi Technician", email: "tumi@example.co.za", role: "technician" });
     const nandi = await contact("Nandi Example", "082 555 0101");
     const { id } = await job(nandi.id, { partnerId: "smeg", partnerReference: "000104", serviceAddress: { line: "14 Kettle Lane", suburb: "" } });
-    await call("POST", `/jobs/${id}/visits`, { technicianId: tech.id, date: "2026-11-05", startTime: "08:00" });
+    await call("POST", `/jobs/${id}/visits`, { technicianId: tech.id, date: "2026-11-05" });
     expect((await list()).jobs[0]).toMatchObject({ next: "Thursday 5 November with Tumi Technician", partner: "SMEG", partnerReference: "000104", place: "14 Kettle Lane" });
     expect((await call("GET", `/jobs/${id}`)).next).toBe("Thursday 5 November with Tumi Technician");
   });

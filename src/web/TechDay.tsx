@@ -6,14 +6,11 @@ import { PhoneLine } from "./Contacts";
 import { api } from "./api";
 import { ItemSearch } from "./ItemSearch";
 import { Link, navigate, setQuery, useAddress } from "./router";
-import { dayLabel, times, todayInCapeTown } from "./Schedule";
+import { dayLabel, todayInCapeTown } from "./Schedule";
 import { applianceName, ErrorText, explain, Page, Pill, PrivateNumberNote, say, StatusPill, useLoad } from "./ui";
 
 interface DayVisit {
   id: string;
-  /** Null: it came from Bigin, which has a day and no time. */
-  startTime: string | null;
-  durationMinutes: number;
   status: string;
   jobNumber: number;
   customerName: string;
@@ -24,13 +21,9 @@ interface DayVisit {
 interface VisitDetail {
   id: string;
   date: string;
-  startTime: string | null;
-  durationMinutes: number;
   status: string;
   /** The visit is still written up in Bigin. */
   fromBigin: boolean;
-  nextStatus: string | null;
-  canUndo: boolean;
   jobNumber: number;
   customer: { name: string; phones: string[] };
   address: { line: string; suburb: string };
@@ -41,7 +34,6 @@ interface VisitDetail {
   pastVisits: {
     id: string;
     date: string;
-    startTime: string | null;
     status: string;
     technicianName: string;
     workNotes: string | null;
@@ -64,28 +56,6 @@ const addDays = (iso: string, n: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-/**
- * While a Visit is "On my way" and the app is open, sends the phone's position to the office every 45 seconds.
- * Stops by itself when the Visit moves on. Nothing is sent at any other time.
- */
-function usePositionReporter(visitId: string | null) {
-  useEffect(() => {
-    if (!visitId) return;
-    let stopped = false;
-    const send = async () => {
-      if (document.visibilityState !== "visible") return;
-      const loc = await currentLocation(0); // always a fresh fix, never a cached one
-      if (stopped || !loc) return;
-      api("POST", `/my/visits/${visitId}/position`, loc).catch(() => {});
-    };
-    const t = setInterval(send, 45_000);
-    return () => {
-      stopped = true;
-      clearInterval(t);
-    };
-  }, [visitId]);
-}
-
 /** A technician's own visits on one day, at /my-day?day=2026-12-28. */
 export function MyDay() {
   const today = todayInCapeTown();
@@ -93,8 +63,6 @@ export function MyDay() {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(asked) && !Number.isNaN(Date.parse(asked)) ? asked : today;
   const { data: visits, waiting } = useLoad<DayVisit[]>(`/my/visits?date=${date}`, "Couldn't load your visits.");
   const go = (day: string) => setQuery({ day: day === today ? null : day });
-  // Picks up a visit already on the way when the app is reopened.
-  usePositionReporter(FEATURES.liveMap && date === today ? (visits?.find((v) => v.status === "On my way")?.id ?? null) : null);
 
   const next = visits?.find((v) => v.status !== "Done");
   return (
@@ -110,13 +78,13 @@ export function MyDay() {
         <p className="muted">No visits {date === today ? "today" : "on this day"}.</p>
       ) : (
         <ul className="list">
-          {visits.map((v) => (
+          {visits.map((v, i) => (
             <li key={v.id} className={v.status === "Done" ? "done" : ""}>
               <Link className="item" to={`/visits/${v.id}`}>
-                <strong>{[v.startTime, v.customerName].filter(Boolean).join(" ")}</strong>
+                <strong>{i + 1}. {v.customerName}</strong>
                 <span className="pills">
                   {v === next && <Pill tone="main">Next</Pill>}
-                  {v.status !== "Scheduled" && <Pill tone={v.status === "Done" ? "good" : "warn"}>{v.status}</Pill>}
+                  {v.status === "Done" && <Pill tone="good">Done</Pill>}
                 </span>
                 <span>{[v.applianceType, v.suburb].filter(Boolean).join(", ")}</span>
                 <span className="muted small">{v.reportedFault}</span>
@@ -166,119 +134,14 @@ export function MyJobs() {
   );
 }
 
-const NOTICE_KEY = "hh_location_notice_seen";
-const noticeSeen = () => {
-  try {
-    return localStorage.getItem(NOTICE_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-
-/** The phone's location at this moment, or null if denied, unavailable or too slow. Never asks the phone while the live map is off. */
-function currentLocation(maximumAge = 15000): Promise<{ lat: number; lng: number; accuracyMeters: number } | null> {
-  return new Promise((resolve) => {
-    if (!FEATURES.liveMap || !("geolocation" in navigator)) return resolve(null);
-    navigator.geolocation.getCurrentPosition(
-      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracyMeters: p.coords.accuracy }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 8000, maximumAge },
-    );
-  });
-}
-
-const BUTTON_LABEL: Record<string, string> = { "On my way": "On my way", "On site": "I'm on site", Done: "Done" };
-
-function StatusButtons({ v, onChange }: { v: VisitDetail; onChange: (patch: Partial<VisitDetail>) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [seen, setSeen] = useState(noticeSeen());
-
-  async function tap() {
-    if (!v.nextStatus || v.nextStatus === "Done") return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      const location = await currentLocation();
-      const res = await api<{ status: string; nextStatus: string | null; canUndo: boolean }>("POST", `/my/visits/${v.id}/status`, { to: v.nextStatus, location });
-      onChange(res);
-      if (FEATURES.liveMap && !location) setMessage("Saved without your location (location is off or unavailable).");
-    } catch (err) {
-      setMessage(explain(err, "Couldn't save."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function undo() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      onChange(await api<{ status: string; nextStatus: string | null; canUndo: boolean }>("POST", `/my/visits/${v.id}/undo`));
-    } catch (err) {
-      setMessage(explain(err, "Couldn't undo.", { undo_window_passed: "Too late to undo. Ask the office to correct it." }));
-      onChange({ canUndo: false });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (FEATURES.liveMap && !seen) {
-    return (
-      <div className="card stack">
-        <h3>Before you start</h3>
-        <p>
-          When you tap <strong>On my way</strong>, <strong>I'm on site</strong> or <strong>Done</strong>, the app records the time and your phone's location.
-          While you're on the way, the office can see where you are, so they can tell the customer your arrival time. Nothing is recorded at any other time.
-        </p>
-        <button
-          onClick={() => {
-            try {
-              localStorage.setItem(NOTICE_KEY, "1");
-            } catch {}
-            setSeen(true);
-          }}
-        >
-          Got it
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="stack">
-      {v.nextStatus === "Done" ? (
-        <Link className="button big-button" to={`/visits/${v.id}/finish`}>Finish the visit</Link>
-      ) : v.nextStatus ? (
-        <button className="big-button" disabled={busy} onClick={tap}>
-          {busy ? "Saving…" : BUTTON_LABEL[v.nextStatus]}
-        </button>
-      ) : (
-        <p className="note good">The visit is finished.</p>
-      )}
-      {v.canUndo && (
-        <button className="link" disabled={busy} onClick={undo}>Tapped by mistake? Undo</button>
-      )}
-      {FEATURES.liveMap && v.status === "On my way" && <p className="muted small">Sharing your location with the office until you tap "I'm on site".</p>}
-      <ErrorText>{message}</ErrorText>
-    </div>
-  );
-}
-
 /** One of the technician's own visits, at /visits/:id, and its report at /visits/:id/finish. */
 export function VisitView({ id, finishing = false }: { id: string; finishing?: boolean }) {
-  const { data: v, setData: setV, waiting } = useLoad<VisitDetail>(`/my/visits/${id}`, "Couldn't open this visit.");
-  usePositionReporter(FEATURES.liveMap && v?.status === "On my way" ? v.id : null);
-  // The undo button disappears by itself once the 2-minute window has passed.
-  useEffect(() => {
-    if (!v?.canUndo) return;
-    const t = setTimeout(() => setV({ ...v, canUndo: false }), 2 * 60_000);
-    return () => clearTimeout(t);
-  }, [v]);
+  const { data: v, waiting } = useLoad<VisitDetail>(`/my/visits/${id}`, "Couldn't open this visit.");
 
   const back = { to: "/my-day", label: "My day" };
   if (!v) return <Page title="Visit" back={back}>{waiting}</Page>;
-  if (finishing && v.nextStatus === "Done") return <CloseOutForm visit={v} />;
+  const canReport = v.status === "Planned" && !v.fromBigin;
+  if (finishing && canReport) return <CloseOutForm visit={v} />;
 
   const a = v.appliance;
   const address = [v.address.line, v.address.suburb].filter(Boolean).join(", ");
@@ -287,12 +150,12 @@ export function VisitView({ id, finishing = false }: { id: string; finishing?: b
       title={jobRef(v.jobNumber)}
       sub={`${applianceName(a)}, ${v.customer.name}`}
       back={back}
-      pills={<Pill tone={v.status === "Done" ? "good" : v.status === "Scheduled" ? undefined : "warn"}>{v.status}</Pill>}
+      pills={<Pill tone={v.status === "Done" ? "good" : "main"}>{v.status}</Pill>}
     >
       <section className="next stack">
-        <h2>{[dayLabel(v.date), times(v)].filter(Boolean).join(", ")}</h2>
-        {v.fromBigin ? <p className="note">Write this visit up in Bigin for now. It shows here within 30 minutes.</p> : <StatusButtons v={v} onChange={(patch) => setV({ ...v, ...patch })} />}
-        <Link className="button secondary" to={`/visits/${v.id}/message`}>{v.status === "Scheduled" || v.status === "On my way" ? "Tell the client you're on the way" : "Message the client"}</Link>
+        <h2>{dayLabel(v.date)}</h2>
+        {v.fromBigin ? <p className="note">Write this visit up in Bigin for now. It shows here within 30 minutes.</p> : canReport ? <Link className="button big-button" to={`/visits/${v.id}/finish`}>Start the visit</Link> : <p className="note good">The visit is finished.</p>}
+        <Link className="button secondary" to={`/visits/${v.id}/message`}>{v.status === "Planned" ? "Tell the client you're on the way" : "Message the client"}</Link>
       </section>
       <div className="columns">
         <div>
@@ -464,13 +327,11 @@ function CloseOutForm({ visit }: { visit: VisitDetail }) {
     if (roundTripKm !== undefined && (!Number.isFinite(roundTripKm) || roundTripKm < 0 || roundTripKm > 2000)) return setError(CLOSE_ERRORS.invalid_km!);
     setBusy(true);
     try {
-      const location = await currentLocation();
       await api("POST", `/my/visits/${visit.id}/close-out`, {
         workNotes: notes,
         faultCategory: category || null,
         partsUsed: used.filter((p) => p.partNumber || p.description),
         partsNeeded: needed.filter((p) => p.partNumber || p.description),
-        location,
         roundTripKm,
       });
       say("The visit is saved");

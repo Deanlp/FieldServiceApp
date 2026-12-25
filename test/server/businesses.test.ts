@@ -7,7 +7,7 @@ import { harness } from "../support/auth";
 
 /** Two businesses in one database: neither may ever see or change anything of the other (#33, ADR 0010). */
 
-const ON: Features = { liveMap: true, warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true };
+const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true };
 const OTHER = "other-business";
 const here = { lat: -34.5, lng: 18.5, accuracyMeters: 12 };
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -37,28 +37,26 @@ async function fill(h: Harness, owner: string, word: string) {
   });
   const job = await newJob();
   await call("POST", `/jobs/${(await newJob()).id}/transition`, { to: "To submit to SMEG" }); // shows in the warranty overview
-  const book = async (startTime: string) => (await call("POST", `/jobs/${job.id}/visits`, { technicianId: tech.id, date: TODAY, startTime })).visit;
-  const [done, onSite, onTheWay, planned] = [await book("08:00"), await book("10:00"), await book("12:00"), await book("14:00")];
-  const tap = (visit: { id: string }, to: string) => call("POST", `/my/visits/${visit.id}/status`, { to, location: here }, techCookie);
+  const book = (jobId: string) => call("POST", `/jobs/${jobId}/visits`, { technicianId: tech.id, date: TODAY });
+  const done = await book(job.id);
   const upload = async (visit: { id: string }) => {
     const res = await h.callRaw("POST", `/api/my/visits/${visit.id}/photos`, JPEG, { "content-type": "image/jpeg" }, techCookie);
     return (await res.json<{ id: string }>()).id;
   };
-  await tap(done, "On my way");
-  await tap(done, "On site");
   const photo = await upload(done);
   await call("POST", `/my/visits/${done.id}/close-out`, { workNotes: `${word} notes`, partsNeeded: [{ partNumber: "000111", description: `${word} seal`, quantity: 1 }, { partNumber: "000112", description: `${word} hinge`, quantity: 1 }] }, techCookie);
-  await tap(onSite, "On my way");
-  await tap(onSite, "On site");
-  const openPhoto = await upload(onSite);
-  await tap(onTheWay, "On my way");
+  const started = await book(job.id);
+  const waiting = await newJob();
+  const planned = await book(waiting.id);
+  await call("POST", `/jobs/${waiting.id}/transition`, { to: "Waiting for parts" });
+  const openPhoto = await upload(started);
   const needed = (await call("GET", `/jobs/${job.id}/parts-orders`)).needed as { id: string }[];
   const { orders } = await call("POST", `/jobs/${job.id}/parts-orders`, {
     supplier: `${word} Supplier`, parts: [{ partNumber: "000111", description: `${word} seal`, quantity: 1, visitPartId: needed[0]!.id }],
   });
   return {
     word, owner, techCookie, jobNumber: job.number as number,
-    ids: { contact: contact.id, partner: partner.id, tech: tech.id, job: job.id, done: done.id, onSite: onSite.id, onTheWay: onTheWay.id, planned: planned.id, photo, openPhoto, order: orders[0].id, needed: needed[1]!.id } as Record<string, string>,
+    ids: { contact: contact.id, partner: partner.id, tech: tech.id, job: job.id, done: done.id, started: started.id, planned: planned.id, photo, openPhoto, order: orders[0].id, needed: needed[1]!.id } as Record<string, string>,
   };
 }
 
@@ -105,26 +103,25 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /jobs/:id/messages/new": (id) => ["office", `/jobs/${id.job}/messages/new`],
   "POST /jobs/:id/messages": (id) => ["office", `/jobs/${id.job}/messages`, { kind: "booked", to: "atAddress", text: "Hi" }],
   "GET /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`],
-  "POST /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`, { technicianId: id.tech, date: TODAY, startTime: "16:00" }],
+  "POST /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`, { technicianId: id.tech, date: TODAY }],
   "GET /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`],
   "POST /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1 }] }],
   "PATCH /parts-orders/:id": (id) => ["office", `/parts-orders/${id.order}`, { arrived: true }],
   "DELETE /parts-orders/:id": (id) => ["office", `/parts-orders/${id.order}`],
-  "PATCH /visits/:id": (id) => ["office", `/visits/${id.planned}`, { startTime: "15:00" }],
+  "PATCH /visits/:id": (id) => ["office", `/visits/${id.planned}`, { date: "2026-11-05" }],
+  "POST /visits/:id/move": (id) => ["office", `/visits/${id.planned}/move`, { to: "earlier" }],
+  "DELETE /visits/:id": (id) => ["office", `/visits/${id.planned}`],
   "PATCH /visits/:id/km": (id) => ["office", `/visits/${id.done}/km`, { roundTripKm: 5 }],
   "PATCH /users/:id": (id) => ["office", `/users/${id.tech}`, { name: "Changed", active: false }],
   "POST /users/:id/sign-out": (id) => ["office", `/users/${id.tech}/sign-out`],
   "PATCH /settings/partners/:id": (id) => ["office", `/settings/partners/${id.partner}`, { name: "Changed" }],
   "GET /photos/:id": (id) => ["office", `/photos/${id.photo}`],
   "GET /my/visits/:id": (id) => ["technician", `/my/visits/${id.planned}`],
-  "POST /my/visits/:id/status": (id) => ["technician", `/my/visits/${id.planned}/status`, { to: "On my way" }],
   "GET /my/visits/:id/messages/new": (id) => ["technician", `/my/visits/${id.planned}/messages/new`],
   "POST /my/visits/:id/messages": (id) => ["technician", `/my/visits/${id.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: "Hi" }],
-  "POST /my/visits/:id/undo": (id) => ["technician", `/my/visits/${id.onTheWay}/undo`],
-  "POST /my/visits/:id/position": (id) => ["technician", `/my/visits/${id.onTheWay}/position`, here],
-  "POST /my/visits/:id/close-out": (id) => ["technician", `/my/visits/${id.onSite}/close-out`, { workNotes: "Changed" }],
-  "POST /my/visits/:id/photos": (id) => ["technician", `/my/visits/${id.onSite}/photos`],
-  "DELETE /my/visits/:id/photos/:photoId": (id) => ["technician", `/my/visits/${id.onSite}/photos/${id.openPhoto}`],
+  "POST /my/visits/:id/close-out": (id) => ["technician", `/my/visits/${id.started}/close-out`, { workNotes: "Changed" }],
+  "POST /my/visits/:id/photos": (id) => ["technician", `/my/visits/${id.started}/photos`],
+  "DELETE /my/visits/:id/photos/:photoId": (id) => ["technician", `/my/visits/${id.started}/photos/${id.openPhoto}`],
 };
 
 /** Routes that answer with a list, a search or a sum: they hold the business's own records and none of the other's. */
@@ -139,7 +136,6 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
   "GET /partners": [["office", "/partners"]],
   "GET /settings": [["office", "/settings"]],
   "GET /settings/base-address": [["office", "/settings/base-address"]],
-  "GET /live": [["office", "/live"]],
   "GET /warranty": [["office", "/warranty"]],
   "GET /stats": [["office", `/stats?from=${TODAY}&to=${TODAY}`]],
   "GET /stats/csv/:report": [["office", `/stats/csv/partners?from=${TODAY}&to=${TODAY}`]],
@@ -164,9 +160,9 @@ describe("two businesses in one app", () => {
   it("each has its own wording and its own notes in the messages", async () => {
     const { h, first, second } = await setup();
     for (const [me, them] of [[first, second], [second, first]] as const) {
-      await h.call("POST", `/api/my/visits/${me.ids.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: `${me.word} text` }, me.techCookie);
+      await h.call("POST", `/api/my/visits/${me.ids.started}/messages`, { kind: "on-the-way", to: "atAddress", text: `${me.word} text` }, me.techCookie);
       const read = async (path: string, cookie: string) => JSON.stringify((await h.call("GET", `/api${path}`, undefined, cookie)).body);
-      const all = (await read(`/jobs/${me.ids.job}/messages`, me.owner)) + (await read(`/jobs/${me.ids.job}/messages/new`, me.owner)) + (await read(`/my/visits/${me.ids.planned}/messages/new`, me.techCookie));
+      const all = (await read(`/jobs/${me.ids.job}/messages`, me.owner)) + (await read(`/jobs/${me.ids.job}/messages/new`, me.owner)) + (await read(`/my/visits/${me.ids.started}/messages/new`, me.techCookie));
       for (const own of ["text", "wording", "name", "Partner", "Person", "Tech"]) expect(all).toContain(`${me.word} ${own}`);
       expect(all).not.toContain(them.word);
     }
@@ -207,7 +203,7 @@ describe("two businesses in one app", () => {
         for (const id of Object.values(them.ids)) expect(text).not.toContain(id);
       }
       const { totals } = (await h.call("GET", `/api/stats?from=${TODAY}&to=${TODAY}`, undefined, me.owner)).body;
-      expect(totals).toEqual({ jobs: 2, cancelled: 0 });
+      expect(totals).toEqual({ jobs: 3, cancelled: 0 });
     }
   });
 
@@ -232,7 +228,7 @@ describe("two businesses in one app", () => {
     expect(await post("/jobs", { ...job, payerId: second.ids.contact })).toBe("payer_not_found");
     expect(await post("/jobs", { ...job, partnerId: second.ids.partner })).toBe("partner_not_available");
     expect(await post("/jobs", { ...job, faultCategory: "Second fault" })).toBe("unknown_fault_category");
-    expect(await post(`/jobs/${first.ids.job}/visits`, { technicianId: second.ids.tech, date: TODAY, startTime: "16:00" })).toBe("technician_required");
+    expect(await post(`/jobs/${first.ids.job}/visits`, { technicianId: second.ids.tech, date: TODAY })).toBe("technician_required");
     expect(await post(`/jobs/${first.ids.job}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1, visitPartId: second.ids.needed }] })).toBe("unknown_needed_part");
   });
 
@@ -325,7 +321,7 @@ describe("businessDb", () => {
   });
 
   it("refuses a query that forgets the business, or has the wrong number of values", () => {
-    for (const sql of ["SELECT * FROM job", "UPDATE contact SET name = 'x'", "DELETE FROM visit WHERE id = ?", "INSERT INTO app_user (id) VALUES (?)", "SELECT 1 FROM visit_stamp s join visit v ON v.id = s.visit_id"]) {
+    for (const sql of ["SELECT * FROM job", "UPDATE contact SET name = 'x'", "DELETE FROM visit WHERE id = ?", "INSERT INTO app_user (id) VALUES (?)", "SELECT 1 FROM visit_photo s join visit v ON v.id = s.visit_id"]) {
       expect(() => db.prepare(sql)).toThrow(/without :business/);
     }
     expect(() => db.prepare("SELECT ? AS x, :business AS b").bind()).toThrow(/needs 1 values/);

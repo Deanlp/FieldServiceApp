@@ -4,8 +4,7 @@ import { FEATURES, type Features } from "../../src/domain/features";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const OFF: Features = { liveMap: false, warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false };
-const here = { lat: -34.5, lng: 18.5, accuracyMeters: 12 };
+const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false };
 
 async function setup(features: Partial<Features> = {}) {
   const h = harness({ ...OFF, ...features });
@@ -24,7 +23,7 @@ async function setup(features: Partial<Features> = {}) {
       reportedFault: "Not heating",
     })
   ).body;
-  const visit = (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: tech.id, date: "2026-11-02", startTime: "08:00" })).body.visit;
+  const visit = (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: tech.id, date: "2026-11-02" })).body;
   const outsideCalls = () => ({ bigin: h.deps.calls.crm, zohoBooks: h.deps.calls.ledger, maps: h.deps.calls.distanceLookups });
   return { h, owner, call, techCookie, contact, job, visit, outsideCalls };
 }
@@ -32,7 +31,6 @@ const NONE = { bigin: [], zohoBooks: [], maps: [] };
 
 type Ids = { contact: string; job: string; visit: string };
 const ROUTES: Record<keyof Features, (ids: Ids) => [method: string, path: string, body?: object][]> = {
-  liveMap: ({ visit }) => [["GET", "/live"], ["POST", `/my/visits/${visit}/position`, here]],
   warranty: ({ job }) => [["GET", "/warranty"], ["GET", `/jobs/${job}/warranty`], ["PATCH", `/jobs/${job}/warranty`, { sscConfirmed: true }]],
   travelKm: ({ visit }) => [["GET", "/settings/base-address"], ["PUT", "/settings/base-address", { baseAddress: "5 Beacon Hill" }], ["PATCH", `/visits/${visit}/km`, { roundTripKm: 10 }]],
   stats: () => [["GET", "/stats"], ["GET", "/stats/csv/brands"]],
@@ -88,20 +86,14 @@ describe("while they are off", () => {
     expect((await call("GET", `/api/contacts/${contact.id}`)).body).not.toHaveProperty("sync");
   });
 
-  it("booking, moving a Job's address and finishing a Visit look up no km and keep no location", async () => {
+  it("booking, moving a Job's address and finishing a Visit look up no km", async () => {
     const { call, techCookie, job, visit, outsideCalls } = await setup();
 
     await call("PATCH", `/api/jobs/${job.id}`, { serviceAddress: { line: "15 Kettle Lane", suburb: "Milkwood" } });
-    for (const to of ["On my way", "On site"]) {
-      expect((await call("POST", `/api/my/visits/${visit.id}/status`, { to, location: here }, techCookie)).status).toBe(200);
-      expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM visit_position").first<{ n: number }>())!.n).toBe(0);
-    }
     const parts = [{ itemId: "i1", partNumber: "000111", description: "Seal", quantity: 1 }];
-    const done = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Fitted a seal", partsUsed: parts, location: here, roundTripKm: 12 }, techCookie);
+    const done = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Fitted a seal", partsUsed: parts, roundTripKm: 12 }, techCookie);
 
     expect(done.status).toBe(200);
-    expect(done.body.stamps).toHaveLength(3);
-    for (const stamp of done.body.stamps) expect(stamp).toMatchObject({ lat: null, lng: null, accuracyMeters: null });
     const [saved] = (await call("GET", `/api/jobs/${job.id}/visits`)).body;
     expect(saved.travel).toMatchObject({ roundTripKm: null, source: null, pending: false });
     expect(saved.closeOut.partsUsed).toEqual([{ partNumber: "000111", description: "Seal", quantity: 1 }]);

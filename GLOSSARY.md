@@ -33,7 +33,7 @@ Why a **Job** closed: Repaired, Client declined, Can't be repaired, or Cancelled
 _Avoid_: Outcome, result
 
 **Visit**:
-A single trip by a **Technician** to the **Customer** as part of a **Job**. A **Job** has one or more **Visits** (e.g. diagnosis, then a return visit to fit parts). It has a day and a place in the driving order, and no time (ADR 0007).
+A single trip by a **Technician** to the **Customer** as part of a **Job**. A **Job** has one or more **Visits** (e.g. diagnosis, then a return visit to fit parts). It has a day and a place in the **Technician**'s driving order, and no time (ADR 0007). It is **Planned** until its report is in, and then **Done**. A **Job** has one planned **Visit** at a time. A **Visit** after a done one is a **return visit**.
 _Avoid_: Call-out, appointment, booking
 
 **Quote**:

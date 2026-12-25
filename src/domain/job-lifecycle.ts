@@ -20,6 +20,8 @@ export interface JobState {
   feeBeforeVisit: boolean;
   feePaid: boolean;
   inWorkshop: boolean;
+  /** A Visit that isn't done yet is on somebody's day. */
+  visitPlanned: boolean;
   /** The closing reason. Known before the Job closes when the Technician or the check already settled it. */
   reason: ClosingReason | null;
 }
@@ -28,6 +30,7 @@ export type JobEvent =
   | { type: "feePaid" }
   | { type: "feeNotPaid" }
   | { type: "visitBooked" }
+  | { type: "visitTakenOff" }
   | { type: "visitSaved"; result: VisitResult }
   | { type: "takenToWorkshop" }
   | { type: "workshopDone" }
@@ -63,7 +66,7 @@ export function applyEvent(job: JobState, event: JobEvent): EventResult {
   const close = (reason: ClosingReason) => to("Closed", { reason, inWorkshop: false });
   const refuse: EventResult = { ok: false, error: "move_not_allowed" };
   /** Nothing is holding the repair up any more: it goes on in the workshop, or somebody has to go back. */
-  const carryOn = job.inWorkshop ? "In progress" : "To book";
+  const carryOn = job.inWorkshop || job.visitPlanned ? "In progress" : "To book";
 
   switch (event.type) {
     case "movedByHand": {
@@ -71,6 +74,8 @@ export function applyEvent(job: JobState, event: JobEvent): EventResult {
       if (event.to === "Closed") return isReason(event.reason) ? close(event.reason) : { ok: false, error: "reason_required" };
       return to(event.to, { reason: null });
     }
+    case "visitTakenOff":
+      return status === "In progress" ? to(carryOn) : stay();
     // A report that comes in after the office closed the Job is kept, and moves nothing.
     case "visitSaved":
       if (!isOpen(status)) return stay();
@@ -93,7 +98,7 @@ export function applyEvent(job: JobState, event: JobEvent): EventResult {
       return to(status === "Waiting for approval" || status === "Waiting for parts" ? status : "In progress", { inWorkshop: true });
     case "workshopDone":
       if (!job.inWorkshop) return refuse;
-      return to(status === "In progress" ? "To book" : status, { inWorkshop: false });
+      return to(status === "In progress" && !job.visitPlanned ? "To book" : status, { inWorkshop: false });
     case "quoteSent":
       return status === "To check" || (status === "In progress" && job.inWorkshop) ? to("Waiting for approval", { reason: null }) : refuse;
     case "approved":

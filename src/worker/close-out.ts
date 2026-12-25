@@ -1,6 +1,5 @@
 import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
-import type { Stamp } from "./visits";
 
 export interface Part {
   partNumber: string;
@@ -60,5 +59,3 @@ export function parseParts(raw: unknown): Part[] {
     return itemId ? { partNumber, description, quantity, itemId } : { partNumber, description, quantity };
   });
 }
-
-export type { Stamp };

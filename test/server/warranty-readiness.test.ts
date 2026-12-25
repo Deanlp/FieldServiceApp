@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { harness } from "../support/auth";
 
-const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 
 /** The test clock starts at 2026-11-02 10:00 in Cape Town. */
 async function setup() {
@@ -28,9 +27,8 @@ async function setup() {
 
   /** Books a Visit on `date` and has the Technician finish it. */
   const finishVisit = async (jobId: string, date: string) => {
-    const visit = (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: tech.id, date, startTime: "08:00" })).body.visit;
-    for (const to of ["On my way", "On site"]) await call("POST", `/api/my/visits/${visit.id}/status`, { to, location: here }, techCookie);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", location: here }, techCookie);
+    const visit = (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: tech.id, date })).body;
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element" }, techCookie);
     return visit;
   };
   const warranty = (jobId: string) => call("GET", `/api/jobs/${jobId}/warranty`);
@@ -152,7 +150,7 @@ describe("countdowns", () => {
     const { call, newJob, warranty } = await setup();
     const job = await newJob();
     const techOne = (await call("GET", "/api/technicians")).body[0];
-    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.id, date: "2026-10-20", startTime: "08:00" });
+    await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techOne.id, date: "2026-10-20" });
     expect((await warranty(job.id)).body).toMatchObject({ interventionDate: null, countdowns: { claimDeadline: null } });
   });
 

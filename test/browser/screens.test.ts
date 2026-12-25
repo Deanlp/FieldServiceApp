@@ -40,8 +40,8 @@ beforeAll(async () => {
   const waiting = await job({ reportedFault: "Loud noise on spin" });
   const ordered = await job({ reportedFault: "Leaks at the front" });
   const done = await job({ reportedFault: "Trips the power" });
-  visit = (await send(office, "POST", `/jobs/${paid.id}/visits`, { technicianId: tech.id, date: TODAY, startTime: "08:00", durationMinutes: 120 })).visit;
-  await send(office, "POST", `/jobs/${waiting.id}/visits`, { technicianId: tech.id, date: TODAY, startTime: "11:00", durationMinutes: 60 });
+  visit = await send(office, "POST", `/jobs/${paid.id}/visits`, { technicianId: tech.id, date: TODAY });
+  await send(office, "POST", `/jobs/${waiting.id}/visits`, { technicianId: tech.id, date: TODAY });
   await send(office, "POST", `/jobs/${ordered.id}/parts-orders`, { supplier: "Demo Supplies", orderDate: "2026-01-05", expectedDate: "2026-01-09", parts: [{ partNumber: "DEMO-1101", description: "Bearing kit", quantity: 1 }] });
   await send(office, "POST", `/jobs/${done.id}/transition`, { to: "Closed", reason: "Repaired" });
 
@@ -84,8 +84,8 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["a new job", () => "/jobs/new", () => "New job"],
     ["a job", () => `/jobs/AR${paid.number}`, () => `AR${paid.number}`, "Tumi Technician"],
     ["a job that waits for the fee", () => `/jobs/AR${fee.number}`, () => `AR${fee.number}`, "Fee is paid"],
-    ["the planner for a week", () => "/planner?view=week", () => "Planner", "Milkwood"],
-    ["the planner for a day", () => "/planner?view=day", () => "Planner", "Milkwood"],
+    ["the planner", () => "/planner", () => "Planner", "Tumi Technician, today"],
+    ["the planner on another day", () => "/planner?day=2027-02-10", () => "Planner", "Nothing planned."],
     ["Parts", () => "/parts", () => "Parts", "Overdue"],
     ["People", () => "/people", () => "People", "Find a contact"],
     ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
@@ -103,13 +103,12 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
   it.each<[string, () => string, () => string, string?]>([
     ["My day", () => "/my-day", () => "My day", "Nandi Example"],
     ["My jobs", () => "/my-jobs", () => "My jobs", "Nandi Example"],
-    ["a visit", () => `/visits/${visit.id}`, () => `AR${paid.number}`, "On my way"],
+    ["a visit", () => `/visits/${visit.id}`, () => `AR${paid.number}`, "Start the visit"],
     ["a message", () => `/visits/${visit.id}/message`, () => "Message", "Open in WhatsApp"],
     ["a screen of the office", () => "/users", () => "Nothing here"],
   ])("a technician's: %s", (_, address, title, ready) => check(technician, address(), title(), ready));
 
   it("the visit report", async () => {
-    for (const to of ["On my way", "On site"]) await send(technician, "POST", `/my/visits/${visit.id}/status`, { to });
     await check(technician, `/visits/${visit.id}/finish`, "Visit report", "Photograph the appliance, not the home");
 
     // A number that looks private gets a warning, and a photo still goes up and opens by itself.
@@ -128,7 +127,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
 
   it("the forms that open inside a screen", async () => {
     const forms: [string, string[]][] = [
-      [`/jobs/AR${paid.number}`, ["Move by hand", "Book another visit", "Order parts", "Edit the problem"]],
+      [`/jobs/AR${paid.number}`, ["Move by hand", "Move", "Order parts", "Edit the problem"]],
       [`/jobs/AR${paid.number}`, ["Edit the people"]],
       [`/jobs/AR${paid.number}`, ["Edit the appliance"]],
       [`/people/${contact.id}`, ["Edit"]],
@@ -289,12 +288,51 @@ describe("finding the way", { timeout: 60_000 }, () => {
     expect(opened.at(-1)!.pathname).toBe("/442079460958");
   });
 
+  it("plans a day in driving order, which the technician sees too", async () => {
+    await office.goto("/planner");
+    const day = office.getByRole("region", { name: "Tumi Technician" });
+    const refs = async (page: Page | typeof day) => (await page.locator(".stops strong").allTextContents()).map((r) => r.trim());
+    await day.getByText("today").waitFor();
+    const before = await refs(day);
+    expect(before.length).toBeGreaterThan(1);
+
+    // The job that waits for its fee is last, and can still be added.
+    expect(await office.locator(".to-book").last().textContent()).toContain("Waiting for fee");
+    const waiting = office.locator(".to-book").filter({ hasText: `AR${fee.number}` });
+    await waiting.getByRole("button", { name: "Add anyway to Tumi Technician" }).click();
+    const added = `AR${fee.number}`;
+    await expect.poll(() => refs(day)).toEqual([...before, added]);
+    await office.getByRole("link", { name: "Tell the client the day" }).waitFor();
+    expect(await flaws(office)).toEqual([]);
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/planner-added.png`, fullPage: true });
+
+    for (let i = 0; i < before.length; i++) {
+      await day.getByRole("button", { name: `Move ${added} up` }).click();
+      await expect.poll(() => refs(day).then((r) => r.indexOf(added))).toBe(before.length - 1 - i);
+    }
+    expect(await day.getByRole("button", { name: `Move ${added} up` }).count()).toBe(0);
+    await technician.goto("/my-day");
+    await expect.poll(() => technician.locator("main .list li").first().textContent()).toContain("Not cold");
+
+    // To another technician, and then off the day.
+    await day.getByRole("button", { name: `Move ${added} to another day or technician` }).click();
+    await day.locator(".stop-form select").selectOption({ label: "Themba Technician" });
+    expect(await flaws(office)).toEqual([]);
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/planner-move.png`, fullPage: true });
+    await day.getByRole("button", { name: "Move it" }).click();
+    const theirs = office.getByRole("region", { name: "Themba Technician" });
+    await expect.poll(() => refs(theirs)).toEqual([added]);
+    expect(await refs(day)).toEqual(before);
+    await theirs.getByRole("button", { name: `Take ${added} off this day` }).click();
+    await theirs.getByText("Nothing planned.").waitFor();
+    await office.locator(".to-book").filter({ hasText: added }).waitFor();
+  });
+
   it("gives a technician only their two messages, from the visit", async () => {
     const opened = await whatsApp(technician);
     await technician.goto(`/visits/${visit.id}`);
-    await technician.getByRole("link", { name: "Message the client" }).click();
-    await technician.getByText("Pick a message.").waitFor(); // on site, neither fits by itself
-    expect(await technician.getByRole("group", { name: "Which message" }).getByRole("button").allTextContents()).toEqual(["On the way", "Job finished"]);
+    await technician.getByRole("link", { name: "Tell the client you're on the way" }).click();
+    await expect.poll(() => technician.getByRole("group", { name: "Which message" }).getByRole("button").allTextContents()).toEqual(["On the way", "Job finished"]);
     await technician.getByRole("button", { name: "On the way" }).click();
     const [tab] = await Promise.all([technician.waitForEvent("popup"), technician.getByRole("link", { name: "Open in WhatsApp" }).click()]);
     await tab.close();
@@ -375,12 +413,12 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.goto("/jobs/AR502");
     await office.getByText("This job comes from Bigin").waitFor();
     await office.getByText("Old Hand, done").waitFor();
-    for (const name of ["Move by hand", "Book another visit", "Order parts", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) expect([name, await office.getByRole("button", { name, exact: true }).count()]).toEqual([name, 0]);
+    for (const name of ["Move by hand", "Take off", "Order parts", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) expect([name, await office.getByRole("button", { name, exact: true }).count()]).toEqual([name, 0]);
     office.once("dialog", (d) => d.accept());
     await office.getByRole("button", { name: "Work on this job here" }).click();
-    for (const name of ["Move by hand", "Book another visit", "Order parts", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) await office.getByRole("button", { name, exact: true }).waitFor();
+    for (const name of ["Move by hand", "Take off", "Order parts", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) await office.getByRole("button", { name, exact: true }).waitFor();
     expect(await office.getByText("This job comes from Bigin").count()).toBe(0);
-    // The visit gets a technician of ours, and only then a time.
+    // The visit gets a technician of ours, and only a day.
     await office.getByRole("button", { name: "Move", exact: true }).click();
     await expect.poll(() => office.getByLabel("Technician").inputValue()).not.toBe("copy");
     expect(await flaws(office)).toEqual([]);

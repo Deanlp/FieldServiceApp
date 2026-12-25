@@ -54,7 +54,7 @@ async function partsForJobs(db: BusinessDb, jobIds: string[]): Promise<Map<strin
     jobIds,
     `SELECT ${ORDER_COLUMNS} FROM part_order WHERE job_id IN (:ids) AND business_id = :business ORDER BY created_at, rowid`,
     `SELECT vp.id, v.job_id, vp.part_number, vp.description, vp.quantity FROM visit_part vp JOIN visit v ON v.id = vp.visit_id
-     WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'needed' AND vp.part_order_id IS NULL ORDER BY v.date, v.start_time, vp.position`,
+     WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'needed' AND vp.part_order_id IS NULL ORDER BY v.date, v.position, vp.position`,
   );
   for (const o of orders) out.get(o.job_id)!.orders.push(toOrder(o));
   for (const n of needed) out.get(n.job_id)!.needed.push({ id: n.id, partNumber: n.part_number, description: n.description, quantity: n.quantity });

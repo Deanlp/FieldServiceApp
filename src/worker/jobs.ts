@@ -10,6 +10,7 @@ import type { BusinessDb } from "./business";
 import { capeTownDate } from "./my";
 import { canonicalPicklistValue } from "./picklists";
 import { TECHNICIAN_NAME } from "./sql";
+import { takeOffLaterDays } from "./visits";
 import { calculateAfterResponse, joinAddress, queueJobLookups } from "./travel";
 
 export const LEAD_CHANNELS = ["Partner", "Website", "Google", "Repeat", "Word of mouth", "Other"] as const;
@@ -98,6 +99,8 @@ export const PARTS_NEEDED = `(EXISTS (SELECT 1 FROM visit_part vp JOIN visit v O
 const PHONE_OF = (contact: string) => `(SELECT COALESCE(e164, as_typed) FROM contact_phone WHERE contact_id = ${contact} ORDER BY position LIMIT 1)`;
 const COMPANY_OF = (contact: string) => `(SELECT o.name FROM contact_company l JOIN contact o ON o.id = l.company_id WHERE l.contact_id = ${contact})`;
 
+const VISIT_PLANNED = "EXISTS (SELECT 1 FROM visit WHERE job_id = j.id AND status = 'Planned') AS visit_planned";
+
 const JOB_SELECT = `
   SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name, pt.shows_release_form, pt.joins_smeg_claim,
     ${PHONE_OF("j.customer_id")} AS customer_phone, ${COMPANY_OF("j.customer_id")} AS customer_company, ${PHONE_OF("j.payer_id")} AS payer_phone, ${COMPANY_OF("j.payer_id")} AS payer_company,
@@ -107,7 +110,8 @@ const JOB_SELECT = `
     (SELECT COUNT(arrived_at) FROM part_order WHERE job_id = j.id) AS parts_arrived,
     (SELECT MIN(expected_date) FROM part_order WHERE job_id = j.id AND arrived_at IS NULL) AS parts_expected,
     (SELECT json_object('date', v.date, 'technician', ${TECHNICIAN_NAME}) FROM visit v JOIN app_user u ON u.id = v.technician_id
-      WHERE v.job_id = j.id AND v.status != 'Done' ORDER BY v.date, v.start_time LIMIT 1) AS next_visit,
+      WHERE v.job_id = j.id AND v.status != 'Done' ORDER BY v.date, v.position LIMIT 1) AS next_visit,
+    ${VISIT_PLANNED},
     EXISTS (SELECT 1 FROM visit WHERE job_id = j.id AND status = 'Done') AS visited,
     (SELECT COALESCE(SUM(round_trip_km), 0) FROM visit WHERE job_id = j.id) AS travel_km,
     (SELECT COUNT(*) FROM visit WHERE job_id = j.id AND round_trip_km IS NULL) AS visits_missing_km
@@ -118,10 +122,10 @@ const JOB_SELECT = `
   LEFT JOIN job_bigin bi ON bi.job_id = j.id`;
 
 /** The columns that `toState` reads. */
-const STATE_COLUMNS = "j.status, j.warranty, pt.joins_smeg_claim, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome";
-type StateRow = { status: JobStatus; warranty: number; joins_smeg_claim: number | null; fee_before_visit: number; fee_paid_at: number | null; in_workshop: number; outcome: ClosingReason | null };
+const STATE_COLUMNS = `j.status, j.warranty, pt.joins_smeg_claim, j.fee_before_visit, j.fee_paid_at, j.in_workshop, j.outcome, ${VISIT_PLANNED}`;
+type StateRow = { status: JobStatus; warranty: number; joins_smeg_claim: number | null; fee_before_visit: number; fee_paid_at: number | null; in_workshop: number; outcome: ClosingReason | null; visit_planned: number };
 const toState = (r: StateRow): JobState => ({
-  status: r.status, joinsClaim: r.warranty === 1 && r.joins_smeg_claim === 1, feeBeforeVisit: r.fee_before_visit === 1, feePaid: r.fee_paid_at !== null, inWorkshop: r.in_workshop === 1, reason: r.outcome,
+  status: r.status, joinsClaim: r.warranty === 1 && r.joins_smeg_claim === 1, feeBeforeVisit: r.fee_before_visit === 1, feePaid: r.fee_paid_at !== null, inWorkshop: r.in_workshop === 1, visitPlanned: r.visit_planned === 1, reason: r.outcome,
 });
 
 type JobRow = Record<string, unknown> & StateRow & {
@@ -285,7 +289,7 @@ function changesInWords(job: Job, after: Details["words"]): string[] {
 }
 
 const PAGE = 50;
-const WAITS_FOR_FEE = "(j.status = 'To book' AND j.fee_before_visit = 1 AND j.fee_paid_at IS NULL)";
+export const WAITS_FOR_FEE = "(j.status = 'To book' AND j.fee_before_visit = 1 AND j.fee_paid_at IS NULL)";
 
 /** Lower case the way SQLite does it: only A to Z. */
 const lower = (s: string) => s.replace(/[A-Z]/g, (l) => l.toLowerCase());
@@ -539,12 +543,13 @@ async function officeStep(db: BusinessDb, jobId: string, step: unknown, reason: 
   }
 }
 
-/** How each event reads on the timeline. A booked Visit writes its own line. */
+/** How each event reads on the timeline. A Visit that is booked or taken off writes its own line. */
 function describeEvent(event: JobEvent): string | null {
   switch (event.type) {
     case "feePaid": return "Fee marked as paid";
     case "feeNotPaid": return "Fee marked as not paid";
     case "visitBooked": return null;
+    case "visitTakenOff": return null;
     case "visitSaved": return `Visit report: ${event.result.toLowerCase()}`;
     case "takenToWorkshop": return "Taken to the workshop";
     case "workshopDone": return "Workshop repair done";
@@ -604,6 +609,8 @@ export async function applyJobEvent(c: Ctx, id: string, event: JobEvent, note: s
     return applyJobEvent(c, id, event, note, tries - 1);
   }
 
+  // Nobody should drive to a Job that is closed, or that waits to be booked again.
+  if (moved && was.visitPlanned && (closed || (event.type === "movedByHand" && next.status === "To book"))) await takeOffLaterDays(c, id);
   if (moved) {
     const transition: JobTransition = { jobId: id, from: was.status, to: next.status, closingReason: closed ? next.reason : null, at: now, byUserId: c.var.user.id };
     for (const listener of c.var.jobListeners) await listener(transition, { db });
@@ -612,7 +619,7 @@ export async function applyJobEvent(c: Ctx, id: string, event: JobEvent, note: s
 }
 
 /** With `when`, the note is written only if the change just before it in the same batch went through. */
-const jobNote = (c: Ctx, jobId: string, kind: string, note: string, when: "changes() > 0" | "1" = "1") =>
+export const jobNote = (c: Ctx, jobId: string, kind: string, note: string, when: "changes() > 0" | "1" = "1") =>
   c.var.db
     .prepare(
       `INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status, note, kind) SELECT ?, ?, ?, ?, status, status, ?, ? FROM job WHERE id = ? AND ${when} AND business_id = :business`,

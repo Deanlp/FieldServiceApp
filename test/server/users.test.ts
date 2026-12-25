@@ -29,7 +29,7 @@ describe("what each role may do", () => {
     const customer = (await call("POST", "/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
     const newJob = async () => (await call("POST", "/jobs", { customerId: customer.id, serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" }, warranty: false, feeBeforeVisit: false, appliance: { type: "Oven" }, reportedFault: "Not heating" })).body;
     const [job, other] = [await newJob(), await newJob()];
-    const book = async (jobId: string, technicianId: string, date = DAY) => (await call("POST", `/jobs/${jobId}/visits`, { technicianId, date, startTime: "08:00" })).body.visit;
+    const book = async (jobId: string, technicianId: string, date = DAY) => (await call("POST", `/jobs/${jobId}/visits`, { technicianId, date })).body;
     const visit = await book(job.id, ids.technician);
     const second = (await call("POST", "/users", { name: "Second", email: "second@example.co.za", role: "technician" })).body;
     const theirs = await book(other.id, second.id);
@@ -160,7 +160,7 @@ describe("switching a login off", () => {
     const { h, call, ids, cookies, status } = await setup();
     const customer = (await call("POST", "/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
     const job = (await call("POST", "/jobs", { customerId: customer.id, serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" }, warranty: false, feeBeforeVisit: false, appliance: { type: "Oven" }, reportedFault: "Not heating" })).body;
-    await call("POST", `/jobs/${job.id}/visits`, { technicianId: ids.technician, date: DAY, startTime: "08:00" });
+    await call("POST", `/jobs/${job.id}/visits`, { technicianId: ids.technician, date: DAY });
 
     expect((await call("PATCH", `/users/${ids.technician}`, { active: false })).body).toMatchObject({ active: false });
 

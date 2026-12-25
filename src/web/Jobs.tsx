@@ -517,7 +517,7 @@ function NextStep({ job, visits, message, error, onSave, onPlan }: { job: Job; v
   const inWorkshop = job.labels.includes("In the workshop");
   const close = <button className="secondary" onClick={() => setForm("early")}>Close the job…</button>;
   const plan = <button onClick={() => onPlan("new")}>Plan the visit</button>;
-  const planned = visits.find((v) => v.status === "Scheduled");
+  const planned = visits.find((v) => v.status === "Planned");
   const next = `${job.next}.`;
   const box: Record<string, [string, ReactNode]> = {
     "To book": job.labels.includes("Waiting for fee")
@@ -525,7 +525,7 @@ function NextStep({ job, visits, message, error, onSave, onPlan }: { job: Job; v
       : [next, <>{plan}{close}</>],
     "In progress": inWorkshop
       ? [next, <>{step("workshopDone", "Repaired, book the return", true)}{step("quoteSent", "Quote is sent")}{close}</>]
-      : [next, <>{planned ? <button className="secondary" onClick={() => onPlan({ visit: planned.id })}>Change the day</button> : visits.some((v) => v.status !== "Done") ? null : plan}{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
+      : [next, <>{planned ? <button className="secondary" onClick={() => onPlan({ visit: planned.id })}>Change the day</button> : plan}{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
     "To check": job.partsNeeded
       ? ["Read the report. The technician needs parts, so send a quote, or order them if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}{close}</>]
       : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{joinsClaim(job) ? "Checked, to submit to SMEG" : "Checked, close the job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],

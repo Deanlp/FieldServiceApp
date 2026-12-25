@@ -270,12 +270,12 @@ describe("a copied visit", () => {
     const view = await t.copyAll();
     expect(view).toMatchObject({ copied: { jobs: 1, visits: 2 }, last: { visits: 2 }, report: { unknownTechnician: { total: 0 } } });
     const [first, next] = await t.visits(5001);
-    expect(first).toMatchObject({ date: "2026-10-01", startTime: null, status: "Done", technician: { id: tumi.id, name: "Tumi" }, closeOut: { workNotes: "Fitted a seal.\nParts needed: Hinge\nResult in Bigin: Assessed - Parts needed" } });
-    expect(next).toMatchObject({ date: "2026-11-03", startTime: null, status: "Scheduled", technician: { id: tumi.id } });
+    expect(first).toMatchObject({ date: "2026-10-01", status: "Done", technician: { id: tumi.id, name: "Tumi" }, closeOut: { workNotes: "Fitted a seal.\nParts needed: Hinge\nResult in Bigin: Assessed - Parts needed" } });
+    expect(next).toMatchObject({ date: "2026-11-03", status: "Planned", technician: { id: tumi.id } });
 
     // The technician sees it on the day, with the earlier visit, and writes it up in Bigin for now.
-    expect(await t.get("/my/visits?date=2026-11-03", tumi.cookie)).toEqual([expect.objectContaining({ id: next.id, startTime: null, jobNumber: 5001 })]);
-    expect(await t.get(`/my/visits/${next.id}`, tumi.cookie)).toMatchObject({ fromBigin: true, nextStatus: null, startTime: null, pastVisits: [{ date: "2026-10-01", technicianName: "Tumi" }] });
+    expect(await t.get("/my/visits?date=2026-11-03", tumi.cookie)).toEqual([expect.objectContaining({ id: next.id, jobNumber: 5001 })]);
+    expect(await t.get(`/my/visits/${next.id}`, tumi.cookie)).toMatchObject({ fromBigin: true, pastVisits: [{ date: "2026-10-01", technicianName: "Tumi" }] });
     expect(await t.get("/my/jobs", tumi.cookie)).toEqual([expect.objectContaining({ number: 5001 })]);
   });
 
@@ -377,12 +377,12 @@ describe("a job from Bigin is read-only here", () => {
       ["POST", `/jobs/${job.id}/transition`, { to: "To check" }],
       ["POST", `/jobs/${job.id}/step`, { step: "takenToWorkshop" }],
       ["PATCH", `/jobs/${job.id}`, { reportedFault: "Changed" }],
-      ["POST", `/jobs/${job.id}/visits`, { technicianId: tumi.id, date: TODAY, startTime: "08:00" }],
+      ["POST", `/jobs/${job.id}/visits`, { technicianId: tumi.id, date: TODAY }],
       ["POST", `/jobs/${job.id}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1 }] }],
       ["PATCH", `/visits/${visit.id}`, { date: TODAY }],
-      ["POST", `/my/visits/${visit.id}/status`, { to: "On my way" }, tumi.cookie],
+      ["POST", `/visits/${visit.id}/move`, { to: "earlier" }],
+      ["DELETE", `/visits/${visit.id}`, {}],
       ["POST", `/my/visits/${visit.id}/close-out`, { workNotes: "x" }, tumi.cookie],
-      ["POST", `/my/visits/${visit.id}/undo`, {}, tumi.cookie],
       ["DELETE", `/my/visits/${visit.id}/photos/x`, {}, tumi.cookie],
     ];
     for (const [method, path, body, cookie] of tries) {
@@ -408,8 +408,8 @@ describe("Work on this job here", () => {
 
     // It is an ordinary job now.
     const [planned] = await t.visits(5001);
-    const moved = await t.call("PATCH", `/visits/${planned.id}`, { technicianId: tumi.id, date: TODAY, startTime: "08:00" });
-    expect(moved.body.visit).toMatchObject({ technician: { id: tumi.id, name: "Tumi" }, startTime: "08:00" });
+    const moved = await t.call("PATCH", `/visits/${planned.id}`, { technicianId: tumi.id, date: TODAY });
+    expect(moved.body).toMatchObject({ technician: { id: tumi.id, name: "Tumi" } });
     expect((await t.get("/parts/awaiting"))[0]).toMatchObject({ jobNumber: 5001, ordered: true, fromBigin: true });
     await t.call("POST", `/jobs/${id}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "Seal", quantity: 1 }] });
     expect((await t.open(5001)).bigin.parts).toBeNull(); // the real order takes its place

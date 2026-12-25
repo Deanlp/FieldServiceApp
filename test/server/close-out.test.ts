@@ -7,7 +7,6 @@ const JPEG = (extra = 16) => {
   b.set([0xff, 0xd8, 0xff, 0xe0]);
   return b;
 };
-const here = { lat: -34.5000, lng: 18.5000, accuracyMeters: 12 };
 
 async function setup(features: Partial<Features> = {}) {
   const h = harness(features);
@@ -30,23 +29,18 @@ async function setup(features: Partial<Features> = {}) {
   ).body;
   const techOne = await addTech("TechOne");
   const techTwo = await addTech("TechTwo");
-  const book = async (techId: string, date: string) => (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techId, date, startTime: "08:00" })).body.visit;
-  const onSite = async (visit: { id: string }, cookie = techOne.cookie) => {
-    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On my way", location: here }, cookie);
-    await call("POST", `/api/my/visits/${visit.id}/status`, { to: "On site", location: here }, cookie);
-  };
+  const book = async (techId: string, date: string) => (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techId, date })).body;
   const closeOut = (visit: { id: string }, body: Record<string, unknown> = {}, cookie = techOne.cookie) =>
-    call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced thermocouple, tested OK", partsUsed: [], partsNeeded: [], location: here, ...body }, cookie);
+    call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced thermocouple, tested OK", partsUsed: [], partsNeeded: [], ...body }, cookie);
   const upload = (visit: { id: string }, bytes: Uint8Array, type = "image/jpeg", cookie = techOne.cookie) =>
     h.callRaw("POST", `/api/my/visits/${visit.id}/photos`, bytes as unknown as BodyInit, { "content-type": type }, cookie);
-  return { h, owner, call, techOne, techTwo, job, book, onSite, closeOut, upload };
+  return { h, owner, call, techOne, techTwo, job, book, closeOut, upload };
 }
 
 describe("finishing a Visit", () => {
-  it("saves notes, fault category and parts, marks the Visit Done with a stamp, and updates the Job", async () => {
-    const { call, job, book, onSite, closeOut, techOne } = await setup();
+  it("saves notes, fault category and parts, marks the Visit Done, and updates the Job", async () => {
+    const { call, job, book, closeOut, techOne } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
 
     const res = await closeOut(visit, {
       workNotes: "  Replaced thermocouple, tested OK  ",
@@ -56,8 +50,7 @@ describe("finishing a Visit", () => {
     });
 
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ status: "Done", nextStatus: null, canUndo: true });
-    expect(res.body.stamps.map((s: { status: string }) => s.status)).toEqual(["On my way", "On site", "Done"]);
+    expect(res.body).toEqual({ id: visit.id, status: "Done" });
 
     const visits = (await call("GET", `/api/jobs/${job.id}/visits`)).body;
     expect(visits[0]).toMatchObject({
@@ -71,13 +64,12 @@ describe("finishing a Visit", () => {
     });
     expect((await call("GET", `/api/jobs/${job.id}`)).body).toMatchObject({ faultCategory: "Thermocouple / flame failure", partsNeeded: false });
     const timeline = (await call("GET", `/api/jobs/${job.id}/timeline`)).body.map((e: { note: string | null }) => e.note);
-    expect(timeline).toContain("TechOne finished the Visit (Mon 2 Nov 08:00 Visit)");
+    expect(timeline).toContain("TechOne finished the Visit (Mon 2 Nov Visit)");
   });
 
   it("flags parts still needed to finish the repair, and the Office sees the marker", async () => {
-    const { call, job, book, onSite, closeOut, techOne } = await setup();
+    const { call, job, book, closeOut, techOne } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
 
     await closeOut(visit, { partsNeeded: [{ partNumber: "NEW-123", description: "Oven door glass", quantity: 1 }] });
 
@@ -88,14 +80,15 @@ describe("finishing a Visit", () => {
     ]);
   });
 
-  it("only works once the Technician is on site, and only once", async () => {
-    const { book, closeOut, onSite, techOne } = await setup();
+  it("works once, and the Office can't move or take off a Visit that is done", async () => {
+    const { call, book, closeOut, techOne } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
 
-    expect((await closeOut(visit)).body.error).toBe("transition_not_allowed");
-    await onSite(visit);
     expect((await closeOut(visit)).status).toBe(200);
-    expect((await closeOut(visit)).body.error).toBe("transition_not_allowed");
+    expect((await closeOut(visit)).body.error).toBe("visit_not_editable");
+    expect((await call("PATCH", `/api/visits/${visit.id}`, { date: "2026-11-03" })).body.error).toBe("visit_not_editable");
+    expect((await call("POST", `/api/visits/${visit.id}/move`, { to: "later" })).body.error).toBe("visit_not_editable");
+    expect((await call("DELETE", `/api/visits/${visit.id}`)).body.error).toBe("visit_not_editable");
   });
 
   it.each([
@@ -105,33 +98,20 @@ describe("finishing a Visit", () => {
     ["a part with no description", { partsUsed: [{ partNumber: "1", description: " ", quantity: 1 }] }, "invalid_part"],
     ["a zero quantity", { partsNeeded: [{ partNumber: "1", description: "Seal", quantity: 0 }] }, "invalid_part"],
     ["a fractional quantity", { partsUsed: [{ partNumber: "1", description: "Seal", quantity: 1.5 }] }, "invalid_part"],
-    ["bad coordinates", { location: { lat: 200, lng: 0 } }, "invalid_location"],
   ])("refuses a close-out with %s and leaves the Visit open", async (_n, overrides, error) => {
-    const { call, book, onSite, closeOut, techOne } = await setup({ liveMap: true });
+    const { call, book, closeOut, techOne } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
 
     const res = await closeOut(visit, overrides);
 
     expect(res.status).toBe(400);
     expect(res.body.error).toBe(error);
-    expect((await call("GET", `/api/my/visits/${visit.id}`, undefined, techOne.cookie)).body.status).toBe("On site");
-  });
-
-  it("still finishes when location is unavailable", async () => {
-    const { book, onSite, closeOut, techOne } = await setup();
-    const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
-
-    const res = await closeOut(visit, { location: null });
-
-    expect(res.body.stamps.at(-1)).toMatchObject({ status: "Done", lat: null, lng: null });
+    expect((await call("GET", `/api/my/visits/${visit.id}`, undefined, techOne.cookie)).body.status).toBe("Planned");
   });
 
   it("belongs to the assigned Technician only, and not to the Office", async () => {
-    const { book, onSite, closeOut, techOne, techTwo, owner } = await setup();
+    const { book, closeOut, techOne, techTwo, owner } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
 
     expect((await closeOut(visit, {}, techTwo.cookie)).status).toBe(404);
     expect((await closeOut(visit, {}, owner)).status).toBe(404);
@@ -139,10 +119,9 @@ describe("finishing a Visit", () => {
 });
 
 describe("photos", () => {
-  it("uploads from the phone while on site, and the same bytes come back to the Technician and the Office", async () => {
-    const { h, call, job, book, onSite, upload, techOne, owner } = await setup();
+  it("uploads from the phone and the same bytes come back to the Technician and the Office", async () => {
+    const { h, call, job, book, upload, techOne, owner } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
     const bytes = JPEG(100);
     bytes[50] = 7;
 
@@ -160,30 +139,22 @@ describe("photos", () => {
     expect((await call("GET", `/api/jobs/${job.id}/visits`)).body[0].closeOut.photos).toEqual([{ id }]);
   });
 
-  it("is refused before the Technician is on site", async () => {
-    const { book, upload, techOne } = await setup();
-    const visit = await book(techOne.user.id, "2026-11-02");
-
-    expect((await upload(visit, JPEG())).status).toBe(400);
-  });
-
   it("is private: nobody signed out, and no Technician without a Visit on that Job, can see it", async () => {
-    const { h, call, book, onSite, upload, techOne, techTwo } = await setup();
+    const { h, call, book, upload, closeOut, techOne, techTwo } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
     const { id } = (await (await upload(visit, JPEG())).json()) as { id: string };
 
     expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {})).status).toBe(401);
     expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, techTwo.cookie)).status).toBe(404);
-    // Once TechTwo has a Visit on the same Job she may see the history.
-    await call("POST", `/api/jobs/${(await call("GET", "/api/jobs")).body.jobs[0].id}/visits`, { technicianId: techTwo.user.id, date: "2026-11-09", startTime: "08:00" });
+    // Once TechTwo has a Visit on the same Job, the history comes with it.
+    await closeOut(visit);
+    await call("POST", `/api/jobs/${(await call("GET", "/api/jobs")).body.jobs[0].id}/visits`, { technicianId: techTwo.user.id, date: "2026-11-09" });
     expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, techTwo.cookie)).status).toBe(200);
   });
 
   it("only accepts real JPEG, PNG or WebP images, up to 6 MB, and 12 per Visit", async () => {
-    const { book, onSite, upload, techOne } = await setup();
+    const { book, upload, techOne } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
 
     expect((await upload(visit, new TextEncoder().encode("<script>alert(1)</script>"), "image/jpeg")).status).toBe(415);
     expect((await upload(visit, JPEG(), "text/html")).status).toBe(415);
@@ -195,9 +166,8 @@ describe("photos", () => {
   });
 
   it("can be removed by the Technician until the Visit is Done", async () => {
-    const { h, book, onSite, upload, closeOut, techOne } = await setup();
+    const { h, book, upload, closeOut, techOne } = await setup();
     const visit = await book(techOne.user.id, "2026-11-02");
-    await onSite(visit);
     const { id } = (await (await upload(visit, JPEG())).json()) as { id: string };
 
     const del = await h.callRaw("DELETE", `/api/my/visits/${visit.id}/photos/${id}`, undefined, {}, techOne.cookie);
@@ -212,9 +182,8 @@ describe("photos", () => {
 
 describe("history for the next Visit", () => {
   it("shows earlier notes, parts and photos to the next Technician, and still no prices or billing details", async () => {
-    const { call, book, onSite, closeOut, upload, techOne, techTwo } = await setup();
+    const { call, book, closeOut, upload, techOne, techTwo } = await setup();
     const first = await book(techOne.user.id, "2026-11-02");
-    await onSite(first);
     const photo = (await (await upload(first, JPEG())).json()) as { id: string };
     await closeOut(first, {
       workNotes: "Assessed: door glass cracked",
@@ -229,7 +198,6 @@ describe("history for the next Visit", () => {
       {
         id: first.id,
         date: "2026-11-02",
-        startTime: "08:00",
         status: "Done",
         technicianName: "TechOne",
         workNotes: "Assessed: door glass cracked",

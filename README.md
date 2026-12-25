@@ -19,7 +19,6 @@ These parts are built but left out of the agreed first version. They are switche
 
 | Switch | What it hides |
 |---|---|
-| `liveMap` | The Live map, and asking a phone for its location |
 | `warranty` | The Warranty screen and the warranty section on a job |
 | `travelKm` | Travel km on visits and jobs, and the base address in Settings |
 | `stats` | The Stats screen and its downloads |
