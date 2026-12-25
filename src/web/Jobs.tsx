@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { FEATURES } from "../domain/features";
 import { api, ApiError } from "./api";
 import type { Contact } from "./Contacts";
 import { JobPartsSection } from "./Parts";
@@ -358,10 +359,12 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
           <strong>Customer:</strong> <button className="link inline" onClick={() => onOpenContact(job.customer.id)}>{job.customer.name}</button>
         </p>
         <ServiceAddress job={job} onSaved={(j) => { setJob(j); load(); }} />
-        <p className="small">
-          <strong>Travel:</strong> {km(job.travel.totalKm)} across all Visits
-          {job.travel.visitsMissingKm > 0 && <span className="tag warn">{job.travel.visitsMissingKm} missing km</span>}
-        </p>
+        {FEATURES.travelKm && (
+          <p className="small">
+            <strong>Travel:</strong> {km(job.travel.totalKm)} across all Visits
+            {job.travel.visitsMissingKm > 0 && <span className="tag warn">{job.travel.visitsMissingKm} missing km</span>}
+          </p>
+        )}
         <p>
           <strong>Payer:</strong> <button className="link inline" onClick={() => onOpenContact(job.payer.id)}>{job.payer.name}</button>
           {job.payerReference ? ` · Ref ${job.payerReference}` : ""}
@@ -373,7 +376,7 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
         </p>
         {a.purchaseDate && <p className="muted small">Purchased {a.purchaseDate}</p>}
       </div>
-      {job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
+      {FEATURES.warranty && job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
       <JobVisits jobId={job.id} open={job.nextStatuses.length > 0} onChanged={load} />
       <JobPartsSection jobId={job.id} status={job.status} canMoveToAwaitingParts={job.nextStatuses.includes("Awaiting parts")} onChanged={load} />
       <h3>Timeline</h3>
@@ -399,7 +402,7 @@ export function JobView({ id, onBack, onOpenContact }: { id: string; onBack: () 
   );
 }
 
-/** The service address, with Edit for the Office. Saving works out the Visits' travel km again. */
+/** The service address, with Edit for the Office. With travel km switched on, saving works out the Visits' km again. */
 function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => void }) {
   const [editing, setEditing] = useState(false);
   const [line, setLine] = useState(job.serviceAddress.line);
@@ -437,7 +440,9 @@ function ServiceAddress({ job, onSaved }: { job: Job; onSaved: (job: Job) => voi
         <label>Street address<input value={line} onChange={(e) => setLine(e.target.value)} maxLength={200} autoFocus /></label>
         <label>Suburb<input value={suburb} onChange={(e) => setSuburb(e.target.value)} maxLength={100} /></label>
       </div>
-      <p className="muted small">Travel km for this Job's Visits will be worked out again, except km someone typed in{job.status === "Claimed" ? " (this Job is claimed, so its km stay as they are)" : ""}.</p>
+      {FEATURES.travelKm && (
+        <p className="muted small">Travel km for this Job's Visits will be worked out again, except km someone typed in{job.status === "Claimed" ? " (this Job is claimed, so its km stay as they are)" : ""}.</p>
+      )}
       <div className="row">
         <button>Save address</button>
         <button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button>

@@ -7,7 +7,7 @@ const BASE = "5 Beacon Hill, Lantern Bay, Cape Town";
 const OAK_ROAD = "14 Kettle Lane, Milkwood, South Africa";
 
 async function setup({ base = BASE as string | null } = {}) {
-  const h = harness();
+  const h = harness({ travelKm: true, warranty: true });
   const owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   const tech = (await call("POST", "/api/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" })).body;

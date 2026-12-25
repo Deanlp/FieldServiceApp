@@ -5,7 +5,7 @@ import type { AppContext, Deps } from "./app";
 import { loadContacts, type Contact } from "./contacts";
 
 /**
- * One-way Contact pushes to outside systems (ADR 0005), with a visible status
+ * One-way Contact pushes to outside systems, switched off since ADR 0006 (`contactPush`), with a visible status
  * and automatic retries. The app is the master: nothing is read back.
  *
  * - Bigin gets every new or changed Contact.
@@ -146,8 +146,10 @@ export async function pushContact(db: D1Database, deps: Deps, system: SyncSystem
 /**
  * After a Contact is created or edited: queue it for Bigin (always) and for
  * Zoho Books (only if it is already there), then push after the response.
+ * Does nothing while Contact pushes are switched off.
  */
 export async function contactSaved(c: Context<AppContext>, contactId: string) {
+  if (!c.var.deps.features.contactPush) return;
   const db = c.env.DB;
   const now = c.var.deps.clock.now();
   await db.batch([

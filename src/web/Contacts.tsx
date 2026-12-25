@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { FEATURES } from "../domain/features";
 import { api, ApiError } from "./api";
 import { ContactJobs, JobView, NewJob } from "./Jobs";
 
@@ -183,24 +184,26 @@ function ContactView({
         ))}
         <button className="secondary" onClick={() => setEditing(true)}>Edit</button>
       </div>
-      <div className="card stack small">
-        <SyncLine
-          contactId={contact.id}
-          system="zoho-books"
-          label="Zoho Books"
-          notYet="Not in Zoho Books yet. It is sent automatically when a Quote or invoice needs it."
-          status={contact.sync?.zohoBooks ?? null}
-          onChange={(zohoBooks) => setContact({ ...contact, sync: { ...contact.sync!, zohoBooks } })}
-        />
-        <SyncLine
-          contactId={contact.id}
-          system="bigin"
-          label="Bigin"
-          notYet="Not sent to Bigin yet."
-          status={contact.sync?.bigin ?? null}
-          onChange={(bigin) => setContact({ ...contact, sync: { ...contact.sync!, bigin } })}
-        />
-      </div>
+      {FEATURES.contactPush && (
+        <div className="card stack small">
+          <SyncLine
+            contactId={contact.id}
+            system="zoho-books"
+            label="Zoho Books"
+            notYet="Not in Zoho Books yet. It is sent automatically when a Quote or invoice needs it."
+            status={contact.sync?.zohoBooks ?? null}
+            onChange={(zohoBooks) => setContact({ ...contact, sync: { ...contact.sync!, zohoBooks } })}
+          />
+          <SyncLine
+            contactId={contact.id}
+            system="bigin"
+            label="Bigin"
+            notYet="Not sent to Bigin yet."
+            status={contact.sync?.bigin ?? null}
+            onChange={(bigin) => setContact({ ...contact, sync: { ...contact.sync!, bigin } })}
+          />
+        </div>
+      )}
       <button onClick={() => onNewJob(contact)}>New Job</button>
       <h3>Jobs</h3>
       <ContactJobs contactId={contact.id} onOpen={onOpenJob} />

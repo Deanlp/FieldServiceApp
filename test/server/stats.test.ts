@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { harness } from "../support/auth";
 
 async function setup() {
-  const h = harness();
+  const h = harness({ stats: true });
   let owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   /** Office sessions last 14 days, so tests that jump the clock further sign in again. */

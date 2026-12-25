@@ -7,7 +7,7 @@ const nearer = { lat: -34.4861, lng: 18.5088, accuracyMeters: 8 };
 const rows = async () => (await env.DB.prepare("SELECT COUNT(*) AS n FROM visit_position").first<{ n: number }>())!.n;
 
 async function setup() {
-  const h = harness();
+  const h = harness({ liveMap: true });
   let owner = await h.setupOwner();
   const call = (method: string, path: string, body?: unknown, cookie = owner) => h.call(method, path, body, cookie);
   const addTech = async (name: string) => {

@@ -168,6 +168,7 @@ export function contactRoutes() {
   r.get("/:id", async (c) => {
     const [contact] = await loadContacts(c.env.DB, [c.req.param("id")]);
     if (!contact) return c.json({ error: "not_found" }, 404);
+    if (!c.var.deps.features.contactPush) return c.json(contact);
     return c.json({ ...contact, sync: await syncStatuses(c.env.DB, contact.id) });
   });
 

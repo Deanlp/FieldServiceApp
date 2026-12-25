@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { FEATURES } from "../domain/features";
 import { api, ApiError } from "./api";
 import { rands } from "./ItemSearch";
 import { TravelLine, type VisitTravel } from "./Travel";
@@ -196,7 +197,7 @@ export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boo
               <div>
                 <strong>{dayLabel(v.date)} {v.startTime}–{endTime(v.startTime, v.durationMinutes)}</strong>
                 <div className="muted small">{v.technician.name} · {v.status}</div>
-                <TravelLine visitId={v.id} travel={v.travel} onChanged={kmChanged} />
+                {FEATURES.travelKm && <TravelLine visitId={v.id} travel={v.travel} onChanged={kmChanged} />}
                 {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
                 {v.closeOut && v.closeOut.partsUsed.length > 0 && (
                   <div className="small">Fitted: {v.closeOut.partsUsed.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}${p.unitPrice != null ? ` @ ${rands(p.unitPrice)}` : ""}`).join("; ")}</div>
@@ -213,7 +214,7 @@ export function JobVisits({ jobId, open, onChanged }: { jobId: string; open: boo
                 )}
                 {v.stamps && v.stamps.length > 0 && (
                   <div className="muted small">
-                    {v.stamps.map((st) => `${st.status} ${clock(st.at)}${st.lat === null ? " (no location)" : ""}`).join(" · ")}
+                    {v.stamps.map((st) => `${st.status} ${clock(st.at)}${FEATURES.liveMap && st.lat === null ? " (no location)" : ""}`).join(" · ")}
                   </div>
                 )}
               </div>

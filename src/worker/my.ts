@@ -98,12 +98,13 @@ export function myRoutes() {
 
   r.post("/visits/:id/status", async (c) => {
     const db = c.env.DB;
+    const { features } = c.var.deps;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; location?: unknown };
     let loc;
     try {
-      loc = parseLocation(b.location);
+      loc = features.liveMap ? parseLocation(b.location) : null; // never kept while the live map is off
     } catch (e) {
       if (e instanceof Invalid) return c.json({ error: e.message }, 400);
       throw e;
@@ -134,6 +135,7 @@ export function myRoutes() {
 
   r.post("/visits/:id/close-out", async (c) => {
     const db = c.env.DB;
+    const { features } = c.var.deps;
     const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
     if (visit.status !== "On site") return c.json({ error: "transition_not_allowed" }, 400);
@@ -143,10 +145,10 @@ export function myRoutes() {
     let used, needed;
     let km: number | null | undefined;
     try {
-      loc = parseLocation(b.location);
+      loc = features.liveMap ? parseLocation(b.location) : null; // never kept while the live map is off
       used = parseParts(b.partsUsed);
       needed = parseParts(b.partsNeeded);
-      km = parseKm(b.roundTripKm);
+      km = features.travelKm ? parseKm(b.roundTripKm) : undefined;
     } catch (e) {
       if (e instanceof Invalid || e instanceof InvalidPart || e instanceof InvalidKm) return c.json({ error: e.message }, 400);
       throw e;
@@ -163,7 +165,7 @@ export function myRoutes() {
     const now = c.var.deps.clock.now();
     // Parts picked from the item list keep their link and take the item's price; an id that is
     // no longer on the list (refreshed meanwhile) is saved as a typed-in part.
-    const items = await itemsById(db, [...used, ...needed].flatMap((p) => (p.itemId ? [p.itemId] : [])));
+    const items = await itemsById(db, features.itemSearch ? [...used, ...needed].flatMap((p) => (p.itemId ? [p.itemId] : [])) : []);
     const partRow = (kind: "used" | "needed", p: Part, i: number) => {
       const item = p.itemId ? items.get(p.itemId) : undefined;
       return db

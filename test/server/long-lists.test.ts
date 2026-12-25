@@ -2,14 +2,15 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { selectByIds } from "../../src/worker/by-ids";
 import { itemsById } from "../../src/worker/ledger";
+import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
 const N = 250; // more than D1's 100 bound values in one query
 const nr = (i: number) => String(i).padStart(3, "0");
 const each = (make: (i: number) => D1PreparedStatement) => env.DB.batch(Array.from({ length: N }, (_, i) => make(i)));
 
-async function setup() {
-  const h = harness();
+async function setup(features: Partial<Features> = {}) {
+  const h = harness(features);
   const cookie = await h.setupOwner();
   const owner = (await h.call("GET", "/api/me", undefined, cookie)).body.id as string;
   const get = (path: string) => h.call("GET", path, undefined, cookie);
@@ -63,7 +64,7 @@ describe(`lists of ${N}`, () => {
   });
 
   it("warranty jobs, each with its own visit", async () => {
-    const { get, job, visit } = await setup();
+    const { get, job, visit } = await setup({ warranty: true });
     await each((i) => job(i, "Ready to claim"));
     await each((i) => visit(i, `j${nr(i)}`));
     const res = await get("/api/warranty");

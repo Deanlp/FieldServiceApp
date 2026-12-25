@@ -1,3 +1,4 @@
+import { FEATURES } from "../domain/features";
 import type { Crm, Ledger } from "./adapters";
 import { biginCrm } from "./adapters/bigin";
 import { geoapifyDistance } from "./adapters/geoapify";
@@ -44,7 +45,7 @@ function depsFor(env: Env): Deps {
         : base.mailer;
   return { ...base, mailer, ledger: ledgerFor(env, base.ledger), crm: crmFor(env, base.crm),
     distance: env.GEOAPIFY_API_KEY ? geoapifyDistance({ apiKey: env.GEOAPIFY_API_KEY }) : base.distance,
-    clock: { now: () => Date.now() } };
+    clock: { now: () => Date.now() }, features: FEATURES };
 }
 
 let app: ReturnType<typeof createApp> | undefined;

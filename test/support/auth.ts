@@ -1,13 +1,17 @@
 import { env } from "cloudflare:workers";
+import type { Features } from "../../src/domain/features";
 import { createApp } from "../../src/worker/app";
 import { runScheduled } from "../../src/worker/scheduled";
 import { fakeAdapters } from "./fakes";
 
 export const SETUP_TOKEN = "test-setup-token";
 
-/** A test harness around the real API with recording fakes and a controllable clock. */
-export function harness() {
-  const deps = fakeAdapters();
+/**
+ * A test harness around the real API with recording fakes and a controllable clock.
+ * Parts of the app are on or off as shipped, unless a test switches one on: `harness({ stats: true })`.
+ */
+export function harness(features: Partial<Features> = {}) {
+  const deps = fakeAdapters(features);
   const app = createApp(deps);
 
   async function call(method: string, path: string, body?: unknown, cookie?: string, extraHeaders: Record<string, string> = {}) {
