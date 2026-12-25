@@ -13,12 +13,24 @@ One repair of one appliance for one **Customer**, at one address, from the first
 _Avoid_: Ticket, work order, case
 
 **Warranty Job**:
-A **Job** covered by SMEG's manufacturer warranty, paid by SMEG through the monthly **Warranty Claim** rather than by invoice. When finished, it waits in one status until it is in the claim (ADR 0008).
+A **Job** covered by SMEG's manufacturer warranty, paid by SMEG through the monthly **Warranty Claim** rather than by invoice. When finished, it waits in "To submit to SMEG" until it is in the claim (ADR 0008).
 _Avoid_: Guarantee job, in-warranty
 
 **Private Job**:
 A **Job** not covered by SMEG warranty, invoiced to its **Payer**.
 _Avoid_: Out-of-warranty job, COD job, cash job
+
+**Status**:
+Where a **Job** stands. There are seven, in this order: To book, In progress, To check, Waiting for approval, Waiting for parts, To submit to SMEG, Closed (ADR 0011).
+_Avoid_: Stage, phase
+
+**Label**:
+A second fact beside the **Status**. There are two: "Waiting for fee" on a **Job** in To book, and "In the workshop" while the appliance is there.
+_Avoid_: Tag, flag, sub-status
+
+**Closing reason**:
+Why a **Job** closed: Repaired, Client declined, Can't be repaired, or Cancelled.
+_Avoid_: Outcome, result
 
 **Visit**:
 A single trip by a **Technician** to the **Customer** as part of a **Job**. A **Job** has one or more **Visits** (e.g. diagnosis, then a return visit to fit parts). It has a day and a place in the driving order, and no time (ADR 0007).
@@ -29,7 +41,7 @@ The priced proposal for a **Private Job**, which the **Payer** must approve befo
 _Avoid_: Estimate, proposal
 
 **Fee before the visit**:
-The assessment fee that has to be paid before the first **Visit** is booked. Only for a **Job** that the client pays for: partner jobs and **Warranty Jobs** are booked straight away.
+The assessment fee that has to be paid before the first **Visit** is booked. Only for a **Job** that the client pays for: partner jobs and **Warranty Jobs** are booked straight away. Until it is marked as paid, the **Job** has the **Label** "Waiting for fee".
 _Avoid_: Call-out fee, deposit
 
 **To-do**:

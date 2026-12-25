@@ -11,6 +11,7 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - Parts left out of the first version are switched off in `src/domain/features.ts`. Don't build on them, and don't delete them. A new route of such a part goes in `FEATURE_ROUTES` in `src/worker/app.ts`.
 - Every record belongs to a business (ADR 0010). A new table gets `business_id TEXT NOT NULL REFERENCES business(id)` and a place in `OWNED` in `src/worker/business.ts`, unless its rows only hang off a parent that has one. A link to another such record includes the business: `FOREIGN KEY (business_id, job_id) REFERENCES job(business_id, id)`.
 - After sign-in, routes use `c.var.db`, never `c.env.DB`, and write `:business` in their queries. Never take the business from the request. Check that a parent belongs to the business before reading or changing rows that only hang off it.
+- A Job's status and labels change in one place: `applyJobEvent` in `src/worker/jobs.ts`, which asks `src/domain/job-lifecycle.ts` (ADR 0011). Never write `job.status` anywhere else.
 - A new route goes in the lists in `test/server/businesses.test.ts`, which fails until it is there.
 - D1 accepts at most 100 bound values in a query. For a list of ids, use `selectByIds` in `src/worker/by-ids.ts`.
 
