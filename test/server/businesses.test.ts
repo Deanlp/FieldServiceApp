@@ -28,6 +28,7 @@ async function fill(h: Harness, owner: string, word: string) {
   const tech = await call("POST", "/users", { name: `${word} Tech`, email: `tech@${low}.example`, role: "technician" });
   const techCookie = await h.signIn(`tech@${low}.example`);
   const { contact } = await call("POST", "/contacts", { kind: "person", name: `${word} Person`, phones: ["082 123 4567"], email: "same@home.example", addresses: [{ line: `2 ${word} Lane`, suburb: "Milkwood" }] });
+  const company = (await call("POST", "/contacts", { kind: "organisation", name: `${word} Rentals` })).contact;
   await call("PATCH", "/settings", { messageName: `${word} name`, fee: "123", coverPeriod: `${word} period` });
   await call("PUT", "/settings/messages/quote", { text: `${word} wording` });
   const partner = (await call("POST", "/settings/partners", { name: `${word} Partner`, joinsSmegClaim: true })).partners.at(-1);
@@ -96,6 +97,9 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /contacts/:id": (id) => ["office", `/contacts/${id.contact}`],
   "GET /contacts/:id/jobs": (id) => ["office", `/contacts/${id.contact}/jobs`],
   "PATCH /contacts/:id": (id) => ["office", `/contacts/${id.contact}`, { kind: "person", name: "Changed", phones: ["082 123 4567"] }],
+  "GET /contacts/:id/history": (id) => ["office", `/contacts/${id.contact}/history`],
+  "DELETE /contacts/:id": (id) => ["office", `/contacts/${id.contact}`],
+  "POST /contacts/:id/merge": (id) => ["office", `/contacts/${id.contact}/merge`, { other: "missing", keep: {} }],
   "POST /contacts/:id/sync/:system": (id) => ["office", `/contacts/${id.contact}/sync/zoho-books`],
   "GET /jobs/:id": (id) => ["office", `/jobs/${id.job}`],
   "GET /jobs/:id/timeline": (id) => ["office", `/jobs/${id.job}/timeline`],
@@ -145,6 +149,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
 /** Routes that answer with a list, a search or a sum: they hold the business's own records and none of the other's. */
 const LISTS: Record<string, [who: Who, path: string][]> = {
   "GET /contacts": [["office", "/contacts?q=082"], ["office", "/contacts?q=same@home"], ["office", "/contacts?q=Person"]],
+  "GET /contacts/list": [["office", "/contacts/list"], ["office", "/contacts/list?kind=organisation"], ["office", "/contacts/list?q=082"], ["office", "/contacts/list?q=Person"]],
   "GET /jobs": [["office", "/jobs"], ["office", "/jobs?open=true"], ["office", "/jobs?status=Waiting%20for%20parts"], ["office", "/jobs?q=082%20123"], ["office", "/jobs?q=Person"], ["office", "/jobs?q=Partner"]],
   "GET /parts/awaiting": [["office", "/parts/awaiting"]],
   "GET /schedule": [["office", `/schedule?from=${TODAY}&to=${TODAY}`]],
@@ -269,6 +274,8 @@ describe("two businesses in one app", () => {
     expect(await post("/jobs", { ...job, faultCategory: "Second fault" })).toBe("unknown_fault_category");
     expect(await post("/todos", { what: "x", who: second.ids.tech })).toBe("person_required");
     expect(await post("/todos", { what: "x", who: first.ids.tech, job: second.ids.job })).toBe("job_not_found");
+    expect(await post("/contacts", { kind: "person", name: "X", companyId: second.ids.contact })).toBe("company_not_found");
+    expect(await post(`/contacts/${first.ids.contact}/merge`, { other: second.ids.contact, keep: { name: "X" } })).toBe("not_found");
     expect((await h.call("PUT", `/api/jobs/${first.ids.job}/assigned`, { who: second.ids.tech }, first.owner)).body.error).toBe("person_required");
     expect((await h.call("GET", `/api/todos?job=${second.ids.job}`, undefined, first.owner)).body).toEqual({ open: [], done: [] });
     expect(await post(`/jobs/${first.ids.job}/visits`, { technicianId: second.ids.tech, date: TODAY })).toBe("technician_required");
@@ -323,7 +330,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "job", "job_assigned", "job_bigin", "job_reader_use", "ledger_item", "part_order", "partner", "photo", "picklist_item", "todo", "visit", "visit_before", "visit_bigin", "visit_part"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "contact_event", "job", "job_assigned", "job_bigin", "job_reader_use", "ledger_item", "part_order", "partner", "photo", "picklist_item", "todo", "visit", "visit_before", "visit_bigin", "visit_part"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
@@ -351,6 +358,9 @@ describe("the database itself", () => {
     await link(message, FIRST_BUSINESS, first.ids.job, second.ids.contact, first.ids.tech);
     await link(message, FIRST_BUSINESS, first.ids.job, first.ids.contact, second.ids.tech);
     for (const [column, id] of [["for_user", second.ids.tech], ["made_by", second.ids.tech], ["job_id", second.ids.job]]) await link(`UPDATE todo SET ${column} = ? WHERE id = ?`, id, first.ids.todo);
+    const event = "INSERT INTO contact_event (id, business_id, contact_id, at, by_user, note) VALUES ('e1', ?, ?, 0, ?, 'x')";
+    await link(event, FIRST_BUSINESS, second.ids.contact, first.ids.tech);
+    await link(event, FIRST_BUSINESS, first.ids.contact, second.ids.tech);
     await link("UPDATE job_assigned SET user_id = ? WHERE job_id = ?", second.ids.tech, first.ids.job);
     await link("UPDATE photo SET visit_id = ? WHERE id = ?", second.ids.done, first.ids.photo);
     await link("UPDATE photo SET job_id = ? WHERE id = ?", second.ids.job, first.ids.photo);

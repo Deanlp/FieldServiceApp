@@ -100,7 +100,9 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["the planner on another day", () => "/planner?day=2027-02-10", () => "Planner", "Nothing planned."],
     ["Parts", () => "/parts", () => "Parts", "Overdue"],
     ["To-dos", () => "/to-dos", () => "To-dos", "Phone the agent about the keys"],
-    ["People", () => "/people", () => "People", "Find a contact"],
+    ["People", () => "/people", () => "People", "Nandi Example"],
+    ["the companies", () => "/people?show=companies", () => "People", "Milkwood Rentals"],
+    ["merging two contacts", () => `/people/${contact.id}/merge`, () => "Merge", "When Nandi Example is in the app twice"],
     ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
     ["a contact from Bigin", () => "/people/copied", () => "Peter Sample", "Change this in Bigin"],
     ["the report of a visit", () => `/jobs/AR${paid.number}/visits/${visit.id}/report`, () => "Visit report", "There is no report yet."],
@@ -109,6 +111,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["a message that needs something filled in", () => "/jobs/AR501/message?kind=parts-ordered", () => "Message", "Fill in [date] first."],
     ["a company", () => "/people/company", () => "Milkwood Rentals", "Peter Sample"],
     ["a new contact", () => "/people/new", () => "New contact"],
+    ["a new company", () => "/people/new?kind=company", () => "New company", "Email for quotes and invoices"],
     ["a new job for a contact", () => `/people/${contact.id}/new-job`, () => "New job", "Nandi Example"],
     ["a new job for another appliance", () => `/jobs/new?like=AR${paid.number}`, () => "New job", "Marguerite van der Voorbeeld-Placeholder"],
     ["Settings", () => "/settings", () => "Settings", "Partners"],
@@ -296,7 +299,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     const opened = await whatsApp(office);
     await office.goto("/people/new");
     await office.getByLabel("Name").fill("Olivia Overseas");
-    await office.getByLabel("Phone", { exact: true }).fill("+44 (0)20 7946 0958");
+    await office.getByLabel("WhatsApp number").fill("+44 (0)20 7946 0958");
     await office.getByLabel("Suburb").fill("Milkwood");
     await office.getByRole("button", { name: "Save", exact: true }).click();
     await office.getByRole("link", { name: "+44 207 946 0958" }).waitFor();
@@ -467,7 +470,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
       await office.getByLabel("Billing contact", { exact: true }).fill("Lindiwe Landlord");
       await office.getByRole("button", { name: "New contact for Lindiwe Landlord" }).click();
       expect(await office.getByLabel("Name").inputValue()).toBe("Lindiwe Landlord");
-      await office.getByLabel("Phone").fill("083 555 0122"); // it is Marguerite's
+      await office.getByLabel("WhatsApp number").fill("083 555 0122"); // it is Marguerite's
       await office.getByRole("button", { name: "Save", exact: true }).click();
       await office.getByText(/also belongs to (Marguerite|Peter)/).waitFor();
       expect(await office.getByLabel("Street address").inputValue()).toBe("14 Kettle Lane, the cottage");
@@ -562,7 +565,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
         await office.getByRole("button", { name: "New contact from the message" }).first().click();
         await expect.poll(() => heading(office).textContent()).toBe("New contact at the address");
         expect(await office.getByLabel("Name").inputValue()).toBe("Zanele Pretend");
-        expect(await office.getByLabel("Phone").inputValue()).toBe("071 555 0123");
+        expect(await office.getByLabel("WhatsApp number").inputValue()).toBe("071 555 0123");
         expect(await office.getByLabel("Street address").inputValue()).toBe("18 Acorn Street");
         await office.getByRole("button", { name: "Save", exact: true }).click();
         await expect.poll(() => field("Problem").inputValue()).toBe("Not cold, and noisy");
@@ -609,7 +612,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     expect(await office.locator('a[href^="tel:"]').count()).toBe(1);
     await office.getByRole("link", { name: "Milkwood Rentals" }).click();
     await expect.poll(() => heading(office).textContent()).toBe("Milkwood Rentals");
-    await office.getByRole("link", { name: "Peter Sample" }).click();
+    await office.getByRole("link", { name: /^Peter Sample/ }).first().click();
     await expect.poll(() => at(office)).toBe("/people/copied");
   });
 
@@ -640,7 +643,85 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.getByLabel("Find a contact").fill("082 555 0199");
     await office.getByRole("link", { name: "New contact for 082 555 0199" }).click();
     expect(at(office)).toBe("/people/new");
-    expect(await office.getByLabel("Phone", { exact: true }).inputValue()).toBe("082 555 0199");
+    expect(await office.getByLabel("WhatsApp number").inputValue()).toBe("082 555 0199");
+  });
+
+  it("keeps companies with their contacts, and takes a contact out again", async () => {
+    const shot = async (name: string) => { if (SHOTS) await office.screenshot({ path: `${SHOTS}/people-${name}.png`, fullPage: true }); };
+    await office.goto("/people");
+    await office.getByRole("link", { name: /^Nandi Example/ }).waitFor();
+    await shot("contacts");
+    await office.getByRole("button", { name: /^Companies/ }).click();
+    await office.getByLabel("Find a company").fill("Seaview Lettings");
+    await office.getByText("No matching company.").waitFor();
+    await office.getByRole("link", { name: "New company for Seaview Lettings" }).click();
+    expect(await office.getByLabel("Company name").inputValue()).toBe("Seaview Lettings");
+    await office.getByLabel("Email for quotes and invoices").fill("quotes@seaview.example");
+    await office.getByLabel("Notes").fill("Quote before every repair");
+    await office.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => heading(office).textContent()).toBe("Seaview Lettings");
+    expect(await office.title()).toBe("Company · Happy Appliances");
+
+    await office.getByRole("button", { name: "+ New contact at this company" }).click();
+    await office.getByText("Take out of this company").waitFor();
+    expect(await flaws(office)).toEqual([]);
+    await office.getByLabel("Name").fill("Anele Testcase");
+    await office.getByLabel("WhatsApp number").fill("084 555 0103");
+    await office.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => heading(office).textContent()).toBe("Anele Testcase");
+    const anele = at(office).split("/").pop()!;
+    await send(office, "POST", "/jobs", { customerId: contact.id, payerId: anele, serviceAddress: { line: "9 Kettle Lane", suburb: "Milkwood" }, appliance: { type: "Oven" }, reportedFault: "Cold" });
+    await office.getByRole("link", { name: "Seaview Lettings" }).click();
+    await office.getByText("Anele Testcase, 9 Kettle Lane, Milkwood").waitFor();
+    await office.getByText("Billing", { exact: true }).waitFor();
+    expect(await flaws(office)).toEqual([]);
+    await shot("company");
+
+    // Out of the company, and back in through the search.
+    await office.getByRole("link", { name: /^Anele Testcase/ }).first().click();
+    await office.getByRole("button", { name: "Edit" }).click();
+    await office.getByRole("button", { name: "Take out of this company" }).click();
+    await office.getByRole("button", { name: "Save", exact: true }).click();
+    await office.getByText("Not linked to a company").waitFor();
+    await office.getByRole("button", { name: "Edit" }).click();
+    await office.getByLabel("Company, if there is one").fill("seaview");
+    await office.getByRole("button", { name: "Seaview Lettings" }).click();
+    await office.getByRole("button", { name: "Save", exact: true }).click();
+    await office.getByRole("link", { name: "Seaview Lettings" }).waitFor();
+    await office.getByText("History").click();
+    await office.getByText("Company: Seaview Lettings → not set").waitFor();
+    expect(await flaws(office)).toEqual([]);
+    await shot("contact");
+
+    // A contact with a job can't be deleted.
+    office.once("dialog", (d) => d.accept());
+    await office.getByRole("button", { name: "Delete" }).click();
+    await office.getByText("This one is on a job, so it can't be deleted.").waitFor();
+  });
+
+  it("merges a contact that is there twice, and moves the jobs", async () => {
+    const twin = (await send(office, "POST", "/contacts", { kind: "person", name: "A. Testcase", phones: ["071 555 0104"], notes: "Call after four" })).contact;
+    await send(office, "POST", "/jobs", { customerId: twin.id, serviceAddress: { line: "7 Protea Close", suburb: "Milkwood" }, appliance: { type: "Hob" }, reportedFault: "Clicks" });
+    await office.goto("/people");
+    await office.getByLabel("Find a contact").fill("Anele");
+    await office.getByRole("link", { name: /^Anele Testcase/ }).click();
+    await office.getByRole("link", { name: "Merge with another one" }).click();
+    await office.getByLabel("Find the other one").fill("testcase");
+    await office.getByRole("button", { name: /^A. Testcase/ }).click();
+    await office.getByText("Choose what to keep").waitFor();
+    for (const size of [PHONE, COMPUTER]) {
+      await office.setViewportSize(size);
+      expect(await flaws(office)).toEqual([]);
+    }
+    if (SHOTS) await office.screenshot({ path: `${SHOTS}/people-merge.png`, fullPage: true });
+    office.once("dialog", (d) => d.accept());
+    await office.getByRole("button", { name: "Merge them" }).click();
+    await expect.poll(() => heading(office).textContent()).toBe("Anele Testcase");
+    await office.getByText("7 Protea Close, Milkwood").waitFor();
+    await office.getByRole("link", { name: "071 555 0104" }).waitFor();
+    await office.getByText("Call after four").first().waitFor();
+    const { status } = await office.request.get(`${ORIGIN}/api/contacts/${twin.id}`).then((r) => ({ status: r.status() }));
+    expect(status).toBe(404);
   });
 
   it("saves a contact without a number, and one with an odd number once asked", async () => {
@@ -649,7 +730,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => heading(office).textContent()).toBe("Lindiwe Demo");
     await office.getByRole("button", { name: "Edit" }).click();
-    await office.getByLabel("Phone", { exact: true }).fill("20 7946 0958");
+    await office.getByLabel("WhatsApp number").fill("20 7946 0958");
     await office.getByRole("button", { name: "Save", exact: true }).click();
     await office.getByText("Check it, or save it as it is.").waitFor();
     expect(await flaws(office)).toEqual([]);

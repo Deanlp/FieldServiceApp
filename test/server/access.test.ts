@@ -18,7 +18,7 @@ const SIGNED_IN = [
 ];
 
 const OWNER = [
-  "GET /users", "POST /users", "PATCH /users/:id", "POST /users/:id/sign-out",
+  "POST /contacts/:id/merge", "GET /users", "POST /users", "PATCH /users/:id", "POST /users/:id/sign-out",
   "GET /settings", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "PATCH /settings/partners/:id",
   "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
 ];
