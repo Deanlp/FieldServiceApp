@@ -7,7 +7,7 @@ import { harness } from "../support/auth";
 
 /** Two businesses in one database: neither may ever see or change anything of the other (#33, ADR 0010). */
 
-const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, jobReader: true };
+const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, booksLinks: true, jobReader: true };
 const OTHER = "other-business";
 const here = { lat: -34.5, lng: 18.5, accuracyMeters: 12 };
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -180,6 +180,7 @@ const OTHERWISE = [
   "GET /health", "GET /me", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
   "POST /contacts", "POST /jobs", "POST /jobs/alike", "POST /jobs/seen-before", "POST /todos", "POST /my/todos", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
   "GET /jobs/counts", "GET /jobs/claim.xlsx", "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}", "GET /job-reader", "POST /job-reader/read",
+  "GET /books-links", "POST /books-links/page", "PUT /books-links/list.xlsx", "GET /books-links/list.xlsx",
 ];
 
 describe("two businesses in one app", () => {
@@ -316,11 +317,11 @@ describe("two businesses in one app", () => {
 
   it("only the first uses the Zoho Books and Bigin accounts", async () => {
     const { h, first, second } = await setup();
-    const sent = () => JSON.stringify([h.deps.calls.crm, h.deps.calls.ledger]);
+    const sent = () => JSON.stringify([h.deps.calls.crm, h.deps.calls.ledger, h.deps.calls.books]);
     await h.call("POST", `/api/contacts/${first.ids.contact}/sync/zoho-books`, undefined, first.owner);
     expect(sent()).toContain("First Person");
     expect((await h.call("POST", `/api/contacts/${second.ids.contact}/sync/bigin`, undefined, second.owner)).status).toBe(404);
-    for (const [method, path] of [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"], ["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/start"]] as const) {
+    for (const [method, path] of [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"], ["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/start"], ["GET", "/books-links"], ["POST", "/books-links/page"], ["GET", "/books-links/list.xlsx"]] as const) {
       expect((await h.call(method, `/api${path}`, undefined, second.owner)).status).toBe(404);
     }
     await env.DB.prepare("INSERT INTO contact_sync (contact_id, system, status, next_attempt_at) VALUES (?, 'zoho_books', 'pending', 0)").bind(second.ids.contact).run();

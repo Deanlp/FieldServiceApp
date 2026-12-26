@@ -4,7 +4,7 @@ import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
 /** Who may use which route (the table in #36, checked for every route in #44). */
-const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, jobReader: true };
+const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, booksLinks: true, jobReader: true };
 
 /** Without signing in. Nothing here says anything about a client. */
 const OPEN = ["GET /health", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out"];
@@ -21,6 +21,7 @@ const OWNER = [
   "POST /contacts/:id/merge", "GET /users", "POST /users", "PATCH /users/:id", "POST /users/:id/sign-out",
   "GET /settings", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "PATCH /settings/partners/:id",
   "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
+  "GET /books-links", "POST /books-links/page", "PUT /books-links/list.xlsx", "GET /books-links/list.xlsx",
 ];
 
 const routesOf = (h: ReturnType<typeof harness>) =>

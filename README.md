@@ -24,6 +24,7 @@ These parts are built but left out of the agreed first version. They are switche
 | `stats` | The Stats screen and its downloads |
 | `itemSearch` | Searching the Zoho Books item list for parts, and the nightly copy of that list |
 | `contactPush` | Sending contacts to Zoho Books |
+| `booksLinks` | Reading the numbers of quotes, invoices and purchase orders from Zoho Books onto their jobs (ADR 0028) |
 | `biginCopy` | Copying contacts, companies, jobs and visits from Bigin, and the owner's screen for it |
 | `jobReader` | The box on New job that fills in the form from a pasted message |
 
@@ -92,9 +93,27 @@ You need Node 22 and Git. After `npm install`:
 4. `npm run deploy`
 5. `npx wrangler secret put SETUP_TOKEN`, then `RESEND_API_KEY`, then `MAIL_FROM`.
 
-### Connect Zoho Books (not needed now)
+### Connect Zoho Books to read it (not yet)
 
-Only for `itemSearch` and `contactPush`, which are switched off. #56 connects the app to Zoho Books again, and then only to read, so it needs a smaller scope than the one below.
+For `booksLinks`, which puts the numbers of quotes, invoices and purchase orders on their jobs (ADR 0028). **Only after the jobs are copied from Bigin and the owner has said yes.** The app only reads Zoho Books.
+
+1. **Follow steps 1 to 5 below**, under "Connect Zoho Books to write to it", with exactly this scope in step 3. It can read these three lists and nothing else:
+
+   ```
+   ZohoBooks.estimates.READ,ZohoBooks.invoices.READ,ZohoBooks.purchaseorders.READ
+   ```
+
+2. **Switch `booksLinks` on** in `src/domain/features.ts`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy.
+3. **Do a trial.** As the owner, open **Menu → Numbers from Zoho Books → Do a trial**. It saves nothing. Compare the counts with Zoho Books, and look through what is left out. If it says that Zoho Books didn't tell whether some are linked to Bigin, stop there: the app has to ask for those another way first.
+4. **Put the numbers on the jobs** once the trial looks right. Then download the full list, and compare a few jobs with Zoho Books.
+
+It can be done again until the switch. Correct a document that was left out in Zoho Books, by hand, and the next run finds it.
+
+**The rule from now on: every quote, invoice and purchase order names its job.** Put the job's number, such as AR501, in the **Reference** of every new quote and invoice, and in the reference or the job field of every purchase order. One number each. That works with or without a link to Bigin.
+
+### Connect Zoho Books to write to it (not needed now)
+
+Only for `itemSearch` and `contactPush`, which are switched off. Never use this scope for `booksLinks`.
 
 With those parts switched on, until this is done the app works, but Contacts can't be sent to Zoho Books and the parts list stays empty (Technicians can still type parts in). Background: `docs/research/zoho-books-api.md`.
 

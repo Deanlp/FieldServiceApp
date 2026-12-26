@@ -1,6 +1,6 @@
 import { useEffect, useReducer } from "react";
 import type { PhotoKind } from "../domain/photo";
-import { ApiError, putPhoto } from "./api";
+import { ApiError, putFile } from "./api";
 import { mayWorkLater } from "./unsent";
 
 /**
@@ -74,7 +74,7 @@ async function send(id: string) {
   const photo = photos.find((p) => p.id === id);
   if (!photo?.blob) return; // thrown away meanwhile
   try {
-    await putPhoto(`${photo.path}/${id}?${new URLSearchParams({ kind: photo.kind, ...(photo.visit && { visit: photo.visit }) })}`, photo.blob);
+    await putFile(`${photo.path}/${id}?${new URLSearchParams({ kind: photo.kind, ...(photo.visit && { visit: photo.visit }) })}`, photo.blob);
     set(id, { state: "sent", blob: null });
     window.dispatchEvent(new CustomEvent(PHOTO_SENT, { detail: photo.job }));
     setTimeout(() => throwAway(id), 10_000); // By then the screen shows the one from the server.

@@ -1,4 +1,6 @@
 import type { NoteQuestion } from "../../domain/job-note";
+import type { BookDocument } from "../../domain/book-link";
+import type { BookKind } from "../../domain/book-number";
 import type { BiginModule, BiginRecord } from "../../domain/bigin-record";
 /**
  * Outside systems the app talks to. Each sits behind an interface so tests can
@@ -74,6 +76,14 @@ export interface Ledger {
   listItems(): Promise<LedgerItem[]>;
 }
 
+/** The documents in Zoho Books, which are only read (ADR 0028). There is nothing here that writes, and nothing may be added. */
+export interface BooksReader {
+  /** Whether the app is connected to Zoho Books. */
+  ready: boolean;
+  /** One page of quotes, invoices or purchase orders. Pages count from 1. */
+  page(kind: BookKind, page: number): Promise<{ documents: BookDocument[]; more: boolean }>;
+}
+
 /** One page of records from Bigin, and the way to the next one. */
 export interface BiginPage {
   records: BiginRecord[];
@@ -127,6 +137,7 @@ export interface JobReader {
 export interface Adapters {
   mailer: Mailer;
   ledger: Ledger;
+  booksReader: BooksReader;
   crm: Crm;
   distance: Distance;
   jobReader: JobReader;
