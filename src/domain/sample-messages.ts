@@ -63,4 +63,30 @@ export const MESSAGES: SampleMessage[] = [
     text: "[24/12/2026, 09:14] Lindiwe Landlord: Hi there, my tenants oven element burnt out again\n[24/12/2026, 09:15] Lindiwe Landlord: 9 Protea Close, Milkwood. Ask for Bongani Madeup 0635550188\n[24/12/2026, 09:15] Lindiwe Landlord: I will pay, send the quote to me on 083 555 0122\n[24/12/2026, 09:16] Lindiwe Landlord: gate is 1984",
     answer: { name: "Bongani Madeup", phone: "0635550188", street: "9 Protea Close", suburb: "Milkwood", gateCode: "1984", billingName: "Lindiwe Landlord", billingPhone: "083 555 0122", applianceType: "Oven", problem: "Element burnt out", fee: "client" },
   },
+  // These weren't in the first trial (#89).
+  {
+    name: "a WhatsApp without commas",
+    text: "Hi can u pls come look at my tumble dryer its not heating. 12 Harbour View Road Saltwater. Nomsa Invented 0725550166",
+    answer: { name: "Nomsa Invented", phone: "0725550166", street: "12 Harbour View Road", suburb: "Saltwater", applianceType: "Tumble dryer", problem: "Not heating" },
+  },
+  {
+    name: "a client who asks for a quote",
+    text: "Good morning\n\nCould you quote me to repair the extractor over my stove? It makes a loud noise.\n\nRegards\nDawid Example\n41 Palm Lane, Fynbos Park\n021 555 0134",
+    answer: { name: "Dawid Example", phone: "021 555 0134", street: "41 Palm Lane", suburb: "Fynbos Park", applianceType: "Extractor", problem: "Makes a loud noise", fee: "client" },
+  },
+  {
+    name: "a partner email signed by its own desk",
+    text: "Dear service partner\n\nPlease contact the customer below. The unit is covered by the warranty.\n\nTicket 000789\nPriya Placeholder, 074 555 0112\n6B Lantern Court, 30 Tidal Road, Seaview\nBuilt-in coffee machine CM-DEMO45, s/n 0000112233: no steam\n\nSMEG Service Desk\n011 555 0100",
+    answer: { partner: "SMEG", partnerReference: "000789", name: "Priya Placeholder", phone: "074 555 0112", street: "6B Lantern Court, 30 Tidal Road", suburb: "Seaview", applianceType: "Coffee machine", brand: "SMEG", model: "CM-DEMO45", serialNumber: "0000112233", problem: "No steam", fee: "warranty" },
+  },
+  {
+    name: "a partner job that the client pays for",
+    text: "Azoza ref 000321. Mr Imagined, 7 Kettle Lane Milkwood, 079 555 0148. Defy hob, one plate stays cold. We don't cover this one, so please quote the client directly.",
+    answer: { partner: "Azoza", partnerReference: "000321", name: "Mr Imagined", phone: "079 555 0148", street: "7 Kettle Lane", suburb: "Milkwood", applianceType: "Hob", brand: "Defy", problem: "One plate stays cold", fee: "client" },
+  },
+  {
+    name: "an Afrikaans message from a tenant",
+    text: "Goeiemiddag, die oond by Kompaslaan 7 Seaview brand al die kos. Ek huur hier. Stuur asb die kwotasie vir die eienaar, mnr Versinsel, 082 555 0171. Groete, Anika Denkbeeld 083 555 0190",
+    answer: { name: "Anika Denkbeeld", phone: "083 555 0190", street: "Kompaslaan 7", suburb: "Seaview", billingName: "mnr Versinsel", billingPhone: "082 555 0171", applianceType: "Oven", problem: "Burns all the food", fee: "client" },
+  },
 ];

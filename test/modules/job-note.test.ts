@@ -42,6 +42,22 @@ describe("what of an answer counts", () => {
     expect(check({ name: "Thabo", phone: "0825550199", billingName: "thabo", billingPhone: "0825550199" }, "Thabo 0825550199")).toMatchObject({ name: "Thabo", billingName: null, billingPhone: null });
   });
 
+  it("never takes the partner for the billing contact, also under the name of its desk (#89)", () => {
+    const text = "Azoza 55 for Thabo. Azoza Claims Desk 021 555 0100. Azozani Traders pays";
+    for (const billingName of ["Azoza", "azoza claims desk"]) expect(check({ partner: "Azoza", billingName, billingPhone: "021 555 0100" }, text)).toMatchObject({ partnerId: "azoza", billingName: null, billingPhone: null });
+    expect(check({ partner: "Azoza", billingName: "Azozani Traders" }, text)).toMatchObject({ billingName: "Azozani Traders" });
+  });
+
+  it("takes the suburb off the end of the street, and nothing else (#89)", () => {
+    const street = (street: string, suburb: string | null) => check({ street, suburb }, `${street} ${suburb}`)!.street;
+    expect(street("3 Beacon Hill Seaview", "Seaview")).toBe("3 Beacon Hill");
+    expect(street("3 Beacon Hill, seaview", "Seaview")).toBe("3 Beacon Hill");
+    expect(street("3 Beacon Hill Seaview", null)).toBe("3 Beacon Hill Seaview");
+    expect(street("3 Seaview", "Seaview")).toBe("3 Seaview");
+    expect(street("3 Northseaview", "seaview")).toBe("3 Northseaview");
+    expect(street("3 Seaview Road", "Seaview")).toBe("3 Seaview Road");
+  });
+
   it.each([[null], [undefined], ["text"], [[]], [7]])("%j is no answer", (answer) => {
     expect(check(answer, "The oven is cold")).toBeNull();
   });

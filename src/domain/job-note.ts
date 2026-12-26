@@ -25,15 +25,15 @@ export interface NoteQuestion {
 const TEXT_FIELDS = {
   name: "The person at the address where the appliance is",
   phone: "The phone number of that person",
-  street: "The street address of the appliance, without the suburb",
-  suburb: "The suburb of that address",
+  street: "The street address of the appliance: any unit, the house number and the street, exactly as written. Never put the suburb in it",
+  suburb: "The suburb or area of that address. It often follows the street without a comma, as Elmfield does in '5 Olive Road Elmfield'",
   gateCode: "A gate or access code for that address",
-  billingName: "Who pays or gets the quote, only when that is somebody else than the person at the address",
-  billingPhone: "The phone number of whoever pays, only when that is somebody else",
+  billingName: "Who pays or gets the quote, only when that is somebody else than the person at the address. A company of the sender counts, and goes before the sender's own name. Never the partner",
+  billingPhone: "The phone number of whoever pays, only when that is somebody else. Never the number of the partner",
   partnerReference: "The number that the partner gives this job, such as a ticket or service request",
   model: "The model of the appliance",
   serialNumber: "The serial number of the appliance",
-  problem: "What is wrong with the appliance, in a few words",
+  problem: "What is wrong with the appliance, in a few words of English",
 } as const;
 type TextField = keyof typeof TEXT_FIELDS;
 
@@ -44,7 +44,7 @@ export function askAbout(text: string, lists: NoteLists): NoteQuestion {
     partner: choice(lists.partners.map((p) => p.name), "The company that sent the job, only when the text names it"),
     applianceType: choice(lists.applianceTypes, "The kind of appliance"),
     brand: choice(lists.brands, "The make of the appliance, only when the text names it"),
-    fee: choice(["client", "partner", "warranty"], "Who pays: the client, the partner, or the maker's warranty. Null when the text doesn't say"),
+    fee: choice(["client", "partner", "warranty"], "Who pays. client: somebody other than the partner says that they pay, or asks for a quote. partner: the partner says that it pays. warranty: the text says that the appliance is under warranty. Null when the text says none of these"),
   };
   return {
     instructions: [
@@ -93,10 +93,17 @@ export function checkAnswer(answer: unknown, text: string, lists: NoteLists): No
   const brand = listed(lists.brands, a.brand);
   const fee = listed(["client", "partner", "warranty"], a.fee) as Fee | null;
   const fields = Object.fromEntries((Object.keys(TEXT_FIELDS) as TextField[]).map((f) => [f, read(f)])) as Record<TextField, string | null>;
+  const { name, street, suburb, billingName } = fields;
+  // Of the same person, there is only one. And a partner is on the job already, also when its own desk is named.
+  const payerIsKnown = billingName !== null && (bare(billingName) === bare(name ?? "") || (partner !== null && bare(billingName).startsWith(bare(partner.name))));
+  // "3 Beacon Hill Seaview" with the suburb Seaview: the suburb goes in its own field only.
+  const end = suburb === null ? -1 : (street ?? "").toLowerCase().lastIndexOf(suburb.toLowerCase());
+  const withoutSuburb = end > 0 && end + suburb!.length === street!.length ? street!.slice(0, end).replace(/[\s,]+$/, "") : "";
   return {
     ...fields,
-    // Of the same person, there is only one.
-    ...(fields.billingName !== null && fields.billingName.toLowerCase() === fields.name?.toLowerCase() ? { billingName: null, billingPhone: null } : {}),
+    // Only when a whole word is left out, and more than a house number stays.
+    street: / |,/.test(street?.[withoutSuburb.length] ?? "") && /\p{L}{2}/u.test(withoutSuburb) ? withoutSuburb : street,
+    ...(payerIsKnown ? { billingName: null, billingPhone: null } : {}),
     partnerId: partner?.id ?? null,
     partnerReference: partner ? fields.partnerReference : null,
     applianceType: listed(lists.applianceTypes, a.applianceType),

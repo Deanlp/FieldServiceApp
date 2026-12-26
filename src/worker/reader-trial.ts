@@ -4,7 +4,7 @@ import type { NoteQuestion } from "../domain/job-note";
 import type { ReaderAnswer } from "./adapters";
 
 /** Go one up to ask everything again, after a change to the question, a made-up message or how a model is asked. */
-export const TRIAL = 1;
+export const TRIAL = 2;
 /** A model that was busy is asked once more. More would only cost more. */
 const MAX_TRIES = 2;
 
