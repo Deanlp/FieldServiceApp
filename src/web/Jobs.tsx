@@ -53,6 +53,8 @@ export interface Job {
   closingReason: string | null;
   closedOn: string | null;
   partsNeeded: boolean;
+  /** Why the office should look at a report that came in late. */
+  lookAt: string | null;
   partsIn: boolean;
   travel: { totalKm: number; visitsMissingKm: number };
   createdAt: number;
@@ -294,6 +296,15 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
     void messages.reload();
   }
 
+  async function looked() {
+    setError(null);
+    try {
+      setJob(await api<Job>("POST", `/jobs/${job!.id}/looked`));
+    } catch (err) {
+      setError(explain(err, "Couldn't save that."));
+    }
+  }
+
   const a = job.appliance;
   const open = isOpen(job.status) && !job.fromBigin;
   const form = {
@@ -330,6 +341,12 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
         <PhotoSlot label="Rating plate photo" />
         {job.partner?.showsReleaseForm && <PhotoSlot label="Release form photo" />}
       </div>
+      {job.lookAt && (
+        <div className="note">
+          <p><strong>Look at the report.</strong> {job.lookAt}</p>
+          <button className="secondary" onClick={looked}>I've looked at it</button>
+        </div>
+      )}
       {job.fromBigin ? (
         <FromBigin job={job} message={message} onHere={(j) => { setJob(j); void loadTimeline(); }} />
       ) : (
@@ -355,7 +372,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
               <p className="notes">{job.bigin.serviceReport}</p>
             </section>
           )}
-          <JobVisits jobId={job.id} visits={visits} planning={planning} setPlanning={setPlanning} open={open} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
+          <JobVisits jobId={job.id} job={jobRef(job.number)} visits={visits} planning={planning} setPlanning={setPlanning} open={open} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
           <JobPartsSection jobId={job.id} status={job.status} fromBigin={job.fromBigin} bigin={job.bigin?.parts ?? null} onChanged={load} />
           <section>
             <h2>Other photos</h2>

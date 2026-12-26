@@ -28,7 +28,7 @@ async function setup() {
   /** Books a Visit on `date` and has the Technician finish it. */
   const finishVisit = async (jobId: string, date: string) => {
     const visit = (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: tech.id, date })).body;
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element" }, techCookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Replaced element" }, techCookie);
     return visit;
   };
   const warranty = (jobId: string) => call("GET", `/api/jobs/${jobId}/warranty`);

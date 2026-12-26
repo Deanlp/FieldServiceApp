@@ -11,6 +11,7 @@ export type ClosingReason = (typeof CLOSING_REASONS)[number];
 
 export const VISIT_RESULTS = ["Finished", "Parts needed", "Taken to the workshop", "Nobody home", "Can't be repaired"] as const;
 export type VisitResult = (typeof VISIT_RESULTS)[number];
+export const isVisitResult = (v: unknown): v is VisitResult => VISIT_RESULTS.includes(v as VisitResult);
 
 /** Everything about a Job that its status depends on. */
 export interface JobState {
@@ -32,6 +33,8 @@ export type JobEvent =
   | { type: "visitBooked" }
   | { type: "visitTakenOff" }
   | { type: "visitSaved"; result: VisitResult }
+  /** The Office changed the result of the last report. */
+  | { type: "reportCorrected"; from: VisitResult; result: VisitResult }
   | { type: "takenToWorkshop" }
   | { type: "workshopDone" }
   | { type: "quoteSent" }
@@ -83,6 +86,12 @@ export function applyEvent(job: JobState, event: JobEvent): EventResult {
       if (event.result === "Taken to the workshop") return to("In progress", { reason: null, inWorkshop: true });
       if (event.result === "Finished") return to("To check", { reason: "Repaired", inWorkshop: false });
       return to("To check", { reason: event.result === "Can't be repaired" ? event.result : null });
+    // Only while the Job is still where the report took it. Once somebody went on from there, that counts.
+    case "reportCorrected": {
+      const then = applyEvent(job, { type: "visitSaved", result: event.from });
+      if (!isOpen(status) || job.visitPlanned || !then.ok || then.job.status !== status || then.job.inWorkshop !== job.inWorkshop) return stay();
+      return applyEvent(event.from === "Taken to the workshop" ? { ...job, inWorkshop: false } : job, { type: "visitSaved", result: event.result });
+    }
   }
   if (!isOpen(status)) return refuse;
 

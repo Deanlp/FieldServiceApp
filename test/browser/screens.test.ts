@@ -57,6 +57,8 @@ beforeAll(async () => {
 afterAll(() => app?.stop());
 
 const heading = (page: Page) => page.locator("#main h1");
+/** What the app keeps on this phone. */
+const kept = (page: Page) => page.evaluate(() => Object.entries(localStorage).map(([k, v]) => `${k} ${v}`));
 const at = (page: Page) => page.url().slice(ORIGIN.length);
 
 /** Opens a screen by its address, as a refresh or a shared link would, in every size and in light and dark. */
@@ -92,6 +94,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["People", () => "/people", () => "People", "Find a contact"],
     ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
     ["a contact from Bigin", () => "/people/copied", () => "Peter Sample", "Change this in Bigin"],
+    ["the report of a visit", () => `/jobs/AR${paid.number}/visits/${visit.id}/report`, () => "Visit report", "There is no report yet."],
     ["a job from Bigin", () => "/jobs/AR501", () => "AR501", "Service report from Bigin"],
     ["a message", () => `/jobs/AR${paid.number}/message`, () => "Message", "Marguerite van der Voorbeeld-Placeholder"],
     ["a message that needs something filled in", () => "/jobs/AR501/message?kind=parts-ordered", () => "Message", "Fill in [date] first."],
@@ -114,6 +117,13 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
   it("the visit report", async () => {
     await check(technician, `/visits/${visit.id}/finish`, "Visit report", "Photograph the appliance, not the home");
 
+    // Everything that the form can show, on a small phone.
+    await technician.getByLabel("Not finished").check();
+    await technician.getByLabel("Door seal was the wrong part").check();
+    await technician.getByLabel("Part", { exact: true }).fill("Hinge");
+    await technician.getByRole("button", { name: "Add this part" }).click();
+    await technician.getByText("no number yet").waitFor();
+
     // A number that looks private gets a warning, and a photo still goes up and opens by itself.
     await technician.getByLabel("What was wrong").fill("The client's ID is 800101 5009 087.");
     await technician.getByText("This looks like an ID number.").waitFor();
@@ -126,6 +136,18 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     await photo.goto(await thumb.evaluate((img: HTMLImageElement) => img.src));
     expect(await photo.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
     await photo.close();
+
+    // It is all still there after a refresh, until they throw it away.
+    await technician.reload();
+    await expect.poll(() => technician.getByLabel("What was wrong").inputValue()).toBe("The client's ID is 800101 5009 087.");
+    expect(await technician.getByLabel("Door seal was the wrong part").isChecked()).toBe(true);
+    await technician.getByAltText("Visit photo").waitFor();
+    technician.once("dialog", (d) => d.accept());
+    await technician.getByRole("button", { name: "Throw away what I typed" }).click();
+    await expect.poll(() => technician.getByLabel("What was wrong").inputValue()).toBe("");
+    expect(await kept(technician)).toEqual([]);
+    await technician.getByRole("button", { name: "Remove photo" }).click();
+    await thumb.waitFor({ state: "detached" });
   });
 
   it("the forms that open inside a screen", async () => {
@@ -486,6 +508,183 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.context().setOffline(false);
     await office.getByRole("button", { name: "Try again" }).click();
     await office.getByText("Nandi Example").first().waitFor();
+  });
+
+  describe("a visit report", () => {
+    const reports = async (job: { id: string }) =>
+      (await send(office, "GET", `/jobs/${job.id}/visits`)).filter((v: any) => v.status === "Done").map((v: any) => [v.closeOut.result, v.closeOut.workNotes]);
+    let themba: { id: string };
+    let page: Page;
+    let jobs: { id: string; number: number; visit: string }[];
+    beforeAll(async () => {
+      themba = (await send(office, "GET", "/technicians")).find((t: any) => t.name === "Themba Technician");
+      jobs = [];
+      for (const fault of ["Report one", "Report two", "Report three"]) {
+        const job = await send(office, "POST", "/jobs", {
+          customerId: contact.id, serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" }, warranty: false, feeBeforeVisit: false, appliance: { type: "Oven", brand: "SMEG", model: "OV-1" }, reportedFault: fault,
+        });
+        jobs.push({ ...job, visit: (await send(office, "POST", `/jobs/${job.id}/visits`, { technicianId: themba.id, date: TODAY })).id });
+      }
+      page = await signIn(app, "themba@example.co.za", { viewport: PHONE });
+      page.on("pageerror", (e) => broken.push(e.message));
+    }, 60_000);
+    const write = async (visit: string, words: string) => {
+      await page.goto(`/visits/${visit}/finish`);
+      await page.getByLabel("What was wrong").fill(words);
+    };
+
+    it("asks for what is missing, and offers the message once it is finished", async () => {
+      const [job] = jobs;
+      await page.goto("/my-day");
+      await page.locator(".day-stop", { hasText: "Report one" }).getByRole("link", { name: "Start the visit" }).click();
+      const save = page.getByRole("button", { name: "Save the visit" });
+      await save.click();
+      await page.getByText("Choose Finished or Not finished.").waitFor();
+      await page.getByLabel("Not finished").check();
+      await save.click();
+      await page.getByText("Write what was wrong and what you did.").waitFor();
+      await page.getByLabel("What was wrong").fill("Replaced the element.");
+      await save.click();
+      await page.getByText("List at least one part.").waitFor();
+      expect(await flaws(page)).toEqual([]);
+      await page.getByLabel("Finished", { exact: true }).check();
+      await page.getByLabel("Serial number").fill("sn-77");
+      await save.click();
+      await page.getByText("This report is in, and the office can see it.").waitFor();
+      expect(await flaws(page)).toEqual([]);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/report-is-in.png`, fullPage: true });
+      await page.getByRole("link", { name: "Job finished message" }).click();
+      await expect.poll(() => page.locator("textarea").inputValue()).toContain("Replaced the element.");
+      expect(await kept(page)).toEqual([]);
+      expect(await reports(job!)).toEqual([["Finished", "Replaced the element."]]);
+      expect((await send(office, "GET", `/jobs/${job!.id}`)).appliance).toMatchObject({ model: "OV-1", serialNumber: "SN-77" });
+    });
+
+    it("stays on the phone when the signal drops, and goes by itself once", async () => {
+      const job = jobs[1]!;
+      await write(job.visit, "Needs a hinge.");
+      await page.getByLabel("Not finished").check();
+      await page.getByLabel("Part", { exact: true }).fill("Hinge"); // saved too, without tapping Add
+      await page.context().setOffline(true);
+      await page.getByRole("button", { name: "Save the visit" }).click();
+      await page.getByText("Not sent yet, it's kept on this phone.").waitFor();
+      expect(await flaws(page)).toEqual([]);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/report-not-sent.png`, fullPage: true });
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page.getByText("Not sent yet, it's kept on this phone.").waitFor();
+
+      // Nothing about the client is kept with it.
+      const [stored] = await kept(page);
+      expect(stored).toContain("Needs a hinge.");
+      expect(stored).not.toMatch(/Nandi|Kettle|0825550101|825550101|AR\d/);
+
+      // On another screen it still says so.
+      await page.getByRole("link", { name: "My jobs", exact: true }).click();
+      await page.getByText("A visit report isn't sent yet.").waitFor();
+      expect(await flaws(page)).toEqual([]);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/report-not-sent-elsewhere.png`, fullPage: true });
+      await page.context().setOffline(false);
+      await page.getByText("A visit report isn't sent yet.").waitFor({ state: "detached" });
+      expect(await kept(page)).toEqual([]);
+      expect(await reports(job)).toEqual([["Parts needed", "Needs a hinge."]]);
+    });
+
+    it("is saved once when the answer is what got lost, also after closing the app", async () => {
+      const job = jobs[2]!;
+      await write(job.visit, "Nobody opened.");
+      await page.getByLabel("Not finished").check();
+      await page.getByLabel("Why not?").selectOption("Nobody home");
+      // The server gets it, and the phone never hears that it did.
+      await page.route("**/close-out", async (route) => { await route.fetch(); await route.abort(); });
+      await page.getByRole("button", { name: "Save the visit" }).click();
+      await page.getByText("Not sent yet, it's kept on this phone.").waitFor();
+      await page.unroute("**/close-out");
+      const again = await page.context().newPage(); // as after closing and opening the app
+      await page.close();
+      page = again;
+      await page.goto("/my-day");
+      await page.getByText("Your report is sent, the office can see it").waitFor();
+      expect(await kept(page)).toEqual([]);
+      expect(await reports(job)).toEqual([["Nobody home", "Nobody opened."]]);
+      expect((await send(office, "GET", `/jobs/${job.id}`)).labels).toEqual([]);
+    });
+
+    it("still arrives after the office took the visit off, and the office is told to look", async () => {
+      const job = jobs[2]!; // nobody was home, so it is booked again
+      const visit = (await send(office, "POST", `/jobs/${job.id}/visits`, { technicianId: themba.id, date: TODAY })).id;
+      await write(visit, "Cleaned the filter.");
+      await page.getByLabel("Finished", { exact: true }).check();
+      await send(office, "DELETE", `/visits/${visit}`);
+      await page.goto("/my-day");
+      await page.getByRole("link", { name: "Go on with it" }).click();
+      await page.getByText("It isn't there, or it isn't one of yours.").waitFor();
+      expect(await flaws(page)).toEqual([]);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/report-visit-gone.png`, fullPage: true });
+      await page.getByRole("button", { name: "Save the visit" }).click();
+      await page.getByText("This report is in, and the office can see it.").waitFor();
+      expect(await reports(job)).toContainEqual(["Finished", "Cleaned the filter."]);
+
+      await office.goto(`/jobs/AR${job.number}`);
+      await office.getByText("came in after the visit was taken off").waitFor();
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/report-look-at-it.png`, fullPage: true });
+      await office.getByRole("button", { name: "I've looked at it" }).click();
+      await office.getByText("came in after the visit was taken off").waitFor({ state: "detached" });
+    });
+
+    it("that isn't sent survives a sign-in that ran out, isn't there for somebody else, and is asked about when signing out", async () => {
+      const visit = (await send(office, "POST", `/jobs/${jobs[2]!.id}/visits`, { technicianId: themba.id, date: TODAY })).id;
+      await write(visit, "Half a report");
+      await page.context().clearCookies();
+      await page.reload();
+      const as = async (email: string) => {
+        await page.getByLabel("Email").fill(email);
+        const code = app.nextCode(email);
+        await page.getByRole("button", { name: "Email me a sign-in code" }).click();
+        await page.getByLabel("Code").fill(await code());
+        await page.getByRole("button", { name: "Sign in" }).click();
+        await page.locator("#main h1").waitFor();
+      };
+      await as("tumi@example.co.za");
+      await page.getByText("It isn't there, or it isn't one of yours.").waitFor();
+      expect(await page.content()).not.toContain("Half a report");
+      await page.getByRole("button", { name: "Menu" }).click();
+      await page.getByRole("button", { name: "Sign out" }).click(); // Tumi has nothing unsent, so nothing is asked
+      await as("themba@example.co.za");
+      await page.getByRole("link", { name: "Go on with the report" }).click();
+      await expect.poll(() => page.getByLabel("What was wrong").inputValue()).toBe("Half a report");
+
+      const signOut = async (answer: "accept" | "dismiss") => {
+        const asked = page.waitForEvent("dialog").then(async (d) => { const words = d.message(); await d[answer](); return words; });
+        await page.getByRole("button", { name: "Menu" }).click();
+        await page.getByRole("button", { name: "Sign out" }).click();
+        return asked;
+      };
+      expect(await signOut("dismiss")).toBe("You have a visit report that isn't sent yet. Signing out deletes it from this phone. Sign out anyway?");
+      expect(await kept(page)).toHaveLength(1);
+      await page.reload();
+      await signOut("accept");
+      await page.getByLabel("Email").waitFor();
+      expect(await kept(page)).toEqual([]);
+      await page.context().close();
+    });
+
+    it("can be corrected by the office", async () => {
+      const job = jobs[1]!;
+      await office.setViewportSize(PHONE);
+      await office.goto(`/jobs/AR${job.number}`);
+      await office.getByRole("link", { name: "Correct the report" }).click();
+      await expect.poll(() => office.getByLabel("What was wrong").inputValue()).toBe("Needs a hinge.");
+      await office.getByText("Hinge", { exact: true }).waitFor();
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/report-correct.png`, fullPage: true });
+      await office.getByLabel("Why not?").selectOption("Can't be repaired");
+      await office.getByRole("button", { name: "Save the report" }).click();
+      await expect.poll(() => heading(office).textContent()).toBe(`AR${job.number}`);
+      await office.locator("#visits").getByText("Can't be repaired").waitFor();
+      await office.getByText("History").click();
+      await office.getByText("Result: Parts needed → Can't be repaired").waitFor();
+    });
   });
 
   it("comes back to the same screen after signing in again", async () => {

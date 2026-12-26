@@ -32,7 +32,7 @@ async function setup() {
   /** A Visit that finished with parts still needed. */
   const finishedWithNeeds = async (jobId: string, needed: { partNumber: string; description: string; quantity: number }[]) => {
     const visit = (await call("POST", `/api/jobs/${jobId}/visits`, { technicianId: techOneUser.id, date: "2026-11-02" })).body;
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Assessed", partsUsed: [], partsNeeded: needed }, techOne.cookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Parts needed", workNotes: "Assessed", partsNeeded: needed }, techOne.cookie);
     return visit;
   };
   return { h, owner, call, techOne, newJob, order, finishedWithNeeds };
@@ -117,7 +117,7 @@ describe("ordering parts for a Job", () => {
   it.each([
     ["no supplier", { supplier: " " }, "supplier_required"],
     ["no parts", { parts: [] }, "invalid_part"],
-    ["a part with no number", { parts: [{ partNumber: "", description: "Ignitor", quantity: 1 }] }, "invalid_part"],
+    ["a part with no name", { parts: [{ partNumber: "810930075", description: " ", quantity: 1 }] }, "invalid_part"],
     ["a zero quantity", { parts: [{ partNumber: "1", description: "Ignitor", quantity: 0 }] }, "invalid_part"],
     ["a bad order date", { orderDate: "2026-02-30" }, "invalid_date"],
     ["an expected date before the order date", { expectedDate: "2026-10-01" }, "invalid_expected_date"],

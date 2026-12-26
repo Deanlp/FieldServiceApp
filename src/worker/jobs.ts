@@ -43,8 +43,10 @@ export interface Job {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
-  /** What shows beside the status: "Waiting for fee", "In the workshop". */
+  /** What shows beside the status: "Waiting for fee", "In the workshop", "Look at the report". */
   labels: string[];
+  /** Why the Office should look at it: a report came in for a Visit that it had changed meanwhile. */
+  lookAt: string | null;
   /** What happens next, in one line. */
   next: string;
   feeBeforeVisit: boolean;
@@ -83,7 +85,7 @@ const fail = (code: string): never => {
 };
 
 export const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
-const upper = (v: unknown) => text(v)?.toUpperCase() ?? null;
+export const upper = (v: unknown) => text(v)?.toUpperCase() ?? null;
 
 export function isoDate(v: unknown): string | null {
   const s = text(v);
@@ -96,6 +98,9 @@ export function isoDate(v: unknown): string | null {
 /** The Technician still needs a part, or Bigin says so of a copied Job. Needs `job_bigin bi` in the query. */
 export const PARTS_NEEDED = `(EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) OR bi.part_status IS 'Needed')`;
 
+/** The part that arrived wasn't the wrong one. For a query on `part_order`. */
+export const NOT_WRONG = "NOT EXISTS (SELECT 1 FROM visit_part w WHERE w.wrong_order_id = part_order.id)";
+
 const PHONE_OF = (contact: string) => `(SELECT COALESCE(e164, as_typed) FROM contact_phone WHERE contact_id = ${contact} ORDER BY position LIMIT 1)`;
 const COMPANY_OF = (contact: string) => `(SELECT o.name FROM contact_company l JOIN contact o ON o.id = l.company_id WHERE l.contact_id = ${contact})`;
 
@@ -106,8 +111,8 @@ const JOB_SELECT = `
     ${PHONE_OF("j.customer_id")} AS customer_phone, ${COMPANY_OF("j.customer_id")} AS customer_company, ${PHONE_OF("j.payer_id")} AS payer_phone, ${COMPANY_OF("j.payer_id")} AS payer_company,
     bi.stage AS bigin_stage, bi.service_report, bi.note AS bigin_note, bi.part_status, (bi.job_id IS NOT NULL AND bi.here_at IS NULL) AS from_bigin,
     ${PARTS_NEEDED} AS parts_needed,
-    (SELECT COUNT(*) FROM part_order WHERE job_id = j.id) AS parts_ordered,
-    (SELECT COUNT(arrived_at) FROM part_order WHERE job_id = j.id) AS parts_arrived,
+    (SELECT COUNT(*) FROM part_order WHERE job_id = j.id AND ${NOT_WRONG}) AS parts_ordered,
+    (SELECT COUNT(arrived_at) FROM part_order WHERE job_id = j.id AND ${NOT_WRONG}) AS parts_arrived,
     (SELECT MIN(expected_date) FROM part_order WHERE job_id = j.id AND arrived_at IS NULL) AS parts_expected,
     (SELECT json_object('date', v.date, 'technician', ${TECHNICIAN_NAME}) FROM visit v JOIN app_user u ON u.id = v.technician_id
       WHERE v.job_id = j.id AND v.status != 'Done' ORDER BY v.date, v.position LIMIT 1) AS next_visit,
@@ -133,7 +138,7 @@ type JobRow = Record<string, unknown> & StateRow & {
   partner_id: string | null; partner_name: string | null; shows_release_form: number | null; service_line: string; service_suburb: string; lead_channel: LeadChannel | null;
   partner_reference: string | null; payer_reference: string | null; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
-  customer_phone: string | null; customer_company: string | null; payer_phone: string | null; payer_company: string | null; gate_code: string | null;
+  customer_phone: string | null; customer_company: string | null; payer_phone: string | null; payer_company: string | null; gate_code: string | null; look_at: string | null;
   closed_on: string | null; parts_needed: number; parts_ordered: number; parts_arrived: number; parts_expected: string | null; next_visit: string | null; visited: number; travel_km: number; visits_missing_km: number; created_at: number;
   from_bigin: number; bigin_stage: string | null; service_report: string | null; bigin_note: string | null; part_status: PartStatus | null;
 };
@@ -154,7 +159,8 @@ const toJob = (r: JobRow, today: string): Job => ({
   appliance: { type: r.appliance_type, brand: r.brand, model: r.model, serialNumber: r.serial_number, purchaseDate: r.purchase_date },
   reportedFault: r.reported_fault,
   faultCategory: r.fault_category,
-  labels: jobLabels(toState(r)),
+  labels: [...jobLabels(toState(r)), ...(r.look_at === null ? [] : ["Look at the report"])],
+  lookAt: r.look_at,
   next: nextLine(
     {
       status: r.status, waitsForFee: waitsForFee(toState(r)), inWorkshop: r.in_workshop === 1, visit: r.next_visit ? JSON.parse(r.next_visit) : null, visited: r.visited === 1,
@@ -435,6 +441,14 @@ export function jobRoutes() {
     return c.json(await loadJob(c, id));
   });
 
+  /** The Office looked at a report that came in late. */
+  r.post("/:id/looked", async (c) => {
+    const id = c.req.param("id");
+    if (!(await loadJob(c, id))) return c.json({ error: "not_found" }, 404);
+    await c.var.db.prepare("UPDATE job SET look_at = NULL WHERE id = ? AND business_id = :business").bind(id).run();
+    return c.json(await loadJob(c, id));
+  });
+
   /** The Office moves a Job by hand, to any status. */
   r.post("/:id/transition", async (c) => {
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; reason?: unknown; note?: unknown };
@@ -551,6 +565,7 @@ function describeEvent(event: JobEvent): string | null {
     case "visitBooked": return null;
     case "visitTakenOff": return null;
     case "visitSaved": return `Visit report: ${event.result.toLowerCase()}`;
+    case "reportCorrected": return `Visit report corrected: ${event.result.toLowerCase()}`;
     case "takenToWorkshop": return "Taken to the workshop";
     case "workshopDone": return "Workshop repair done";
     case "quoteSent": return "Quote sent";

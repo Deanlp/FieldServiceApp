@@ -2,11 +2,9 @@ import { Hono } from "hono";
 import type { AppContext } from "./app";
 import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
-import { applyJobEvent, jobIdOf, recordJobNote, type Ctx } from "./jobs";
-import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
-import { itemsById } from "./ledger";
+import { closeOutsFor, InvalidReport, readReport, reportForm, sendReport } from "./close-out";
+import { jobIdOf, jobNote, type Ctx } from "./jobs";
 import { partsForTechnician } from "./parts";
-import { canonicalPicklistValue } from "./picklists";
 import { InvalidKm, parseKm } from "./travel";
 import { describeDay } from "./visits";
 import { TECHNICIAN_NAME } from "./sql";
@@ -25,11 +23,10 @@ function sniffImage(b: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | 
 async function ownVisit(db: BusinessDb, visitId: string, userId: string) {
   return db
     .prepare(
-      `SELECT v.id, v.job_id, v.date, v.status, u.name AS technician_name
-       FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.id = ? AND v.technician_id = ? AND v.business_id = :business`,
+      "SELECT id, status FROM visit WHERE id = ? AND technician_id = ? AND business_id = :business",
     )
     .bind(visitId, userId)
-    .first<{ id: string; job_id: string; date: string; status: string; technician_name: string }>();
+    .first<{ id: string; status: string }>();
 }
 
 /** The phone numbers of each Contact, the first one first. */
@@ -155,71 +152,41 @@ export function myRoutes() {
     );
   });
 
-  r.get("/fault-categories", async (c) => {
-    const { results } = await c.var.db.prepare("SELECT value FROM picklist_item WHERE list = 'fault_category' AND business_id = :business ORDER BY position, value").all<{ value: string }>();
-    return c.json(results.map((r) => r.value));
-  });
-
+  /**
+   * The report of a Visit. `id` is made on the phone, so that a report that is sent again is saved once, and `date` is the day that
+   * the phone had for it. The answer names the Visit that has the report: another one when this one wasn't theirs any more.
+   */
   r.post("/visits/:id/close-out", async (c) => {
-    const db = c.var.db;
-    const { features } = c.var.deps;
-    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
-    if (!visit) return c.json({ error: "not_found" }, 404);
-    if (visit.status !== "Planned") return c.json({ error: "visit_not_editable" }, 400);
-
+    const { db } = c.var;
     const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-    let used, needed;
-    let km: number | null | undefined;
+    let report, km: number | null | undefined;
     try {
-      used = parseParts(b.partsUsed);
-      needed = parseParts(b.partsNeeded);
-      km = features.travelKm ? parseKm(b.roundTripKm) : undefined;
+      report = readReport(b);
+      km = c.var.deps.features.travelKm ? parseKm(b.roundTripKm) : undefined;
     } catch (e) {
-      if (e instanceof InvalidPart || e instanceof InvalidKm) return c.json({ error: e.message }, 400);
+      if (e instanceof InvalidReport || e instanceof InvalidKm) return c.json({ error: e.message }, 400);
       throw e;
     }
-    const workNotes = typeof b.workNotes === "string" ? b.workNotes.trim() : "";
-    if (!workNotes) return c.json({ error: "work_notes_required" }, 400);
-    if (workNotes.length > 4000) return c.json({ error: "work_notes_too_long" }, 400);
-    let faultCategory: string | null = null;
-    if (typeof b.faultCategory === "string" && b.faultCategory.trim()) {
-      faultCategory = await canonicalPicklistValue(db, "fault_category", b.faultCategory);
-      if (!faultCategory) return c.json({ error: "unknown_fault_category" }, 400);
-    }
+    const id = b.id === undefined ? crypto.randomUUID() : b.id;
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) return c.json({ error: "invalid_report_id" }, 400);
+    const seen = typeof b.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.date) ? b.date : null;
 
-    const now = c.var.deps.clock.now();
-    // Parts picked from the item list keep their link and take the item's price; an id that is
-    // no longer on the list (refreshed meanwhile) is saved as a typed-in part.
-    const items = await itemsById(db, features.itemSearch ? [...used, ...needed].flatMap((p) => (p.itemId ? [p.itemId] : [])) : []);
-    const partRow = (kind: "used" | "needed", p: Part, i: number) => {
-      const item = p.itemId ? items.get(p.itemId) : undefined;
-      return db
-        .prepare("INSERT INTO visit_part (id, business_id, visit_id, kind, position, part_number, description, quantity, item_id, unit_price) VALUES (?, :business, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(crypto.randomUUID(), visit.id, kind, i, p.partNumber, p.description, p.quantity, item ? p.itemId : null, item ? item.rate : null);
-    };
-    await db.batch([
-      db.prepare("UPDATE visit SET status = 'Done', work_notes = ? WHERE id = ? AND status = 'Planned' AND business_id = :business").bind(workNotes, visit.id),
-      ...used.map((p, i) => partRow("used", p, i)),
-      ...needed.map((p, i) => partRow("needed", p, i)),
-      ...(faultCategory ? [db.prepare("UPDATE job SET fault_category = ? WHERE id = ? AND business_id = :business").bind(faultCategory, visit.job_id)] : []),
-      // The Technician corrects the round trip (a detour, a road closed): theirs replaces the calculated figure.
-      ...(typeof km === "number"
-        ? [
+    // The Technician corrects the round trip (a detour, a road closed): theirs replaces the calculated figure.
+    const setKm = (visit: { id: string; jobId: string; date: string }) =>
+      typeof km !== "number"
+        ? []
+        : [
             db
               .prepare(
                 `UPDATE visit SET outbound_km = NULL, return_km = NULL, round_trip_km = ?, km_source = 'technician', km_set_by = ?, km_set_at = ?,
-                   km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL WHERE id = ? AND business_id = :business`,
+                   km_method = NULL, km_error = NULL, km_attempts = 0, km_next_attempt_at = NULL WHERE id = ? AND report_id = ? AND business_id = :business`,
               )
-              .bind(km, c.var.user.id, now, visit.id),
-          ]
-        : []),
-    ]);
-    const slot = `${describeDay(visit.date)} Visit`;
-    await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} finished the Visit (${slot})`);
-    if (typeof km === "number") await recordJobNote(c as unknown as Ctx, visit.job_id, "visit", `${visit.technician_name} entered travel km: ${km.toFixed(1)} km (${slot})`);
-    // The form can't say "nobody home" or "taken to the workshop" yet (#47).
-    await applyJobEvent(c as unknown as Ctx, visit.job_id, { type: "visitSaved", result: needed.length > 0 ? "Parts needed" : "Finished" });
-    return c.json({ id: visit.id, status: "Done" });
+              .bind(km, c.var.user.id, c.var.deps.clock.now(), visit.id, id),
+            jobNote(c as unknown as Ctx, visit.jobId, "visit", `${c.var.user.name} entered travel km: ${km.toFixed(1)} km (${describeDay(visit.date)} Visit)`, "changes() > 0"),
+          ];
+    const sent = await sendReport(c as unknown as Ctx, c.req.param("id"), id, seen, report, setKm);
+    if (!sent.ok) return c.json({ error: sent.error }, sent.error === "not_found" ? 404 : sent.error === "conflict" ? 409 : 400);
+    return c.json({ id: sent.id, status: "Done", result: sent.result });
   });
 
   r.post("/visits/:id/photos", async (c) => {
@@ -260,29 +227,10 @@ export function myRoutes() {
     return c.json({ ok: true });
   });
 
-  /** What the report of one of their Visits starts with. The rest is on the Job. */
+  /** What the report of one of their Visits starts with, or says. The rest is on the Job. */
   r.get("/visits/:id", async (c) => {
-    const v = await c.var.db
-      .prepare(
-        `SELECT v.id, v.date, v.status, v.round_trip_km, v.km_source, ${FROM_BIGIN}, j.number, j.appliance_type, j.brand, j.fault_category, cu.name AS customer_name
-         FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
-         WHERE v.id = ? AND v.technician_id = ? AND v.business_id = :business`,
-      )
-      .bind(c.req.param("id"), c.var.user.id)
-      .first<Record<string, any>>();
-    if (!v) return c.json({ error: "not_found" }, 404);
-    return c.json({
-      id: v.id,
-      date: v.date,
-      status: v.status,
-      fromBigin: v.from_bigin === 1,
-      jobNumber: v.number,
-      customerName: v.customer_name,
-      appliance: { type: v.appliance_type, brand: v.brand },
-      faultCategory: v.fault_category,
-      // Just the figure and where it came from, so the Technician can correct it at close-out.
-      travel: { roundTripKm: v.round_trip_km, source: v.km_source },
-    });
+    if (!(await ownVisit(c.var.db, c.req.param("id"), c.var.user.id))) return c.json({ error: "not_found" }, 404);
+    return c.json(await reportForm(c.var.db, c.req.param("id")));
   });
 
   return r;

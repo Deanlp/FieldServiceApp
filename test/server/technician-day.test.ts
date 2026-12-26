@@ -34,7 +34,7 @@ async function setup(features: Partial<Features> = {}) {
     ).body;
   const book = (jobId: string, technicianId: string, date: string) =>
     call("POST", `/api/jobs/${jobId}/visits`, { technicianId, date }).then((r) => r.body);
-  const report = (visit: { id: string }, cookie: string, more: object = {}) => call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Looked at it", ...more }, cookie);
+  const report = (visit: { id: string }, cookie: string, more: object = {}) => call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "partsNeeded" in more ? "Parts needed" : "Finished", workNotes: "Looked at it", ...more }, cookie);
   return { h, owner, call, addTech, newJob, book, report };
 }
 
@@ -156,8 +156,8 @@ describe("a Technician's jobs", () => {
       faultCategory: "Ignition",
       parts: [],
       visits: [
-        { id: second.id, date: "2026-12-08", status: "Planned", technicianName: "TechOne", mine: true, workNotes: null, partsUsed: [], partsNeeded: [], photos: [] },
-        { id: first.id, date: "2026-11-02", status: "Done", technicianName: "TechTwo", mine: false, workNotes: "Looked at it", partsUsed: [order("000444", "Fuse")], partsNeeded: [], photos: [photo] },
+        { id: second.id, date: "2026-12-08", status: "Planned", technicianName: "TechOne", mine: true, result: null, workNotes: null, partsUsed: [], partsNeeded: [], photos: [] },
+        { id: first.id, date: "2026-11-02", status: "Done", technicianName: "TechTwo", mine: false, result: "Finished", workNotes: "Looked at it", partsUsed: [order("000444", "Fuse")], partsNeeded: [], photos: [photo] },
       ],
     });
     expect((await call("GET", `/api/my/jobs/${job.id}`, undefined, techOne.cookie)).body).toEqual(res.body);
@@ -266,8 +266,8 @@ describe("the report of a Visit", () => {
     const open = (id: string, cookie: string) => call("GET", `/api/my/visits/${id}`, undefined, cookie);
 
     expect((await open(visit.id, techOne.cookie)).body).toEqual({
-      id: visit.id, date: "2026-12-03", status: "Planned", fromBigin: false, jobNumber: job.number, customerName: "Nandi Example",
-      appliance: { type: "Oven", brand: "SMEG" }, faultCategory: "Ignition", travel: { roundTripKm: null, source: null },
+      id: visit.id, jobId: job.id, jobNumber: job.number, date: "2026-12-03", status: "Planned", fromBigin: false, technicianName: "TechOne", customerName: "Nandi Example",
+      appliance: { type: "Oven", brand: "SMEG", model: "SF6341GVX", serialNumber: "ABC123" }, result: null, workNotes: null, partsNeeded: [], arrived: [], photos: [],
     });
     for (const cookie of [techTwo.cookie, owner]) expect((await open(visit.id, cookie)).status).toBe(404);
     expect((await open("missing", techOne.cookie)).status).toBe(404);

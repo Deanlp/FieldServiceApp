@@ -246,6 +246,7 @@ describe("the item list", () => {
       "POST",
       `/api/my/visits/${visit.id}/close-out`,
       {
+        result: "Finished",
         workNotes: "Replaced thermocouple",
         partsUsed: [
           { itemId: "i1", partNumber: "818650277", description: "Thermocouple 450mm", quantity: 1 },

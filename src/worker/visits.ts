@@ -3,7 +3,7 @@ import { isOpen, jobLabels, waitsForFee, type JobStatus } from "../domain/job-li
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
-import { closeOutsFor } from "./close-out";
+import { closeOutsFor, correctReport, fillInReport, InvalidReport, readReport, reportForm } from "./close-out";
 import { applyJobEvent, jobNote, recordJobNote, WAITS_FOR_FEE, type Ctx } from "./jobs";
 import { capeTownDate } from "./my";
 import { TECHNICIAN_NAME } from "./sql";
@@ -47,15 +47,25 @@ export function describeDay(date: string) {
 const describe = (date: string, techName: string) => `${describeDay(date)} with ${techName}`;
 
 /** The last place in a day. It is asked for in the same statement that saves the Visit, so two people can't get the same one. */
-const atTheEnd = (technician: string, date: string) => `(SELECT COALESCE(MAX(position), 0) + 1 FROM visit WHERE technician_id = ${technician} AND date = ${date} AND business_id = :business)`;
+export const atTheEnd = (technician: string, date: string) => `(SELECT COALESCE(MAX(position), 0) + 1 FROM visit WHERE technician_id = ${technician} AND date = ${date} AND business_id = :business)`;
 
 /** A Visit that still has to happen, without anything that was already added to it on site. */
 const UNTOUCHED = "status = 'Planned' AND NOT EXISTS (SELECT 1 FROM visit_photo WHERE visit_id = visit.id)";
 
+/**
+ * Remembers who had a Visit, when the change just before it in the same batch took it from them: they may have been there,
+ * with a report on their phone that hasn't been sent yet.
+ */
+const wasWith = (db: BusinessDb, visit: { id: string; jobId: string; date: string }, technicianId: string) =>
+  db
+    .prepare("INSERT OR REPLACE INTO visit_before (visit_id, technician_id, business_id, job_id, date) SELECT ?, ?, :business, ?, ? WHERE changes() > 0")
+    .bind(visit.id, technicianId, visit.jobId, visit.date);
+
 /** Takes a Visit off its day, and says so in the history. False when it was done, or started, in the meantime. */
-async function takeOff(c: Ctx, visit: { id: string; jobId: string; date: string; technician: string }): Promise<boolean> {
+async function takeOff(c: Ctx, visit: { id: string; jobId: string; date: string; technicianId: string; technician: string }): Promise<boolean> {
   const [gone] = await c.var.db.batch([
     c.var.db.prepare(`DELETE FROM visit WHERE id = ? AND ${UNTOUCHED} AND business_id = :business`).bind(visit.id),
+    wasWith(c.var.db, visit, visit.technicianId),
     jobNote(c, visit.jobId, "visit", `Visit taken off: ${describe(visit.date, visit.technician)}`, "changes() > 0"),
   ]);
   return (gone?.meta.changes ?? 0) > 0;
@@ -64,9 +74,9 @@ async function takeOff(c: Ctx, visit: { id: string; jobId: string; date: string;
 /** For a Job that nobody has to drive to any more. A Visit of today or earlier stays: its report may still come in. */
 export async function takeOffLaterDays(c: Ctx, jobId: string) {
   const { results } = await c.var.db
-    .prepare(`SELECT v.id, v.job_id AS jobId, v.date, ${TECHNICIAN_NAME} AS technician FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.job_id = ? AND v.status = 'Planned' AND v.date > ? AND v.business_id = :business`)
+    .prepare(`SELECT v.id, v.job_id AS jobId, v.date, v.technician_id AS technicianId, ${TECHNICIAN_NAME} AS technician FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.job_id = ? AND v.status = 'Planned' AND v.date > ? AND v.business_id = :business`)
     .bind(jobId, capeTownDate(c.var.deps.clock.now()))
-    .all<{ id: string; jobId: string; date: string; technician: string }>();
+    .all<{ id: string; jobId: string; date: string; technicianId: string; technician: string }>();
   for (const visit of results) await takeOff(c, visit);
 }
 
@@ -140,7 +150,7 @@ export function jobVisitRoutes() {
 export function visitRoutes() {
   const r = new Hono<AppContext>();
   r.use(requireRole("office"));
-  r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
+  r.onError((err, c) => (err instanceof Invalid || err instanceof InvalidReport ? c.json({ error: err.message }, 400) : Promise.reject(err)));
 
   /** Moves a planned Visit to another day or technician, where it goes at the end. */
   r.patch("/visits/:id", async (c) => {
@@ -161,6 +171,7 @@ export function visitRoutes() {
         )
         .bind(tech.id, date, before.id),
       ...(was === now ? [] : [jobNote(c, before.jobId, "visit", `Visit moved: ${was} → ${now}`, "changes() > 0")]),
+      ...(tech.id === before.technician.id ? [] : [wasWith(db, before, before.technician.id)]),
     ]);
     // Once the report is in, the Visit happened as it did.
     if (moved!.meta.changes === 0) return c.json({ error: "visit_not_editable" }, 400);
@@ -200,9 +211,25 @@ export function visitRoutes() {
     const visit = await loadVisit(c.var.db, c.req.param("id"));
     if (!visit) return c.json({ error: "not_found" }, 404);
     if (visit.status !== "Planned") return c.json({ error: "visit_not_editable" }, 400);
-    if (!(await takeOff(c, { ...visit, technician: visit.technician.name }))) return c.json({ error: "visit_started" }, 409);
+    if (!(await takeOff(c, { ...visit, technicianId: visit.technician.id, technician: visit.technician.name }))) return c.json({ error: "visit_started" }, 409);
     await applyJobEvent(c, visit.jobId, { type: "visitTakenOff" });
     return c.json({ ok: true });
+  });
+
+  /** What the form for the report starts with. */
+  r.get("/visits/:id/close-out", async (c) => {
+    const form = await reportForm(c.var.db, c.req.param("id"));
+    return form ? c.json(form) : c.json({ error: "not_found" }, 404);
+  });
+
+  /** The Office fills in a report for the Technician, or corrects one. The history says what it was. */
+  r.put("/visits/:id/close-out", async (c) => {
+    const visit = await reportForm(c.var.db, c.req.param("id"));
+    if (!visit) return c.json({ error: "not_found" }, 404);
+    if (!isOpen((await jobStatus(c.var.db, visit.jobId))!.status)) return c.json({ error: "job_not_open" }, 400);
+    const report = readReport(await c.req.json().catch(() => null), visit);
+    const saved = visit.status === "Planned" ? await fillInReport(c, visit, report) : await correctReport(c, visit, report);
+    return saved ? c.json(await loadVisit(c.var.db, visit.id)) : c.json({ error: "conflict" }, 409);
   });
 
   /** The Office types the round trip in by hand ({roundTripKm: 42.5}), or asks for it to be worked out again ({roundTripKm: null}). */

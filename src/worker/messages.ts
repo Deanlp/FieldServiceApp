@@ -8,7 +8,7 @@ import { numberToMessage } from "../domain/whatsapp";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
-import { jobIdOf, PARTS_NEEDED, type Ctx } from "./jobs";
+import { jobIdOf, NOT_WRONG, PARTS_NEEDED, type Ctx } from "./jobs";
 import { capeTownDate } from "./my";
 import { loadSettings } from "./settings";
 import { TECHNICIAN_NAME } from "./sql";
@@ -60,7 +60,7 @@ async function loadFacts(db: BusinessDb, jobId: string): Promise<Facts> {
          WHERE v.job_id = ? AND v.status = 'Done' AND v.business_id = :business ORDER BY v.date DESC, v.position DESC LIMIT 1`,
       )
       .bind(jobId),
-    db.prepare("SELECT arrived_at IS NOT NULL AS arrived, expected_date AS expected FROM part_order WHERE job_id = ? AND business_id = :business").bind(jobId),
+    db.prepare(`SELECT arrived_at IS NOT NULL AS arrived, expected_date AS expected FROM part_order WHERE job_id = ? AND ${NOT_WRONG} AND business_id = :business`).bind(jobId),
     db
       .prepare(
         `SELECT p.contact_id, COALESCE(p.e164, p.as_typed) AS phone FROM contact_phone p JOIN job j ON p.contact_id IN (j.customer_id, j.payer_id)

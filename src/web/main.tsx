@@ -14,9 +14,11 @@ import { Settings } from "./Settings";
 import { Setup } from "./Setup";
 import { SignIn } from "./SignIn";
 import { StatsView } from "./Stats";
-import { MyDay, MyJobs, TechJob, VisitReport } from "./TechDay";
+import { MyDay, MyJobs, TechJob } from "./TechDay";
 import { explain, Loading, Page, Problem, Toast } from "./ui";
+import { draftsOf, forget } from "./unsent";
 import { Users } from "./Users";
+import { OfficeReport, UnsentReports, VisitReport } from "./VisitReport";
 import { WarrantyOverview } from "./Warranty";
 import "./styles.css";
 
@@ -30,6 +32,7 @@ const OFFICE: Screens = {
   "/jobs/new": () => <ContactSearch forJob />,
   "/jobs/:job": ({ job }) => <JobView key={job} job={job!} />,
   "/jobs/:job/message": ({ job }) => <MessageView key={job} from={`/jobs/${job}`} />,
+  "/jobs/:job/visits/:visit/report": ({ job, visit }) => <OfficeReport key={visit} job={job!} visit={visit!} />,
   "/planner": () => <Planner />,
   "/parts": () => <WaitingForParts />,
   "/people": () => <ContactSearch />,
@@ -46,11 +49,11 @@ const OWNER: Screens = {
   "/users": (_, user) => <Users me={user} />,
 };
 const TECHNICIAN: Screens = {
-  "/my-day": () => <MyDay />,
+  "/my-day": (_, user) => <MyDay me={user.id} />,
   "/my-jobs": () => <MyJobs />,
   // The same address as in the office, so a link to a job works for both. A job that isn't theirs doesn't open.
-  "/jobs/:job": ({ job }) => <TechJob key={job} job={job!} />,
-  "/visits/:visit/finish": ({ visit }) => <VisitReport key={visit} id={visit!} />,
+  "/jobs/:job": ({ job }, user) => <TechJob key={job} job={job!} me={user.id} />,
+  "/visits/:visit/finish": ({ visit }, user) => <VisitReport key={visit} id={visit!} me={user.id} />,
   "/visits/:visit/message": ({ visit }) => <MessageView key={visit} from={`/my/visits/${visit}`} />,
 };
 
@@ -168,7 +171,10 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           </Link>
         ))}
       </nav>
-      <main id="main" ref={main} tabIndex={-1} className="stack">{screenAt(path, user)}</main>
+      <main id="main" ref={main} tabIndex={-1} className="stack">
+        {user.role === "technician" && <UnsentReports me={user.id} />}
+        {screenAt(path, user)}
+      </main>
       <Toast />
     </div>
   );
@@ -221,6 +227,10 @@ function App() {
     <Shell
       user={user}
       onSignOut={async () => {
+        const unsent = draftsOf(user.id);
+        const what = unsent.length === 1 ? "a visit report that isn't sent yet. Signing out deletes it" : `${unsent.length} visit reports that aren't sent yet. Signing out deletes them`;
+        if (unsent.length > 0 && !confirm(`You have ${what} from this phone. Sign out anyway?`)) return;
+        for (const d of unsent) forget(user.id, d.visit);
         await api("POST", "/auth/sign-out").catch(() => {});
         navigate("/", { replace: true });
         setUser(null);

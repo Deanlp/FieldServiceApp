@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
+import type { VisitResult } from "../domain/job-lifecycle";
 import { jobRef } from "../domain/job-number";
+import { partText } from "../domain/part-text";
 import { api } from "./api";
 import { rands } from "./ItemSearch";
 import { Link, setQuery, useAddress } from "./router";
@@ -15,9 +17,10 @@ export interface Visit {
   status: "Planned" | "Done";
   travel: VisitTravel;
   closeOut?: {
+    result: VisitResult | null;
     workNotes: string | null;
     partsUsed: { partNumber: string; description: string; quantity: number; unitPrice?: number | null }[];
-    partsNeeded: { partNumber: string; description: string; quantity: number }[];
+    partsNeeded: { partNumber: string; description: string; quantity: number; wrong?: true }[];
     photos: { id: string }[];
   };
 }
@@ -61,6 +64,10 @@ const ERRORS: Record<string, string> = {
   visit_not_editable: "The report of this visit is already in, so it stays where it is.",
   visit_started: "The technician has already added photos to this visit, so it can't be taken off. Move it to another day, or wait for the report.",
 };
+
+/** How a visit ended. Nothing for one that is planned, or that comes from Bigin. */
+export const ResultPill = ({ result }: { result: VisitResult | null | undefined }) => (result ? <Pill tone={result === "Finished" ? "good" : "warn"}>{result}</Pill> : null);
+export const neededText = (parts: { partNumber: string; description: string; quantity: number; wrong?: true }[]) => parts.map((p) => partText(p) + (p.wrong ? " (the one that came was wrong)" : "")).join("; ");
 
 /** Who goes, and on which day. The order of the stops is set in the planner. */
 export function VisitForm({ initial, submitLabel, onSubmit, onCancel }: {
@@ -118,8 +125,10 @@ export function VisitForm({ initial, submitLabel, onSubmit, onCancel }: {
 }
 
 /** Visits on a Job, with booking and moving while it is `open`. */
-export function JobVisits({ jobId, visits: { data, reload: load, waiting }, planning, setPlanning, open, feeDue, onChanged }: {
+export function JobVisits({ jobId, job, visits: { data, reload: load, waiting }, planning, setPlanning, open, feeDue, onChanged }: {
   jobId: string;
+  /** Its number, for the address of a report. */
+  job: string;
   visits: Pick<ReturnType<typeof useLoad<Visit[]>>, "data" | "reload" | "waiting">;
   /** Which form is open: for a new visit, or for the one with this id. */
   planning: "new" | { visit: string } | null;
@@ -181,17 +190,20 @@ export function JobVisits({ jobId, visits: { data, reload: load, waiting }, plan
           ) : (
             <li key={v.id}>
               <div>
-                <strong>{dayLabel(v.date)}</strong>
+                <strong>{dayLabel(v.date)}</strong> <ResultPill result={v.closeOut?.result} />
                 <div className="muted small">{v.technician.name}, {v.status.toLowerCase()}</div>
                 {FEATURES.travelKm && <TravelLine visitId={v.id} travel={v.travel} onChanged={kmChanged} />}
                 {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
                 {v.closeOut && v.closeOut.partsUsed.length > 0 && (
-                  <div className="small">Fitted: {v.closeOut.partsUsed.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}${p.unitPrice != null ? ` @ ${rands(p.unitPrice)}` : ""}`).join("; ")}</div>
+                  <div className="small">Fitted: {v.closeOut.partsUsed.map((p) => `${partText(p)}${p.unitPrice != null ? ` @ ${rands(p.unitPrice)}` : ""}`).join("; ")}</div>
                 )}
                 {v.closeOut && v.closeOut.partsNeeded.length > 0 && (
-                  <div className="small"><strong>Parts needed:</strong> {v.closeOut.partsNeeded.map((p) => `${p.quantity} × ${p.partNumber} ${p.description}`).join("; ")}</div>
+                  <div className="small"><strong>Parts needed:</strong> {neededText(v.closeOut.partsNeeded)}</div>
                 )}
               </div>
+              {open && (v.status === "Done" || v.date <= todayInCapeTown()) && (
+                <Link className="button secondary" to={`/jobs/${job}/visits/${v.id}/report`}>{v.status === "Done" ? "Correct the report" : "Fill in the report"}</Link>
+              )}
               {open && v.status === "Planned" && (
                 <div className="stop-buttons">
                   <button className="secondary" onClick={() => setPlanning({ visit: v.id })}>Move</button>

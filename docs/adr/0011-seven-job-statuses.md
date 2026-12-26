@@ -5,14 +5,14 @@ Agreed on 25 December 2026 (#34).
 | Status | It is here while | It moves on when |
 | --- | --- | --- |
 | To book | somebody has to book a visit | a visit is booked: In progress |
-| In progress | a technician has the job on a day, or the appliance is in the workshop | the visit report is saved: To check. Nobody home: To book |
+| In progress | a technician has the job on a day, or the appliance is in the workshop | the visit report is saved: To check. Nobody home: To book. Taken to the workshop: it stays |
 | To check | the office reads the report | the quote is sent: Waiting for approval. Parts are ordered: Waiting for parts. Checked: Closed, or To submit to SMEG for a warranty job |
 | Waiting for approval | the client or partner decides | yes: Waiting for parts, or To book when nothing has to be ordered. No: Closed |
 | Waiting for parts | parts are on order | the last one arrives: To book |
 | To submit to SMEG | a finished warranty job waits for the monthly claim | it is in the claim: Closed |
 | Closed | the job is done, with a closing reason and a date | somebody opens it again by hand |
 
-Two labels sit beside the status. "Waiting for fee" shows on a job in To book until the fee is marked as paid. "In the workshop" stays on while the job waits for approval or parts. When nothing holds a job in the workshop up any more, it goes back to In progress and not to To book.
+Two labels sit beside the status, and a third one says "Look at the report" when one came in for a visit that was changed meanwhile (ADR 0019). "Waiting for fee" shows on a job in To book until the fee is marked as paid. "In the workshop" stays on while the job waits for approval or parts. When nothing holds a job in the workshop up any more, it goes back to In progress and not to To book.
 
 The office can move any job to any status by hand. Closing always asks for a reason.
 

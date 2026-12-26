@@ -112,7 +112,7 @@ export function useLoad<T>(path: string, what = "Couldn't load this.", keep = fa
   const setData = useCallback((data: T) => setGot({ path, data }), [path]);
   /** What to show until there is data. An error after that belongs to the button that caused it. */
   const waiting = data !== null ? null : problem ? <Problem text={problem} onRetry={() => { setProblem(null); void reload(); }} /> : <Loading />;
-  return { data, setData, reload, waiting, old: got !== null && got.path !== path };
+  return { data, setData, reload, waiting, failed: problem !== null, old: got !== null && got.path !== path };
 }
 
 const SAID = "app-said";
