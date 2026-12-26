@@ -22,6 +22,7 @@ export const ERRORS: Record<string, string> = {
   job_not_open: "This job is closed. Open it again to change it.",
   payer_not_found: "The billing contact couldn't be found. Choose one again.",
   reason_required: "Choose a reason.",
+  note_required: "Say why it is opened again.",
   change_in_bigin: "This job comes from Bigin. Change it there, or press Work on this job here.",
   serial_and_purchase_date_required: "Add the serial number and purchase date under SMEG warranty first. SMEG rejects claims without them.",
 };

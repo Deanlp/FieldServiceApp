@@ -19,6 +19,7 @@ let visit: { id: string };
 let paid: { id: string; number: number };
 let fee: { number: number };
 let errand: { id: string; number: number };
+const claim: { id: string; number: number }[] = []; // warranty jobs that wait for the monthly claim
 
 beforeAll(async () => {
   app = await startApp();
@@ -55,6 +56,8 @@ beforeAll(async () => {
   await send(office, "POST", "/todos", { what: "Hand in the van's papers", who: tech.id });
   await send(office, "POST", "/todos", { what: "Phone the agent about the keys", who: me.id, due: TODAY, job: paid.id });
   await send(office, "POST", `/jobs/${done.id}/transition`, { to: "Closed", reason: "Repaired" });
+  for (const partnerReference of ["000301", "000302", "000303"]) claim.push(await job({ warranty: true, partnerId: "smeg", partnerReference }));
+  for (const c of claim) await send(office, "POST", `/jobs/${c.id}/transition`, { to: "To submit to SMEG" });
 
   technician = await signIn(app, "tumi@example.co.za", { viewport: PHONE });
   for (const page of [office, technician]) {
@@ -94,6 +97,8 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
   it.each<[string, () => string, () => string, string?]>([
     ["Jobs", () => "/jobs", () => "Jobs", "Nandi Example"],
     ["Jobs in one status", () => "/jobs?status=In+progress", () => "Jobs", "Nandi Example"],
+    ["the jobs for the claim", () => "/jobs?status=To+submit+to+SMEG", () => "Jobs", "In the claim, close it"],
+    ["the jobs closed in a month", () => "/jobs?status=Closed&closed=2026-12", () => "Jobs", "Closed in"],
     ["a new job", () => "/jobs/new", () => "New job"],
     ["a job", () => `/jobs/AR${paid.number}`, () => `AR${paid.number}`, "Tumi Technician"],
     ["a job that waits for the fee", () => `/jobs/AR${fee.number}`, () => `AR${fee.number}`, "Fee is paid"],
@@ -203,7 +208,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.getByText("No jobs match. Try another word.").waitFor();
     await office.getByLabel("Search").fill("nandi milkwood");
     await office.getByText("Waiting for the assessment fee").waitFor();
-    expect(await office.locator(".list .item").count()).toBe(5); // the sixth is closed
+    expect(await office.locator(".list .item").count()).toBe(8); // the ninth is closed
     expect(at(office)).toBe("/jobs");
     await office.reload(); // and it is still there
     await office.getByText("Waiting for the assessment fee").waitFor();
@@ -764,6 +769,52 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.context().setOffline(false);
     await office.getByRole("button", { name: "Try again" }).click();
     await office.getByText("Nandi Example").first().waitFor();
+  });
+
+  describe("closing a job", () => {
+    it("takes the ones that are in the claim together, and leaves the rest", async () => {
+      await office.setViewportSize(PHONE);
+      await office.emulateMedia({ colorScheme: "light" });
+      await office.goto("/jobs?status=To+submit+to+SMEG");
+      const [first, second, third] = claim.map((c) => `AR${c.number}`);
+      await office.getByLabel(`Tick ${first}`).check();
+      await office.getByLabel(`Tick ${second}`).check();
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/claim-ticked.png`, fullPage: true });
+      const [file] = await Promise.all([office.waitForEvent("download"), office.getByRole("link", { name: "Download the whole list for Excel" }).click()]);
+      expect(file.suggestedFilename()).toMatch(/^smeg-claim-\d{4}-\d{2}-\d{2}\.xlsx$/);
+      office.once("dialog", (d) => d.accept());
+      await office.getByRole("button", { name: "In the claim, close these 2" }).click();
+      await expect.poll(() => office.getByText(first!).count()).toBe(0);
+      expect([await office.getByText(second!).count(), await office.getByText(third!).count()]).toEqual([0, 1]);
+      await office.getByRole("button", { name: `${third} is in the claim, close it` }).click();
+      await office.getByText("No jobs here.").waitFor();
+      expect((await send(office, "GET", "/jobs?status=Closed&q=0003")).jobs).toHaveLength(3);
+    });
+
+    it("asks why a closed job is opened again, and warns before a warranty job skips the claim", async () => {
+      await office.goto(`/jobs/AR${claim[0]!.number}`);
+      await office.getByRole("button", { name: "Open it again" }).click();
+      await office.getByLabel("Move to").selectOption("To check");
+      await office.getByLabel("Why is it opened again?").fill("The claim came back");
+      await office.getByRole("button", { name: "Move the job" }).click();
+      await office.getByRole("button", { name: "Move by hand" }).click();
+      await office.getByLabel("Move to").selectOption("Closed");
+      await office.getByText("This closes the job without the monthly claim.").waitFor();
+      expect(await flaws(office)).toEqual([]);
+    });
+
+    it("holds the numbers from Zoho Books", async () => {
+      await office.goto(`/jobs/AR${paid.number}`);
+      await office.getByRole("button", { name: "Add a number" }).click();
+      await office.getByLabel("What it is").selectOption("Invoice");
+      await office.getByLabel("Number", { exact: true }).fill("INV-000");
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/books-form.png`, fullPage: true });
+      await office.getByRole("button", { name: "Add", exact: true }).click();
+      await office.getByRole("button", { name: "Remove invoice INV-000" }).waitFor();
+      expect(await flaws(office)).toEqual([]);
+    });
   });
 
   describe("the parts of a job", () => {

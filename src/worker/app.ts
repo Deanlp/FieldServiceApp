@@ -5,6 +5,7 @@ import { authRoutes, requireUser, type User } from "./auth";
 import { biginCopyRoutes } from "./bigin-copy";
 import { hasOutsideAccounts, type BusinessDb } from "./business";
 import type { Env } from "./env";
+import { claimRoutes } from "./claim";
 import { contactRoutes } from "./contacts";
 import type { ReaderTrial } from "./reader-trial";
 import { jobReaderRoutes } from "./job-reader";
@@ -12,6 +13,7 @@ import { jobRoutes, unlessFromBigin, type JobTransitionListener } from "./jobs";
 import { itemRoutes } from "./ledger";
 import { logProblem } from "./log";
 import { jobMessageRoutes, myMessageRoutes } from "./messages";
+import { jobBookRoutes } from "./books";
 import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
@@ -110,6 +112,9 @@ export function createApp(deps: Deps) {
   app.route("/jobs", jobMessageRoutes());
   app.route("/jobs", jobPhotoRoutes());
   app.route("/jobs", jobAssignedRoutes());
+  app.route("/jobs", jobBookRoutes());
+  // Before the routes for one Job, which would take its name for a number.
+  app.route("/jobs", claimRoutes());
   app.route("/jobs", jobRoutes());
   app.route("/", visitRoutes());
   app.route("/", partRoutes());

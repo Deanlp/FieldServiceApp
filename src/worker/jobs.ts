@@ -377,14 +377,16 @@ export function jobRoutes() {
     return c.json(results.map(({ same_number, ...job }) => ({ ...job, samePartnerNumber: same_number === 1 })));
   });
 
-  /** A page of Jobs, newest first: `status` (one or more) or `open`, words to search for in `q`, and `page`. */
+  /** A page of Jobs, newest first: `status` (one or more) or `open`, the month they were `closed` in, words to search for in `q`, and `page`. */
   r.get("/", async (c) => {
     const asked = c.req.queries("status") ?? [];
     // By name, so that the index on the status finds the few that are open among all the closed ones.
     const statuses = c.req.query("open") === "true" ? JOB_STATUSES.filter(isOpen) : asked;
     const page = Math.min(Math.max(1, Math.trunc(Number(c.req.query("page"))) || 1), 100_000);
     const search = searching(c.req.query("q") ?? "");
-    const where = ["j.business_id = :business", ...(statuses.length ? [`j.status IN (${statuses.map(() => "?").join(",")})`] : []), ...search.where].join(" AND ");
+    const month = c.req.query("closed") ?? null;
+    if (month !== null && !/^\d{4}-\d{2}$/.test(month)) return c.json({ error: "invalid_month" }, 400);
+    const where = ["j.business_id = :business", ...(statuses.length ? [`j.status IN (${statuses.map(() => "?").join(",")})`] : []), ...(month ? ["j.closed_on BETWEEN ? AND ?"] : []), ...search.where].join(" AND ");
     // In To book, the Jobs that can be booked now come first.
     const order = `${asked.length === 1 && asked[0] === "To book" ? `${WAITS_FOR_FEE}, ` : ""}j.number DESC`;
     const { results } = await c.var.db
@@ -392,15 +394,15 @@ export function jobRoutes() {
         `${search.people.length ? `WITH ${search.people.join(", ")}` : ""} ${JOB_SELECT}
          WHERE j.id IN (SELECT j.id FROM job j WHERE ${where} ORDER BY ${order} LIMIT ${PAGE + 1} OFFSET ${(page - 1) * PAGE}) ORDER BY ${order}`,
       )
-      .bind(...search.binds.people, ...statuses, ...search.binds.where)
+      .bind(...search.binds.people, ...statuses, ...(month ? [`${month}-01`, `${month}-31`] : []), ...search.binds.where)
       .all<JobRow>();
     const today = capeTownDate(c.var.deps.clock.now());
     return c.json({
       jobs: results.slice(0, PAGE).map((row) => {
-        const { id, number, status, labels, next, customer, appliance, serviceAddress, partner, partnerReference } = toJob(row, today);
+        const { id, number, status, labels, next, customer, appliance, serviceAddress, partner, partnerReference, fromBigin } = toJob(row, today);
         return {
           id, number, status, labels, next, customerName: customer.name, appliance: { type: appliance.type, brand: appliance.brand },
-          place: serviceAddress.suburb || serviceAddress.line, partner: partner?.name ?? null, partnerReference,
+          place: serviceAddress.suburb || serviceAddress.line, partner: partner?.name ?? null, partnerReference, fromBigin,
         };
       }),
       page,
@@ -471,11 +473,16 @@ export function jobRoutes() {
     return c.json(await loadJob(c, id));
   });
 
-  /** The Office moves a Job by hand, to any status. */
+  /** The Office moves a Job by hand, to any status. Opening a closed one again needs to say why. */
   r.post("/:id/transition", async (c) => {
     const b = ((await c.req.json().catch(() => null)) ?? {}) as { to?: unknown; reason?: unknown; note?: unknown };
     const id = c.req.param("id");
-    return saved(c, id, await applyJobEvent(c, id, { type: "movedByHand", to: b.to, reason: b.reason }, text(b.note)));
+    const note = text(b.note);
+    if (!note) {
+      const job = await c.var.db.prepare("SELECT status FROM job WHERE id = ? AND business_id = :business").bind(id).first<{ status: string }>();
+      if (job && !isOpen(job.status)) return c.json({ error: "note_required" }, 400);
+    }
+    return saved(c, id, await applyJobEvent(c, id, { type: "movedByHand", to: b.to, reason: b.reason }, note));
   });
 
   /** Something the Office did that isn't saved anywhere else, such as sending the quote. The lifecycle says where the Job goes. */
