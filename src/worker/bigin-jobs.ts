@@ -1,7 +1,7 @@
 import { copiedJob, copiedVisit, doingStatus, STAGES, type CopiedJob, type CopiedVisit } from "../domain/bigin-job";
 import type { BiginRecord } from "../domain/bigin-record";
 import type { JobStatus } from "../domain/job-lifecycle";
-import { jobRef } from "../domain/job-number";
+import { FIRST_OWN_NUMBER, jobRef } from "../domain/job-number";
 import type { BusinessDb } from "./business";
 import { sha256Hex } from "./crypto";
 import { capeTownDate } from "./my";
@@ -30,6 +30,8 @@ export interface Plan {
   read: string[];
   count: Partial<Record<"added" | "changed" | "linked" | "same" | "skipped" | "removed", number>>;
   notes: Note[];
+  /** The highest job number on it, also on a job that is left out. */
+  highest?: number;
   writes: D1PreparedStatement[];
 }
 
@@ -191,7 +193,8 @@ export async function planJobs(db: BusinessDb, trial: boolean, records: BiginRec
   }
 
   const readIds = read.map((j) => j.biginId);
-  if (!trial) return { read: readIds, count, notes, writes: saveJobs(db, save, now) };
+  const highest = Math.max(0, ...jobs.flatMap((j) => (j.number !== null && j.number < FIRST_OWN_NUMBER ? [j.number] : [])));
+  if (!trial) return { read: readIds, count, notes, highest, writes: saveJobs(db, save, now) };
   const keys = read.flatMap((j) => [{ key: `id:${j.biginId}`, biginId: j.biginId }, ...(j.number !== null && holderOf.get(j.number) === j.biginId ? [{ key: `number:${j.number}`, biginId: j.biginId }] : [])]);
   return { read: readIds, count, notes, writes: remember(db, "Pipelines", keys) };
 }

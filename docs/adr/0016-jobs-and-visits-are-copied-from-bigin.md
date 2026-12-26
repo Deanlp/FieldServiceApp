@@ -36,5 +36,5 @@ Photos and files (#57), Bigin's list of dated notes, its time of a visit, and th
 
 ## Consequences
 
-- A job made here before the switch gets a number from AR90001 up (`FIRST_OWN_NUMBER`, #50), because Bigin still gives out its own. At the switch (#58) the numbers carry on from the highest one in Bigin, and not from this range.
+- A job made here before the switch gets a number from AR90001 up (`FIRST_OWN_NUMBER`, #50), because Bigin still gives out its own. At the switch the numbers carry on from the highest one in Bigin, and not from this range (ADR 0030).
 - A usual pass takes two scheduled runs, so a change shows within 30 minutes on Cloudflare's smallest plan.

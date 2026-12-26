@@ -4,7 +4,7 @@ import { FEATURES, type Features } from "../../src/domain/features";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false, biginBackup: false, booksLinks: false, jobReader: false };
+const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false, biginBackup: false, biginSwitch: false, booksLinks: false, jobReader: false };
 
 async function setup(features: Partial<Features> = {}) {
   const h = harness({ ...OFF, ...features });
@@ -38,6 +38,7 @@ const ROUTES: Record<keyof Features, (ids: Ids) => [method: string, path: string
   contactPush: ({ contact }) => [["POST", `/contacts/${contact}/sync/zoho-books`]],
   biginCopy: () => [["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/step"], ["POST", "/bigin-copy/start"], ["POST", "/bigin-copy/stop"]],
   biginBackup: () => [["GET", "/bigin-backup"], ["POST", "/bigin-backup/count"]],
+  biginSwitch: ({ job }) => [["GET", "/switch"], ["GET", "/switch/jobs"], ["PUT", `/switch/jobs/${job}`, { checked: true }], ["POST", "/switch/go", { number: "AR1" }]],
   booksLinks: () => [["GET", "/books-links"], ["POST", "/books-links/page", { kind: "Quote", page: 1 }], ["PUT", "/books-links/list.xlsx"]],
   jobReader: () => [["POST", "/job-reader/read", { text: "The oven is cold" }]],
 };

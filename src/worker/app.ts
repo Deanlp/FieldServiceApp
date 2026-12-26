@@ -3,6 +3,7 @@ import type { Features } from "../domain/features";
 import type { Adapters } from "./adapters";
 import { authRoutes, requireUser, type User } from "./auth";
 import { biginBackupRoutes, jobFileRoutes } from "./bigin-backup";
+import { switchRoutes } from "./switch";
 import { biginCopyRoutes } from "./bigin-copy";
 import { bookLinkRoutes } from "./book-links";
 import { hasOutsideAccounts, type BusinessDb } from "./business";
@@ -48,12 +49,13 @@ const FEATURE_ROUTES: Record<keyof Features, string[]> = {
   contactPush: ["/contacts/:id/sync/*"],
   biginCopy: ["/bigin-copy/*"],
   biginBackup: ["/bigin-backup/*"],
+  biginSwitch: ["/switch/*"],
   booksLinks: ["/books-links/*"],
   jobReader: ["/job-reader/read"],
 };
 
 /** Parts that use the business's own account somewhere else. */
-const OUTSIDE = new Set<string>(["contactPush", "itemSearch", "biginCopy", "biginBackup", "booksLinks", "jobReader"] satisfies (keyof Features)[]);
+const OUTSIDE = new Set<string>(["contactPush", "itemSearch", "biginCopy", "biginBackup", "biginSwitch", "booksLinks", "jobReader"] satisfies (keyof Features)[]);
 
 const notFound: MiddlewareHandler<AppContext> = async (c) => c.json({ error: "not_found" }, 404);
 const withOutsideAccounts: MiddlewareHandler<AppContext> = async (c, next) => (hasOutsideAccounts(c.var.db) ? next() : c.json({ error: "not_found" }, 404));
@@ -108,6 +110,7 @@ export function createApp(deps: Deps) {
   app.route("/staff", staffRoutes());
   app.route("/bigin-copy", biginCopyRoutes());
   app.route("/bigin-backup", biginBackupRoutes());
+  app.route("/switch", switchRoutes());
   app.route("/books-links", bookLinkRoutes());
   app.route("/job-reader", jobReaderRoutes());
   app.route("/partners", partnerRoutes());
