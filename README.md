@@ -47,7 +47,7 @@ Make the first (owner) login once, at http://localhost:8787/setup. The setup key
 
 ## Privacy
 
-`docs/privacy.md` says what is stored, where, who can see it, and how to put the database back to an earlier point.
+`docs/privacy.md` says what is stored, where, who can see it, and how to put the database back to an earlier point. `docs/restore-trial.md` has the steps to try that once, without touching the live database.
 
 ## Test
 
