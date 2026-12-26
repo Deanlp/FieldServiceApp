@@ -8,6 +8,7 @@ import { type Contact } from "./Contacts";
 import { ApplianceForm, ERRORS, PeopleForm, PicklistSelect, ContactPicker, ProblemForm, useLists } from "./JobEdit";
 import { SuggestedMessage, type JobMessages } from "./Message";
 import { JobPartsSection } from "./Parts";
+import { OtherPhotos, PhotoSlots, type Album, type Photo } from "./Photos";
 import { Link, navigate, setQuery, useAddress } from "./router";
 import { JobVisits, type Visit } from "./Schedule";
 import { km } from "./Travel";
@@ -253,10 +254,10 @@ function NewJobForm({ customer }: { customer: Contact }) {
 }
 
 /** One job, at /jobs/AR9010. `job` is that number, or the job's id. */
-export function JobView({ job: address }: { job: string }) {
+export function JobView({ job: address, me }: { job: string; me: string }) {
   const { data: job, setData: setJob, reload, waiting } = useLoad<Job>(`/jobs/${address}`, "Couldn't open this job.");
   if (!job) return <Page title={/^AR\d+$/i.test(address) ? address.toUpperCase() : "Job"} back={{ to: "/jobs", label: "Jobs" }}>{waiting}</Page>;
-  return <JobPage job={job} setJob={setJob} reload={reload} />;
+  return <JobPage me={me} job={job} setJob={setJob} reload={reload} />;
 }
 
 /** Goes to a section of the page, and tells a screen reader so. */
@@ -266,7 +267,7 @@ const goTo = (id: string) => {
   section?.focus({ preventScroll: true });
 };
 
-function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void; reload: () => Promise<void> }) {
+function JobPage({ me, job, setJob, reload }: { me: string; job: Job; setJob: (job: Job) => void; reload: () => Promise<void> }) {
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** Which part of the page is being changed, one at a time. */
@@ -275,6 +276,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
   const [planning, setPlanning] = useState<"new" | { visit: string } | null>(null);
   const visits = useLoad<Visit[]>(`/jobs/${job.id}/visits`, "Couldn't load the visits.");
   const messages = useLoad<JobMessages>(`/jobs/${job.id}/messages`, "Couldn't load the messages.");
+  const photos = useLoad<Photo[]>(`/jobs/${job.id}/photos`, "Couldn't load the photos.");
   const loadTimeline = () => api<TimelineEntry[]>("GET", `/jobs/${job.id}/timeline`).then(setTimeline, () => {});
   useEffect(() => void loadTimeline(), [job.id]);
   const load = () => {
@@ -320,7 +322,10 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
   };
   const edit = (part: "problem" | "people" | "appliance", label: string) => open && editing !== part && <button className="link" aria-label={label} onClick={() => setEditing(part)}>Edit</button>;
   const message = <SuggestedMessage job={jobRef(job.number)} status={job.status} suggested={messages.data?.suggested ?? null} />;
-  const photos = (visits.data ?? []).flatMap((v) => v.closeOut?.photos ?? []);
+  const album: Album | null = photos.data && {
+    photos: photos.data, showsReleaseForm: job.partner?.showsReleaseForm ?? false, to: { me, job: job.id, path: `/jobs/${job.id}/photos` }, canAdd: !job.fromBigin, office: true,
+    onChanged: () => { void photos.reload(); void loadTimeline(); },
+  };
   const plan = (what: "new" | { visit: string }) => {
     setPlanning(what);
     goTo("visits");
@@ -337,10 +342,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
         </>
       }
     >
-      <div className="slots">
-        <PhotoSlot label="Rating plate photo" />
-        {job.partner?.showsReleaseForm && <PhotoSlot label="Release form photo" />}
-      </div>
+      {album ? <PhotoSlots album={album} /> : photos.waiting}
       {job.lookAt && (
         <div className="note">
           <p><strong>Look at the report.</strong> {job.lookAt}</p>
@@ -376,12 +378,7 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
           <JobPartsSection jobId={job.id} status={job.status} fromBigin={job.fromBigin} bigin={job.bigin?.parts ?? null} onChanged={load} />
           <section>
             <h2>Other photos</h2>
-            {photos.length === 0 && <p className="muted">No photos yet.</p>}
-            <div className="thumbs">
-              {photos.map((ph) => (
-                <div key={ph.id} className="thumb"><a href={`/api/photos/${ph.id}`} target="_blank" rel="noreferrer"><img src={`/api/photos/${ph.id}`} alt="From a visit" loading="lazy" /></a></div>
-              ))}
-            </div>
+            {album && <OtherPhotos album={album} />}
           </section>
         </div>
         <div>
@@ -452,14 +449,6 @@ function JobPage({ job, setJob, reload }: { job: Job; setJob: (job: Job) => void
     </Page>
   );
 }
-
-/** The place of a photo that has to be found quickly. Empty until photos have a kind (#48). */
-const PhotoSlot = ({ label }: { label: string }) => (
-  <div className="slot">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z" /><circle cx="12" cy="13" r="3.5" /></svg>
-    <span>{label}<br />None yet</span>
-  </div>
-);
 
 const Phone = ({ phone }: { phone: string | null }) =>
   phone === null ? null : isPhone(phone) ? <><br /><a href={`tel:${phone}`}>{displayPhone(phone)}</a></> : <><br />{phone} <Pill tone="warn">Check this number</Pill></>;

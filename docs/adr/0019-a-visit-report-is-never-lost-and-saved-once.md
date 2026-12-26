@@ -28,4 +28,4 @@ The office can fill in or correct a report while the job is open. The history sa
 ## Consequences
 
 - A half-typed report is lost with the phone, and when the browser's data is cleared. An iPhone clears it for a website that wasn't opened for a week, and not for the app on the home screen.
-- Photos aren't kept on the phone. They go up one by one (#48).
+- Photos aren't kept on the phone. They go up one by one, and never keep a report from being saved (ADR 0020).

@@ -13,7 +13,7 @@ import { jobMessageRoutes, myMessageRoutes } from "./messages";
 import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
-import { photoRoutes } from "./photos";
+import { jobPhotoRoutes, myPhotoRoutes, photoRoutes } from "./photos";
 import { setSecurityHeaders } from "./security-headers";
 import { statsRoutes } from "./stats";
 import { partnerRoutes, settingsRoutes } from "./settings";
@@ -80,10 +80,12 @@ export function createApp(deps: Deps) {
   app.use("/jobs/:id/*", unlessFromBigin("job"));
   app.use("/visits/:id/*", unlessFromBigin("visit"));
   app.use("/my/visits/:id/*", unlessFromBigin("visit"));
+  app.use("/my/jobs/:id/*", unlessFromBigin("job"));
   app.use("/parts-orders/:id", unlessFromBigin("part_order"));
   app.route("/users", userRoutes());
   app.route("/my", myRoutes());
   app.route("/my", myMessageRoutes());
+  app.route("/my", myPhotoRoutes());
   // Before the routers mounted at "/", whose Office-only guards would otherwise catch /items.
   app.route("/items", itemRoutes());
   app.route("/photos", photoRoutes());
@@ -98,6 +100,7 @@ export function createApp(deps: Deps) {
   app.route("/jobs", jobVisitRoutes());
   app.route("/jobs", jobPartRoutes());
   app.route("/jobs", jobMessageRoutes());
+  app.route("/jobs", jobPhotoRoutes());
   app.route("/jobs", jobRoutes());
   app.route("/", visitRoutes());
   app.route("/", partRoutes());

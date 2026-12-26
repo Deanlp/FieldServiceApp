@@ -193,15 +193,29 @@ details[open] > summary::before { transform: rotate(90deg); transform-origin: 4p
 [aria-busy="true"] { opacity: 0.6; }
 
 /* Photos and parts */
-.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; max-width: 520px; }
-.slot { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px dashed var(--field); border-radius: 12px; color: var(--muted); font-size: 14px; line-height: 1.3; }
+.slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; max-width: 520px; }
+.slots.many { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); max-width: none; }
+.slots:empty { display: none; }
+.slot { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 10px 12px; border: 1px dashed var(--field); border-radius: 12px; background: var(--bg); color: var(--muted); font-size: 14px; font-weight: 500; line-height: 1.3; }
 .slot svg { flex: none; width: 32px; height: 32px; }
+label.slot { flex-direction: row; color: var(--brand); font-weight: 600; cursor: pointer; }
+.slot.full { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; border-style: solid; border-color: var(--border); overflow: hidden; color: var(--fg); text-align: left; }
+.slot.full > img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--fill); }
+.slot.full > :not(img) { margin: 8px 12px; }
+.slot.full > button.link { align-self: auto; }
+label.button { flex-direction: row; cursor: pointer; font-size: 16px; }
+label:has(> input[type="file"]:focus-visible) { outline: 3px solid var(--brand); outline-offset: 2px; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.thumb { position: relative; width: 96px; height: 96px; }
-.thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; border: 1px solid var(--border); }
-.thumb button { position: absolute; top: 0; right: 0; width: 44px; padding: 0; border-radius: 10px; line-height: 1; }
-.photo-button { align-items: center; justify-content: center; min-height: 64px; border: 1px dashed var(--field); border-radius: 12px; cursor: pointer; }
-.photo-button:focus-within { outline: 3px solid var(--brand); outline-offset: 2px; }
+.thumb { width: 80px; height: 80px; padding: 0; overflow: hidden; background: var(--fill); border: 1px solid var(--border); }
+.thumb[aria-pressed="true"] { border: 3px solid var(--brand); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.viewer { width: min(1000px, calc(100vw - 16px)); max-width: none; max-height: calc(100dvh - 16px); padding: 14px; border: 0; border-radius: 14px; background: var(--bg); color: var(--fg); }
+.viewer::backdrop { background: rgb(0 0 0 / 0.6); }
+.picture { border-radius: 10px; background: var(--fill); max-height: 72dvh; overflow: auto; }
+.picture button { display: block; width: 100%; padding: 0; border: 0; border-radius: 0; background: none; cursor: zoom-in; }
+.picture img { display: block; width: 100%; max-height: 72dvh; object-fit: contain; }
+.picture.large button { width: max-content; cursor: zoom-out; }
+.picture.large img { width: auto; max-width: none; max-height: none; }
 .part-row { display: grid; grid-template-columns: 1fr 1.6fr 76px 44px; gap: 8px; align-items: center; }
 .part-row button { padding: 0; }
 @media (max-width: 520px) {

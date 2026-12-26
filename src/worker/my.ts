@@ -5,20 +5,10 @@ import { selectByIds } from "./by-ids";
 import { closeOutsFor, InvalidReport, readReport, reportForm, sendReport } from "./close-out";
 import { jobIdOf, jobNote, type Ctx } from "./jobs";
 import { partsForTechnician } from "./parts";
+import { photosOf } from "./photos";
 import { InvalidKm, parseKm } from "./travel";
 import { describeDay } from "./visits";
 import { TECHNICIAN_NAME } from "./sql";
-
-const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
-const MAX_PHOTOS_PER_VISIT = 12;
-
-/** The kind of image these leading bytes really are, or null. */
-function sniffImage(b: Uint8Array): "image/jpeg" | "image/png" | "image/webp" | null {
-  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
-  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
-  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
-  return null;
-}
 
 async function ownVisit(db: BusinessDb, visitId: string, userId: string) {
   return db
@@ -82,7 +72,7 @@ export function myRoutes() {
     const j = await db
       .prepare(
         `SELECT j.id, j.number, j.status, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.model, j.serial_number, j.purchase_date, j.reported_fault,
-           j.fault_category, iif(j.status = 'Closed', NULL, j.gate_code) AS gate_code, j.customer_id, cu.name AS customer_name, j.payer_id, pa.name AS payer_name, pt.name AS partner, ${FROM_BIGIN}
+           j.fault_category, iif(j.status = 'Closed', NULL, j.gate_code) AS gate_code, j.customer_id, cu.name AS customer_name, j.payer_id, pa.name AS payer_name, pt.name AS partner, pt.shows_release_form, ${FROM_BIGIN}
          FROM job j JOIN contact cu ON cu.id = j.customer_id JOIN contact pa ON pa.id = j.payer_id LEFT JOIN partner pt ON pt.id = j.partner_id
          WHERE j.id = ? AND j.business_id = :business AND EXISTS (SELECT 1 FROM visit WHERE job_id = j.id AND technician_id = ?)`,
       )
@@ -97,8 +87,9 @@ export function myRoutes() {
       )
       .bind(j.id)
       .all<{ id: string; date: string; status: string; technician_id: string; technician_name: string }>();
-    const [phones, parts, reports] = await Promise.all([phonesOf(db, [j.customer_id, j.payer_id]), partsForTechnician(db, [j.id]), closeOutsFor(db, visits.map((v) => v.id))]);
+    const [phones, parts, reports, photos] = await Promise.all([phonesOf(db, [j.customer_id, j.payer_id]), partsForTechnician(db, [j.id]), closeOutsFor(db, visits.map((v) => v.id)), photosOf(db, j.id, me)]);
     return c.json({
+      id: j.id,
       number: j.number,
       status: j.status,
       // Until the switch, what happens on a copied Job is written in Bigin (ADR 0016).
@@ -112,6 +103,8 @@ export function myRoutes() {
       reportedFault: j.reported_fault,
       faultCategory: j.fault_category,
       parts: parts.get(j.id),
+      showsReleaseForm: j.shows_release_form === 1,
+      photos,
       visits: visits.map((v) => ({ id: v.id, date: v.date, status: v.status, technicianName: v.technician_name, mine: v.technician_id === me, ...reports.get(v.id)! })),
     });
   });
@@ -189,48 +182,10 @@ export function myRoutes() {
     return c.json({ id: sent.id, status: "Done", result: sent.result });
   });
 
-  r.post("/visits/:id/photos", async (c) => {
-    const db = c.var.db;
-    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
-    if (!visit) return c.json({ error: "not_found" }, 404);
-    if (visit.status !== "Planned") return c.json({ error: "visit_not_editable" }, 400);
-
-    const declared = (c.req.header("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-    if (!["image/jpeg", "image/png", "image/webp"].includes(declared)) return c.json({ error: "unsupported_image" }, 415);
-    if (Number(c.req.header("content-length") ?? 0) > MAX_PHOTO_BYTES) return c.json({ error: "photo_too_large" }, 413);
-    const bytes = new Uint8Array(await c.req.arrayBuffer());
-    if (bytes.byteLength > MAX_PHOTO_BYTES) return c.json({ error: "photo_too_large" }, 413);
-    if (sniffImage(bytes) !== declared) return c.json({ error: "unsupported_image" }, 415);
-
-    const count = await db.prepare("SELECT COUNT(*) AS n FROM visit_photo WHERE visit_id = ? AND business_id = :business").bind(visit.id).first<{ n: number }>();
-    if ((count?.n ?? 0) >= MAX_PHOTOS_PER_VISIT) return c.json({ error: "too_many_photos" }, 400);
-
-    const id = crypto.randomUUID();
-    const key = `visits/${visit.id}/${id}`;
-    await c.env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: declared } });
-    await db
-      .prepare("INSERT INTO visit_photo (id, business_id, visit_id, r2_key, content_type, size_bytes, uploaded_by, created_at) VALUES (?, :business, ?, ?, ?, ?, ?, ?)")
-      .bind(id, visit.id, key, declared, bytes.byteLength, c.var.user.id, c.var.deps.clock.now())
-      .run();
-    return c.json({ id }, 201);
-  });
-
-  r.delete("/visits/:id/photos/:photoId", async (c) => {
-    const db = c.var.db;
-    const visit = await ownVisit(db, c.req.param("id"), c.var.user.id);
-    if (!visit) return c.json({ error: "not_found" }, 404);
-    if (visit.status === "Done") return c.json({ error: "visit_not_editable" }, 400);
-    const photo = await db.prepare("SELECT id, r2_key FROM visit_photo WHERE id = ? AND visit_id = ? AND business_id = :business").bind(c.req.param("photoId"), visit.id).first<{ id: string; r2_key: string }>();
-    if (!photo) return c.json({ error: "not_found" }, 404);
-    await db.prepare("DELETE FROM visit_photo WHERE id = ? AND business_id = :business").bind(photo.id).run();
-    await c.env.PHOTOS.delete(photo.r2_key);
-    return c.json({ ok: true });
-  });
-
   /** What the report of one of their Visits starts with, or says. The rest is on the Job. */
   r.get("/visits/:id", async (c) => {
     if (!(await ownVisit(c.var.db, c.req.param("id"), c.var.user.id))) return c.json({ error: "not_found" }, 404);
-    return c.json(await reportForm(c.var.db, c.req.param("id")));
+    return c.json(await reportForm(c.var.db, c.req.param("id"), c.var.user.id));
   });
 
   return r;

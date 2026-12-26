@@ -3,12 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
-const JPEG = (extra = 16) => {
-  const b = new Uint8Array(4 + extra);
-  b.set([0xff, 0xd8, 0xff, 0xe0]);
-  return b;
-};
-
 async function setup(features: Partial<Features> = {}) {
   const h = harness(features);
   const owner = await h.setupOwner();
@@ -33,8 +27,6 @@ async function setup(features: Partial<Features> = {}) {
   const book = async (techId: string, date: string) => (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: techId, date })).body;
   const closeOut = (visit: { id: string }, body: Record<string, unknown> = {}, cookie = techOne.cookie) =>
     call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Replaced thermocouple, tested OK", ...body }, cookie);
-  const upload = (visit: { id: string }, bytes: Uint8Array, type = "image/jpeg", cookie = techOne.cookie) =>
-    h.callRaw("POST", `/api/my/visits/${visit.id}/photos`, bytes as unknown as BodyInit, { "content-type": type }, cookie);
   /** Status and labels, then how the Job would close. */
   const see = async () => {
     const { status, labels, closingReason } = (await call("GET", `/api/jobs/${job.id}`)).body;
@@ -49,7 +41,7 @@ async function setup(features: Partial<Features> = {}) {
     return orders[0].id as string;
   };
   const partsNow = async (cookie = techOne.cookie) => (await call("GET", `/api/my/jobs/${job.id}`, undefined, cookie)).body.parts.map((p: any) => [p.description, p.state]);
-  return { h, owner, call, techOne, techTwo, job, book, closeOut, upload, see, visits, notes, arrived, partsNow };
+  return { h, owner, call, techOne, techTwo, job, book, closeOut, see, visits, notes, arrived, partsNow };
 }
 
 const element = { partNumber: "000111", description: "Element" };
@@ -70,7 +62,7 @@ describe("the report of a Visit", () => {
 
     expect([res.status, res.body]).toEqual([200, { id: visit.id, status: "Done", result }]);
     expect(await see()).toEqual(where);
-    expect(await visits()).toMatchObject([{ status: "Done", closeOut: { result, workNotes: "Looked at the element", partsUsed: [], photos: [] } }]);
+    expect(await visits()).toMatchObject([{ status: "Done", closeOut: { result, workNotes: "Looked at the element", partsUsed: [] } }]);
     expect((await notes()).slice(-2)).toEqual(["TechOne: TechOne sent the report of Mon 2 Nov", `TechOne: Visit report: ${result.toLowerCase()}`]);
   });
 
@@ -391,73 +383,10 @@ describe("the Office and a report", () => {
   });
 });
 
-describe("photos", () => {
-  it("uploads from the phone and the same bytes come back to the Technician and the Office", async () => {
-    const { h, call, job, book, upload, techOne, owner } = await setup();
-    const visit = await book(techOne.user.id, "2026-11-02");
-    const bytes = JPEG(100);
-    bytes[50] = 7;
-
-    const res = await upload(visit, bytes);
-
-    expect(res.status).toBe(201);
-    const { id } = (await res.json()) as { id: string };
-    for (const cookie of [techOne.cookie, owner]) {
-      const got = await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, cookie);
-      expect(got.status).toBe(200);
-      expect(got.headers.get("content-type")).toBe("image/jpeg");
-      expect(got.headers.get("cache-control")).toBe("no-store");
-      expect(new Uint8Array(await got.arrayBuffer())).toEqual(bytes);
-    }
-    expect((await call("GET", `/api/jobs/${job.id}/visits`)).body[0].closeOut.photos).toEqual([{ id }]);
-  });
-
-  it("is private: nobody signed out, and no Technician without a Visit on that Job, can see it", async () => {
-    const { h, call, book, upload, closeOut, techOne, techTwo } = await setup();
-    const visit = await book(techOne.user.id, "2026-11-02");
-    const { id } = (await (await upload(visit, JPEG())).json()) as { id: string };
-
-    expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {})).status).toBe(401);
-    expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, techTwo.cookie)).status).toBe(404);
-    // Once TechTwo has a Visit on the same Job, the history comes with it.
-    await closeOut(visit);
-    await call("POST", `/api/jobs/${(await call("GET", "/api/jobs")).body.jobs[0].id}/visits`, { technicianId: techTwo.user.id, date: "2026-11-09" });
-    expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, techTwo.cookie)).status).toBe(200);
-  });
-
-  it("only accepts real JPEG, PNG or WebP images, up to 6 MB, and 12 per Visit", async () => {
-    const { book, upload, techOne } = await setup();
-    const visit = await book(techOne.user.id, "2026-11-02");
-
-    expect((await upload(visit, new TextEncoder().encode("<script>alert(1)</script>"), "image/jpeg")).status).toBe(415);
-    expect((await upload(visit, JPEG(), "text/html")).status).toBe(415);
-    expect((await upload(visit, JPEG(6 * 1024 * 1024))).status).toBe(413);
-    for (let i = 0; i < 12; i++) expect((await upload(visit, JPEG())).status).toBe(201);
-    const over = await upload(visit, JPEG());
-    expect(over.status).toBe(400);
-    expect(((await over.json()) as { error: string }).error).toBe("too_many_photos");
-  });
-
-  it("can be removed by the Technician until the Visit is Done", async () => {
-    const { h, book, upload, closeOut, techOne } = await setup();
-    const visit = await book(techOne.user.id, "2026-11-02");
-    const { id } = (await (await upload(visit, JPEG())).json()) as { id: string };
-
-    const del = await h.callRaw("DELETE", `/api/my/visits/${visit.id}/photos/${id}`, undefined, {}, techOne.cookie);
-    expect(del.status).toBe(200);
-    expect((await h.callRaw("GET", `/api/photos/${id}`, undefined, {}, techOne.cookie)).status).toBe(404);
-
-    const again = (await (await upload(visit, JPEG())).json()) as { id: string };
-    await closeOut(visit);
-    expect((await h.callRaw("DELETE", `/api/my/visits/${visit.id}/photos/${again.id}`, undefined, {}, techOne.cookie)).status).toBe(400);
-  });
-});
-
 describe("history for the next Visit", () => {
-  it("shows earlier notes, parts and photos to the next Technician, and still no prices or billing details", async () => {
-    const { call, job, book, closeOut, upload, techOne, techTwo } = await setup();
+  it("shows earlier notes and parts to the next Technician, and still no prices or billing details", async () => {
+    const { call, job, book, closeOut, techOne, techTwo } = await setup();
     const first = await book(techOne.user.id, "2026-11-02");
-    const photo = (await (await upload(first, JPEG())).json()) as { id: string };
     await closeOut(first, {
       result: "Parts needed",
       workNotes: "Assessed: door glass cracked",
@@ -478,7 +407,6 @@ describe("history for the next Visit", () => {
         workNotes: "Assessed: door glass cracked",
         partsUsed: [],
         partsNeeded: [{ partNumber: "NEW-123", description: "Oven door glass", quantity: 1 }],
-        photos: [{ id: photo.id }],
       },
     ]);
   });

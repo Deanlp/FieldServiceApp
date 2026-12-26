@@ -9,7 +9,7 @@ Written for the privacy check (#44) on 25 December 2026. Change it when a table,
 | Contacts and companies | Name, phone numbers, email, addresses, the company a person belongs to, and notes copied from Bigin | Office and owner. A technician sees only the person at the address and the billing contact of their own jobs, by name and phone number, and no email |
 | Jobs | Address, gate code, partner and order numbers, the appliance with its serial number and purchase date, the problem, and a history of every change with who made it | Office and owner. A technician sees the jobs they have a visit on, with the partner's name and, while the job is open, the gate code. Never the fee, a price, or a partner, quote, invoice or order number |
 | Visits | Day, technician, the report with its result, the parts, and who had the visit before it was moved to somebody else or taken off | Office and owner. A technician sees all the visits of a job they have a visit on |
-| Photos | The picture and who took it. It is drawn again on the phone before it is sent, which leaves out the place and the phone that are hidden in the original | The same people as the visit, after signing in. There is no public link |
+| Photos | The picture, what is on it, and who added it and when. A signed release form can hold a name and a signature. A photo is drawn again on the phone before it is sent, which leaves out the place and the phone that are hidden in the original | The same people as the job, after signing in. There is no public link |
 | Client messages | Which message, for whom, at which number, the text, and who opened it in WhatsApp | Office and owner |
 | Users | Name, email, phone, role and last sign-in | Owner. The office sees the technicians' names in the planner |
 | Sign-ins | A fingerprint of each session and each code, never the code or session itself, and the number of tries per network address in the current hour | Nobody, on any screen |
@@ -31,6 +31,8 @@ Technicians' locations are not asked for or stored.
 
 **An unsent report on a phone** holds what the technician typed: the result, the report in their words, the parts, and a changed model or serial number. The app adds only the ids of the visit and the person, and no name, phone number or address. The phone's own screen lock protects it. It goes when the report is saved, when the technician throws it away, or when they sign out, after a warning. Somebody else who signs in on that phone doesn't see it. "Sign out all devices" doesn't remove it, and it can't be sent until that person signs in again.
 
+**An unsent photo** is kept only while the app is open, and goes when it is closed. The app doesn't store it on the phone. Whether the phone keeps a copy of a photo that was taken with its camera is up to the phone.
+
 ## How it is protected
 
 - Everyone has a login of their own and signs in with a code by email. Codes work once, for ten minutes and for five tries, and tries are limited per person and per network.
@@ -47,7 +49,8 @@ Technicians' locations are not asked for or stored.
 | Sign-in codes, sessions and counts of tries | Deleted in the night after they run out |
 | Gate codes | Wiped when the job closes |
 | An unsent report on a phone | Until it is saved, thrown away or signed out |
-| Everything else | Until the owner decides on a period. The app has no button yet to delete or make nameless a contact, a job or a photo |
+| An unsent photo | Until it is sent, or the app is closed |
+| Everything else | Until the owner decides on a period. The app has no button yet to delete or make nameless a contact or a job. A photo can only be taken away by who added it, until the report of the visit is in or the job is closed |
 
 ## Putting the database back to an earlier point
 

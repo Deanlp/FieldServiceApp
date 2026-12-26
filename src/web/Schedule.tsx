@@ -21,7 +21,6 @@ export interface Visit {
     workNotes: string | null;
     partsUsed: { partNumber: string; description: string; quantity: number; unitPrice?: number | null }[];
     partsNeeded: { partNumber: string; description: string; quantity: number; wrong?: true }[];
-    photos: { id: string }[];
   };
 }
 interface Tech {

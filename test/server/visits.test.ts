@@ -226,7 +226,7 @@ describe("taking a stop off the day", () => {
     const one = await tech("TechOne");
     const job = await newJob();
     const visit = await booked(job, one, TODAY);
-    await h.callRaw("POST", `/api/my/visits/${visit.id}/photos`, JPEG, { "content-type": "image/jpeg" }, await signIn(one));
+    await h.callRaw("PUT", `/api/my/jobs/${job.id}/photos/${crypto.randomUUID()}?kind=fault&visit=${visit.id}`, JPEG, { "content-type": "image/jpeg" }, await signIn(one));
 
     const res = await call("DELETE", `/visits/${visit.id}`);
 

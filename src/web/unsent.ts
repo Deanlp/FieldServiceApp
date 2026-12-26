@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import type { VisitResult } from "../domain/job-lifecycle";
 import { api, ApiError, NO_CONNECTION } from "./api";
 
@@ -123,7 +123,25 @@ export const REPORT_SENT = "report-sent";
 export type ReportSent = CustomEvent<Sent & { visit: string }>;
 
 /** Sending it once more, as it is, may work. */
-const mayWorkLater = (err: unknown) => !(err instanceof ApiError) || err.code === NO_CONNECTION || err.code === "conflict" || err.status === 401 || err.status === 429 || err.status >= 500;
+export const mayWorkLater = (err: unknown) => !(err instanceof ApiError) || err.code === NO_CONNECTION || err.code === "conflict" || err.status === 401 || err.status === 429 || err.status >= 500;
+
+/** Calls `again` while something waits to be sent: when the connection is back, when the app is opened, and once a minute. */
+export function useTryingAgain(waiting: boolean, again: () => void) {
+  const latest = useRef(again);
+  latest.current = again;
+  useEffect(() => {
+    if (!waiting) return;
+    const go = () => { if (document.visibilityState === "visible") latest.current(); };
+    const timer = setInterval(go, 60_000);
+    window.addEventListener("online", go);
+    document.addEventListener("visibilitychange", go);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", go);
+      document.removeEventListener("visibilitychange", go);
+    };
+  }, [waiting]);
+}
 
 const sending = new Set<string>();
 

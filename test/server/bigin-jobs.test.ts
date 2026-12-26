@@ -383,7 +383,9 @@ describe("a job from Bigin is read-only here", () => {
       ["POST", `/visits/${visit.id}/move`, { to: "earlier" }],
       ["DELETE", `/visits/${visit.id}`, {}],
       ["POST", `/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "x" }, tumi.cookie],
-      ["DELETE", `/my/visits/${visit.id}/photos/x`, {}, tumi.cookie],
+      ["DELETE", `/my/jobs/${job.id}/photos/x`, {}, tumi.cookie],
+      ["PUT", `/my/jobs/${job.id}/photos/${crypto.randomUUID()}?kind=plate`, {}, tumi.cookie],
+      ["PUT", `/jobs/${job.id}/photos/${crypto.randomUUID()}?kind=plate`, {}],
     ];
     for (const [method, path, body, cookie] of tries) {
       const res = await t.call(method, path, body, cookie);
