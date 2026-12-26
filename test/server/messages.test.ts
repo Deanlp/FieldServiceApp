@@ -33,7 +33,7 @@ async function setup() {
   });
   const book = async (technicianId = tumi.id, date = TODAY) => (await call("POST", `/jobs/${job.id}/visits`, { technicianId, date })).id as string;
   const finish = async (visit: string, body: object) => {
-    await call("POST", `/my/visits/${visit}/close-out`, body, tumi.cookie);
+    await call("POST", `/my/visits/${visit}/close-out`, { result: "partsNeeded" in body ? "Parts needed" : "Finished", ...body }, tumi.cookie);
   };
   const write = () => call("GET", `/jobs/${job.id}/messages/new`);
   const notes = () => call("GET", `/jobs/${job.id}/messages`);
@@ -154,7 +154,7 @@ describe("a technician", () => {
   it("has only On the way and Job finished, in their own name, on a visit of their own", async () => {
     const t = await setup();
     const first = await t.tech("Themba Technician");
-    await t.call("POST", `/my/visits/${await t.book(first.id)}/close-out`, { workNotes: "x" }, first.cookie);
+    await t.call("POST", `/my/visits/${await t.book(first.id)}/close-out`, { result: "Finished", workNotes: "x" }, first.cookie);
     const visit = await t.book(t.tumi.id, "2026-11-04");
     const mine = await t.call("GET", `/my/visits/${visit}/messages/new`, undefined, t.tumi.cookie);
     expect([mine.suggested, mine.kinds.map((k: any) => k.key), Object.keys(mine.people[0].texts)]).toEqual(["on-the-way", ["on-the-way", "finished"], ["on-the-way", "finished"]]);

@@ -25,7 +25,7 @@ Where a **Job** stands. There are seven, in this order: To book, In progress, To
 _Avoid_: Stage, phase
 
 **Label**:
-A second fact beside the **Status**. There are two: "Waiting for fee" on a **Job** in To book, and "In the workshop" while the appliance is there.
+A second fact beside the **Status**. There are three: "Waiting for fee" on a **Job** in To book, "In the workshop" while the appliance is there, and "Look at the report" when a **Visit report** came in after the Office had changed the **Visit** (ADR 0019).
 _Avoid_: Tag, flag, sub-status
 
 **Closing reason**:
@@ -35,6 +35,17 @@ _Avoid_: Outcome, result
 **Visit**:
 A single trip by a **Technician** to the **Customer** as part of a **Job**. A **Job** has one or more **Visits** (e.g. diagnosis, then a return visit to fit parts). It has a day and a place in the **Technician**'s driving order, and no time (ADR 0007). It is **Planned** until its report is in, and then **Done**. A **Job** has one planned **Visit** at a time. A **Visit** after a done one is a **return visit**.
 _Avoid_: Call-out, appointment, booking
+
+**Visit report**:
+What the **Technician** fills in at the end of a **Visit**: its **Result**, what was wrong and what they did, the model and serial number, and the parts that are needed. The **Office** can fill it in or correct it too.
+_Avoid_: Close-out (only in code), job card, service report (that is the one from Bigin)
+
+**Result**:
+How a **Visit** ended: Finished, Parts needed, Taken to the workshop, Nobody home, or Can't be repaired. It moves the **Job** along.
+_Avoid_: Outcome
+
+**Wrong part**:
+A part that arrived and turned out to be the wrong one. The **Technician** says so in the **Visit report**, and it is needed again.
 
 **Quote**:
 The priced proposal for a **Private Job**, which the **Payer** must approve before parts are ordered. Made by hand in Zoho Books (ADR 0009).

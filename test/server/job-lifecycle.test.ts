@@ -33,8 +33,7 @@ async function setup() {
   };
   /** The Technician finishes the booked Visit, with the parts it still needs. */
   const report = async (partsNeeded: unknown[] = []) => {
-    for (const to of ["On my way", "On site"]) await h.call("POST", `/api/my/visits/${visit}/status`, { to }, tech);
-    return h.call("POST", `/api/my/visits/${visit}/close-out`, { workNotes: "Looked at it", partsNeeded }, tech);
+    return h.call("POST", `/api/my/visits/${visit}/close-out`, { result: partsNeeded.length ? "Parts needed" : "Finished", workNotes: "Looked at it", partsNeeded }, tech);
   };
   return { h, call, newJob, move, step, see, book, report };
 }

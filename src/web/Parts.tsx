@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
 import { isOpen } from "../domain/job-lifecycle";
 import { jobRef } from "../domain/job-number";
+import { partText } from "../domain/part-text";
 import { api } from "./api";
 import { Link } from "./router";
 import { dayLabel, todayInCapeTown } from "./Schedule";
@@ -24,6 +25,8 @@ interface PartOrder {
   orderDate: string;
   expectedDate: string | null;
   arrivedAt: number | null;
+  /** The technician said so in a report. */
+  wrong?: true;
 }
 interface Needed {
   id: string;
@@ -61,12 +64,11 @@ interface WaitingRow {
 
 const ERRORS: Record<string, string> = {
   supplier_required: "Enter the supplier.",
-  invalid_part: "Each part needs a part number, a description and a quantity of 1 or more.",
+  invalid_part: "Each part needs a description and a quantity of 1 or more.",
   invalid_date: "That date isn't valid.",
   invalid_expected_date: "The expected date can't be before the order date.",
   job_not_open: "This job is closed.",
 };
-const partText = (p: { quantity: number; partNumber: string; description: string }) => `${p.quantity} × ${p.partNumber} ${p.description}`;
 
 /** Parts ordered for one Job, with ordering, arrival and the "parts in" banner. */
 export function JobPartsSection({ jobId, status, fromBigin, bigin, onChanged }: { jobId: string; status: string; fromBigin: boolean; bigin: string | null; onChanged: () => void }) {
@@ -108,7 +110,7 @@ export function JobPartsSection({ jobId, status, fromBigin, bigin, onChanged }: 
           return (
             <li key={o.id} className={overdue ? "overdue" : o.arrivedAt ? "done" : ""}>
               <div>
-                <strong>{partText(o)}</strong>
+                <strong>{partText(o)}</strong> {o.wrong && <Pill tone="bad">Wrong part</Pill>}
                 <div className="muted small">
                   {o.supplier}{o.supplierRef ? ` ${o.supplierRef}` : ""},{" "}
                   {o.arrivedAt
@@ -119,7 +121,7 @@ export function JobPartsSection({ jobId, status, fromBigin, bigin, onChanged }: 
                 </div>
               </div>
               <div className="row-actions">
-                {o.arrivedAt ? (
+                {o.wrong ? null : o.arrivedAt ? (
                   <button className="secondary" onClick={() => change("PATCH", o.id, { arrived: false }, "Marked as not arrived")}>Not arrived</button>
                 ) : (
                   <>

@@ -1,11 +1,12 @@
 import { Hono } from "hono";
 import { isOpen } from "../domain/job-lifecycle";
+import { partText } from "../domain/part-text";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { InvalidPart, parseParts } from "./close-out";
-import { applyJobEvent, recordJobNote, type Ctx } from "./jobs";
+import { applyJobEvent, NOT_WRONG, recordJobNote, type Ctx } from "./jobs";
 import { capeTownDate } from "./my";
 import { describeDay } from "./visits";
 
@@ -20,17 +21,18 @@ export interface PartOrder {
   orderDate: string;
   expectedDate: string | null;
   arrivedAt: number | null;
+  /** The Technician said that it was the wrong part. It is needed again. */
+  wrong?: true;
 }
 
 type OrderRow = {
   id: string; job_id: string; supplier: string; supplier_ref: string | null; part_number: string; description: string;
-  quantity: number; order_date: string; expected_date: string | null; arrived_at: number | null;
+  quantity: number; order_date: string; expected_date: string | null; arrived_at: number | null; wrong?: number;
 };
 const toOrder = (r: OrderRow): PartOrder => ({
   id: r.id, jobId: r.job_id, supplier: r.supplier, supplierRef: r.supplier_ref, partNumber: r.part_number, description: r.description,
-  quantity: r.quantity, orderDate: r.order_date, expectedDate: r.expected_date, arrivedAt: r.arrived_at,
+  quantity: r.quantity, orderDate: r.order_date, expectedDate: r.expected_date, arrivedAt: r.arrived_at, ...(r.wrong === 1 && { wrong: true as const }),
 });
-const partText = (o: { quantity: number; partNumber: string; description: string }) => `${o.quantity} × ${o.partNumber} ${o.description}`;
 
 class Invalid extends Error {}
 
@@ -52,7 +54,7 @@ async function partsForJobs(db: BusinessDb, jobIds: string[]): Promise<Map<strin
   const [orders, needed] = await selectByIds<[OrderRow[], { id: string; job_id: string; part_number: string; description: string; quantity: number }[]]>(
     db,
     jobIds,
-    `SELECT ${ORDER_COLUMNS} FROM part_order WHERE job_id IN (:ids) AND business_id = :business ORDER BY created_at, rowid`,
+    `SELECT ${ORDER_COLUMNS}, NOT ${NOT_WRONG} AS wrong FROM part_order WHERE job_id IN (:ids) AND business_id = :business ORDER BY created_at, rowid`,
     `SELECT vp.id, v.job_id, vp.part_number, vp.description, vp.quantity FROM visit_part vp JOIN visit v ON v.id = vp.visit_id
      WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'needed' AND vp.part_order_id IS NULL ORDER BY v.date, v.position, vp.position`,
   );
@@ -66,27 +68,27 @@ export interface PartOnTheWay {
   partNumber: string;
   description: string;
   quantity: number;
-  state: "To order" | "Ordered" | "Here" | "Fitted";
+  state: "To order" | "Ordered" | "Here" | "Fitted" | "Wrong part";
   expectedDate: string | null;
 }
 
 /** The parts of each Job for the Technician. A part that is "Here" has to come along to the next Visit. */
 export async function partsForTechnician(db: BusinessDb, jobIds: string[]): Promise<Map<string, PartOnTheWay[]>> {
   const parts = await partsForJobs(db, jobIds);
-  const [used] = await selectByIds<[{ job_id: string; part_number: string }[]]>(
+  const [used] = await selectByIds<[{ order_id: string }[]]>(
     db,
     jobIds,
-    "SELECT v.job_id, vp.part_number FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'used'",
+    "SELECT vp.part_order_id AS order_id FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'used' AND vp.part_order_id IS NOT NULL",
   );
-  const key = (jobId: string, partNumber: string) => `${jobId} ${partNumber.toLowerCase()}`;
-  const fitted = new Set(used.map((p) => key(p.job_id, p.part_number)));
+  const fitted = new Set(used.map((p) => p.order_id));
+  const state = (o: PartOrder): PartOnTheWay["state"] => (o.wrong ? "Wrong part" : o.arrivedAt === null ? "Ordered" : fitted.has(o.id) ? "Fitted" : "Here");
   return new Map(
     [...parts].map(([jobId, { orders, needed }]) => [
       jobId,
       [
         ...orders.map((o) => ({
           partNumber: o.partNumber, description: o.description, quantity: o.quantity, expectedDate: o.arrivedAt === null ? o.expectedDate : null,
-          state: o.arrivedAt === null ? ("Ordered" as const) : fitted.has(key(jobId, o.partNumber)) ? ("Fitted" as const) : ("Here" as const),
+          state: state(o),
         })),
         ...needed.map((n) => ({ partNumber: n.partNumber, description: n.description, quantity: n.quantity, expectedDate: null, state: "To order" as const })),
       ],
@@ -97,7 +99,8 @@ export async function partsForTechnician(db: BusinessDb, jobIds: string[]): Prom
 const neededParts = async (db: BusinessDb, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.needed;
 const ordersFor = async (db: BusinessDb, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.orders;
 
-const allIn = (orders: PartOrder[]) => orders.length > 0 && orders.every((o) => o.arrivedAt !== null);
+/** A wrong part doesn't count: it is needed again, or a new one is ordered. */
+const allIn = (orders: PartOrder[]) => orders.some((o) => !o.wrong) && orders.every((o) => o.wrong || o.arrivedAt !== null);
 
 /** Once every part is here and nothing still has to be ordered, the Job can be booked again. */
 async function moveWhenPartsAreIn(c: Ctx, jobId: string) {
@@ -214,6 +217,7 @@ export function partRoutes() {
     if (!row) return c.json({ error: "not_found" }, 404);
     await db.batch([
       db.prepare("UPDATE visit_part SET part_order_id = NULL WHERE part_order_id = ? AND business_id = :business").bind(row.id),
+      db.prepare("UPDATE visit_part SET wrong_order_id = NULL WHERE wrong_order_id = ? AND business_id = :business").bind(row.id),
       db.prepare("DELETE FROM part_order WHERE id = ? AND business_id = :business").bind(row.id),
     ]);
     await recordJobNote(c, row.job_id, "parts", `Parts order line removed: ${partText(toOrder(row))} from ${row.supplier}`);
@@ -234,7 +238,8 @@ export function partRoutes() {
     const parts = await partsForJobs(db, jobs.map((j) => j.id));
     const rows = [];
     for (const j of jobs) {
-      const { orders, needed } = parts.get(j.id)!;
+      const { orders: all, needed } = parts.get(j.id)!;
+      const orders = all.filter((o) => !o.wrong);
       const outstanding = orders
         .filter((o) => o.arrivedAt === null)
         .map((o) => ({

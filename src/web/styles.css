@@ -95,6 +95,7 @@ fieldset { border: 0; padding: 0; margin: 0; }
 legend { font-weight: 600; font-size: 15px; margin-bottom: 5px; padding: 0; }
 .form { max-width: 620px; width: 100%; }
 .row { display: flex; flex-wrap: wrap; gap: 14px 10px; }
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .row > * { flex: 1 1 180px; }
 .row > button { flex-basis: 120px; }
 .row.fit > button, .row.fit > .button { flex: 0 1 auto; }
@@ -202,9 +203,7 @@ details[open] > summary::before { transform: rotate(90deg); transform-origin: 4p
 .photo-button { align-items: center; justify-content: center; min-height: 64px; border: 1px dashed var(--field); border-radius: 12px; cursor: pointer; }
 .photo-button:focus-within { outline: 3px solid var(--brand); outline-offset: 2px; }
 .part-row { display: grid; grid-template-columns: 1fr 1.6fr 76px 44px; gap: 8px; align-items: center; }
-.part-row.picked { grid-template-columns: 1fr 76px 44px; }
 .part-row button { padding: 0; }
-.part-picked { overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .part-row { grid-template-columns: 1fr 76px 44px; }
   .part-row input[aria-label="Description"] { grid-column: 1 / -1; order: 5; margin-bottom: 8px; }
@@ -222,7 +221,6 @@ input.covered { -webkit-text-security: disc; }
 .travel { margin-top: 2px; }
 form.row.small input { width: 6rem; flex: none; }
 form.row.small label { flex: none; }
-.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
 .tile { display: grid; gap: 2px; border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
 .tile strong { font-size: 26px; }

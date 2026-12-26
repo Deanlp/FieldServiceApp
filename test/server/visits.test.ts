@@ -87,7 +87,7 @@ describe("booking a Visit", () => {
     const second = await book(job, one);
     expect([second.status, second.body]).toEqual([409, { error: "visit_already_planned" }]);
 
-    await call("POST", `/my/visits/${first.id}/close-out`, { workNotes: "Needs an element" }, await signIn(one));
+    await call("POST", `/my/visits/${first.id}/close-out`, { result: "Finished", workNotes: "Needs an element" }, await signIn(one));
     await call("POST", `/jobs/${job.id}/transition`, { to: "Waiting for parts" });
     expect((await book(job, one)).status).toBe(201);
     expect(await statusOf(job)).toBe("In progress");
@@ -269,7 +269,7 @@ describe("the planner", () => {
     const [one, two] = [await tech("TechOne"), await tech("TechTwo")];
     const [job, other, later] = [await newJob(), await newJob(), await newJob()];
     const first = await booked(job, one, TODAY);
-    await call("POST", `/my/visits/${first.id}/close-out`, { workNotes: "Needs an element" }, await signIn(one));
+    await call("POST", `/my/visits/${first.id}/close-out`, { result: "Finished", workNotes: "Needs an element" }, await signIn(one));
     await booked(job, one, "2026-11-05");
     await booked(other, two, "2026-11-05");
     await booked(later, two, "2026-11-12");

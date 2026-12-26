@@ -8,7 +8,7 @@ Written for the privacy check (#44) on 25 December 2026. Change it when a table,
 |---|---|---|
 | Contacts and companies | Name, phone numbers, email, addresses, the company a person belongs to, and notes copied from Bigin | Office and owner. A technician sees only the person at the address and the billing contact of their own jobs, by name and phone number, and no email |
 | Jobs | Address, gate code, partner and order numbers, the appliance with its serial number and purchase date, the problem, and a history of every change with who made it | Office and owner. A technician sees the jobs they have a visit on, with the partner's name and, while the job is open, the gate code. Never the fee, a price, or a partner, quote, invoice or order number |
-| Visits | Day, technician, the report and the parts | Office and owner. A technician sees all the visits of a job they have a visit on |
+| Visits | Day, technician, the report with its result, the parts, and who had the visit before it was moved to somebody else or taken off | Office and owner. A technician sees all the visits of a job they have a visit on |
 | Photos | The picture and who took it. It is drawn again on the phone before it is sent, which leaves out the place and the phone that are hidden in the original | The same people as the visit, after signing in. There is no public link |
 | Client messages | Which message, for whom, at which number, the text, and who opened it in WhatsApp | Office and owner |
 | Users | Name, email, phone, role and last sign-in | Owner. The office sees the technicians' names in the planner |
@@ -27,7 +27,9 @@ Technicians' locations are not asked for or stored.
 | Resend | Staff email addresses and their sign-in codes | No client details are in an email |
 | WhatsApp | The text that somebody opens in WhatsApp, and the number it is for | From then on it is in that person's own WhatsApp, on their own phone. The number and the text are in the link that opens WhatsApp |
 | Bigin | Still the place of record. The app can only read it, once the copy is switched on | |
-| Phones and computers | Nothing from the server is kept. What somebody searches for stays in the open tab, and never in an address | |
+| Phones and computers | Nothing from the server is kept. What somebody searches for stays in the open tab, and never in an address | One exception: a visit report that a technician typed stays on that phone until it is saved. See below |
+
+**An unsent report on a phone** holds what the technician typed: the result, the report in their words, the parts, and a changed model or serial number. The app adds only the ids of the visit and the person, and no name, phone number or address. The phone's own screen lock protects it. It goes when the report is saved, when the technician throws it away, or when they sign out, after a warning. Somebody else who signs in on that phone doesn't see it. "Sign out all devices" doesn't remove it, and it can't be sent until that person signs in again.
 
 ## How it is protected
 
@@ -44,6 +46,7 @@ Technicians' locations are not asked for or stored.
 |---|---|
 | Sign-in codes, sessions and counts of tries | Deleted in the night after they run out |
 | Gate codes | Wiped when the job closes |
+| An unsent report on a phone | Until it is saved, thrown away or signed out |
 | Everything else | Until the owner decides on a period. The app has no button yet to delete or make nameless a contact, a job or a photo |
 
 ## Putting the database back to an earlier point

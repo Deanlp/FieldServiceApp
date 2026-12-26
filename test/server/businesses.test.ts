@@ -44,7 +44,7 @@ async function fill(h: Harness, owner: string, word: string) {
     return (await res.json<{ id: string }>()).id;
   };
   const photo = await upload(done);
-  await call("POST", `/my/visits/${done.id}/close-out`, { workNotes: `${word} notes`, partsNeeded: [{ partNumber: "000111", description: `${word} seal`, quantity: 1 }, { partNumber: "000112", description: `${word} hinge`, quantity: 1 }] }, techCookie);
+  await call("POST", `/my/visits/${done.id}/close-out`, { result: "Parts needed", workNotes: `${word} notes`, partsNeeded: [{ partNumber: "000111", description: `${word} seal`, quantity: 1 }, { partNumber: "000112", description: `${word} hinge`, quantity: 1 }] }, techCookie);
   const started = await book(job.id);
   const waiting = await newJob();
   const planned = await book(waiting.id);
@@ -98,6 +98,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "PATCH /jobs/:id": (id) => ["office", `/jobs/${id.job}`, { reportedFault: "Changed", serviceAddress: { line: "Changed", suburb: "Changed" } }],
   "POST /jobs/:id/transition": (id) => ["office", `/jobs/${id.job}/transition`, { to: "Closed", reason: "Cancelled" }],
   "POST /jobs/:id/step": (id) => ["office", `/jobs/${id.job}/step`, { step: "takenToWorkshop" }],
+  "POST /jobs/:id/looked": (id) => ["office", `/jobs/${id.job}/looked`],
   "POST /jobs/:id/work-here": (id) => ["office", `/jobs/${id.job}/work-here`],
   "GET /jobs/:id/messages": (id) => ["office", `/jobs/${id.job}/messages`],
   "GET /jobs/:id/messages/new": (id) => ["office", `/jobs/${id.job}/messages/new`],
@@ -111,6 +112,8 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "PATCH /visits/:id": (id) => ["office", `/visits/${id.planned}`, { date: "2026-11-05" }],
   "POST /visits/:id/move": (id) => ["office", `/visits/${id.planned}/move`, { to: "earlier" }],
   "DELETE /visits/:id": (id) => ["office", `/visits/${id.planned}`],
+  "GET /visits/:id/close-out": (id) => ["office", `/visits/${id.done}/close-out`],
+  "PUT /visits/:id/close-out": (id) => ["office", `/visits/${id.done}/close-out`, { result: "Finished", workNotes: "Changed" }],
   "PATCH /visits/:id/km": (id) => ["office", `/visits/${id.done}/km`, { roundTripKm: 5 }],
   "PATCH /users/:id": (id) => ["office", `/users/${id.tech}`, { name: "Changed", active: false }],
   "POST /users/:id/sign-out": (id) => ["office", `/users/${id.tech}/sign-out`],
@@ -120,7 +123,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /my/visits/:id": (id) => ["technician", `/my/visits/${id.planned}`],
   "GET /my/visits/:id/messages/new": (id) => ["technician", `/my/visits/${id.planned}/messages/new`],
   "POST /my/visits/:id/messages": (id) => ["technician", `/my/visits/${id.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: "Hi" }],
-  "POST /my/visits/:id/close-out": (id) => ["technician", `/my/visits/${id.started}/close-out`, { workNotes: "Changed" }],
+  "POST /my/visits/:id/close-out": (id) => ["technician", `/my/visits/${id.started}/close-out`, { result: "Finished", workNotes: "Changed" }],
   "POST /my/visits/:id/photos": (id) => ["technician", `/my/visits/${id.started}/photos`],
   "DELETE /my/visits/:id/photos/:photoId": (id) => ["technician", `/my/visits/${id.started}/photos/${id.openPhoto}`],
 };
@@ -142,7 +145,6 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
   "GET /stats/csv/:report": [["office", `/stats/csv/partners?from=${TODAY}&to=${TODAY}`]],
   "GET /my/visits": [["technician", `/my/visits?date=${TODAY}`]],
   "GET /my/jobs": [["technician", "/my/jobs"]],
-  "GET /my/fault-categories": [["technician", "/my/fault-categories"]],
 };
 
 /** Checked in a test of their own below, or with nothing of a business in them. */
@@ -281,7 +283,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "job", "job_bigin", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_bigin", "visit_part", "visit_photo"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "job", "job_bigin", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_before", "visit_bigin", "visit_part", "visit_photo"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
@@ -302,6 +304,8 @@ describe("the database itself", () => {
     await link("INSERT INTO contact_bigin (business_id, contact_id, module, bigin_id, hash, copied_at) VALUES (?, ?, 'Contacts', 'b1', 'x', 0)", FIRST_BUSINESS, second.ids.contact);
     await link("INSERT INTO job_bigin (business_id, job_id, bigin_id, stage, hash, copied_at) VALUES (?, ?, 'b1', 'Doing', 'x', 0)", FIRST_BUSINESS, second.ids.job);
     await link("INSERT INTO visit_bigin (business_id, visit_id, bigin_id, hash, copied_at) VALUES (?, ?, 'b1', 'x', 0)", FIRST_BUSINESS, second.ids.planned);
+    await link("INSERT INTO visit_before (business_id, visit_id, technician_id, job_id, date) VALUES (?, 'gone', ?, ?, '2026-11-02')", FIRST_BUSINESS, first.ids.tech, second.ids.job);
+    await link("INSERT INTO visit_before (business_id, visit_id, technician_id, job_id, date) VALUES (?, 'gone', ?, ?, '2026-11-02')", FIRST_BUSINESS, second.ids.tech, first.ids.job);
     const message = "INSERT INTO client_message (id, business_id, job_id, kind, contact_id, to_name, to_phone, text, opened_at, opened_by) VALUES ('m1', ?, ?, 'booked', ?, 'X', '+27821234567', 'Hi', 0, ?)";
     await link(message, FIRST_BUSINESS, second.ids.job, first.ids.contact, first.ids.tech);
     await link(message, FIRST_BUSINESS, first.ids.job, second.ids.contact, first.ids.tech);

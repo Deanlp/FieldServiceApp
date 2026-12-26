@@ -77,7 +77,7 @@ describe("travel km when a Visit is booked", () => {
     const { h, call, techCookie, newJob, book, job } = await setup();
     const j = await newJob();
     const first = await book(j.id, "2026-11-03");
-    await call("POST", `/api/my/visits/${first.id}/close-out`, { workNotes: "Needs an element" }, techCookie);
+    await call("POST", `/api/my/visits/${first.id}/close-out`, { result: "Finished", workNotes: "Needs an element" }, techCookie);
     h.deps.maps.defaultLegs = { outboundKm: 30.04, returnKm: 31.02 };
     await book(j.id, "2026-11-10");
     expect((await job(j.id)).travel).toEqual({ totalKm: 86.1, visitsMissingKm: 0 });
@@ -87,7 +87,7 @@ describe("travel km when a Visit is booked", () => {
     const { call, newJob, book, techCookie } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element" }, techCookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Replaced element" }, techCookie);
     const w = (await call("GET", `/api/jobs/${j.id}/warranty`)).body;
     expect(w.reasons ?? []).not.toContain("Missing km");
   });
@@ -209,7 +209,7 @@ describe("when the service address changes", () => {
     const { h, call, newJob, book, techCookie, travelOf } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element" }, techCookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Replaced element" }, techCookie);
     for (const step of ["checked", "claimed"]) expect((await call("POST", `/api/jobs/${j.id}/step`, { step })).status).toBe(200);
 
     await call("PATCH", `/api/jobs/${j.id}`, { serviceAddress: { line: "7 Harbour Steps", suburb: "Seaview" } });
@@ -226,13 +226,12 @@ describe("when the service address changes", () => {
 });
 
 describe("Technician override at close-out", () => {
-  it("shows the Technician the km, and records their figure and that it was theirs", async () => {
+  it("records their figure, and that it was theirs", async () => {
     const { call, newJob, book, techCookie, travelOf } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    expect((await call("GET", `/api/my/visits/${visit.id}`, undefined, techCookie)).body.travel).toEqual({ roundTripKm: 25, source: "calculated" });
 
-    const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", roundTripKm: 31.04 }, techCookie);
+    const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Replaced element", roundTripKm: 31.04 }, techCookie);
     expect(res.status).toBe(200);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 31, outboundKm: null, returnKm: null, source: "technician", setBy: "TechOne" });
     const timeline = (await call("GET", `/api/jobs/${j.id}/timeline`)).body;
@@ -243,7 +242,7 @@ describe("Technician override at close-out", () => {
     const { call, newJob, book, techCookie, travelOf } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element" }, techCookie);
+    await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Replaced element" }, techCookie);
     expect(await travelOf(j.id)).toMatchObject({ roundTripKm: 25, source: "calculated" });
   });
 
@@ -251,7 +250,7 @@ describe("Technician override at close-out", () => {
     const { call, newJob, book, techCookie, visits } = await setup();
     const j = await newJob();
     const visit = await book(j.id);
-    const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { workNotes: "Replaced element", roundTripKm: 5000 }, techCookie);
+    const res = await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Replaced element", roundTripKm: 5000 }, techCookie);
     expect(res.body).toEqual({ error: "invalid_km" });
     expect((await visits(j.id))[0].status).toBe("Planned");
   });

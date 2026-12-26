@@ -10,7 +10,7 @@ If a technician has no signal, they wait or update the **Job** later. Adding off
 
 ## Exception: a visit report that hasn't been sent
 
-What a **Technician** has typed into a visit report stays on the phone until the server has answered that it is saved (#47). Nothing else is stored on the phone.
+What a **Technician** has typed into a visit report stays on the phone until the server has answered that it is saved (#47). Nothing else is stored on the phone. ADR 0019 says how.
 
 ## Kept possible
 

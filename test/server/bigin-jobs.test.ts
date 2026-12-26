@@ -382,7 +382,7 @@ describe("a job from Bigin is read-only here", () => {
       ["PATCH", `/visits/${visit.id}`, { date: TODAY }],
       ["POST", `/visits/${visit.id}/move`, { to: "earlier" }],
       ["DELETE", `/visits/${visit.id}`, {}],
-      ["POST", `/my/visits/${visit.id}/close-out`, { workNotes: "x" }, tumi.cookie],
+      ["POST", `/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "x" }, tumi.cookie],
       ["DELETE", `/my/visits/${visit.id}/photos/x`, {}, tumi.cookie],
     ];
     for (const [method, path, body, cookie] of tries) {

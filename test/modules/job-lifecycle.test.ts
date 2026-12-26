@@ -129,3 +129,22 @@ describe("the labels", () => {
     expect(run(job("Waiting for approval", there), { type: "movedByHand", to: "Closed", reason: "Client declined" }).inWorkshop).toBe(false);
   });
 });
+
+describe("a report that is corrected (ADR 0019)", () => {
+  const left = (result: (typeof VISIT_RESULTS)[number]) => {
+    const res = applyEvent(job("In progress"), { type: "visitSaved", result });
+    if (!res.ok) throw new Error(res.error);
+    return res.job;
+  };
+
+  it("takes the Job where the right result would have, from any result to any other", () => {
+    for (const from of VISIT_RESULTS) for (const result of VISIT_RESULTS) expect([from, result, applyEvent(left(from), { type: "reportCorrected", from, result })]).toEqual([from, result, { ok: true, job: left(result) }]);
+  });
+
+  it("leaves a Job alone that somebody went on with", () => {
+    const corrected = { type: "reportCorrected", from: "Parts needed", result: "Finished" } as const;
+    for (const now of [job("Waiting for approval"), job("Waiting for parts"), job("To submit to SMEG"), job("Closed", { reason: "Repaired" }), job("To check", { visitPlanned: true })]) {
+      expect(applyEvent(now, corrected)).toEqual({ ok: true, job: now });
+    }
+  });
+});
