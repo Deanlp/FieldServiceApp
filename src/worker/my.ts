@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import type { AppContext } from "./app";
 import type { BusinessDb } from "./business";
-import { applyJobEvent, recordJobNote, type Ctx } from "./jobs";
+import { selectByIds } from "./by-ids";
+import { applyJobEvent, jobIdOf, recordJobNote, type Ctx } from "./jobs";
 import { closeOutsFor, InvalidPart, parseParts, type Part } from "./close-out";
 import { itemsById } from "./ledger";
+import { partsForTechnician } from "./parts";
 import { canonicalPicklistValue } from "./picklists";
 import { InvalidKm, parseKm } from "./travel";
 import { describeDay } from "./visits";
@@ -30,10 +32,22 @@ async function ownVisit(db: BusinessDb, visitId: string, userId: string) {
     .first<{ id: string; job_id: string; date: string; status: string; technician_name: string }>();
 }
 
+/** The phone numbers of each Contact, the first one first. */
+async function phonesOf(db: BusinessDb, contactIds: string[]) {
+  const [rows] = await selectByIds<[{ contact_id: string; phone: string }[]]>(
+    db,
+    [...new Set(contactIds)],
+    "SELECT p.contact_id, COALESCE(p.e164, p.as_typed) AS phone FROM contact_phone p JOIN contact c ON c.id = p.contact_id WHERE p.contact_id IN (:ids) AND c.business_id = :business ORDER BY p.position",
+  );
+  return (id: string) => rows.filter((p) => p.contact_id === id).map((p) => p.phone);
+}
+
+const FROM_BIGIN = "EXISTS (SELECT 1 FROM job_bigin WHERE job_id = j.id AND here_at IS NULL) AS from_bigin";
+
 /**
- * Someone's own work, whatever their role: only Visits assigned to them, and only what is
- * needed on site. Payer, Partner, references, pricing and the Customer's
- * email are deliberately never selected here (POPIA: need-to-know).
+ * Someone's own work, whatever their role: only the Jobs they have a Visit on, and only what is needed on site (#46).
+ * They see the partner's name, because of the release form, and the billing contact's name and number, because "Job finished" can go to
+ * them. Prices, the fee, partner and order numbers, suppliers and email addresses are never selected here (POPIA: need-to-know).
  */
 export function myRoutes() {
   const r = new Hono<AppContext>();
@@ -42,49 +56,101 @@ export function myRoutes() {
   r.get("/jobs", async (c) => {
     const { results } = await c.var.db
       .prepare(
-        `SELECT j.number, j.status, j.appliance_type, j.brand, j.service_suburb, cu.name AS customer_name, v.id AS visit_id, v.date
-         FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
+        `SELECT j.number, j.status, j.appliance_type, j.brand, j.service_suburb, cu.name AS customer_name, pt.name AS partner, v.date
+         FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id LEFT JOIN partner pt ON pt.id = j.partner_id
          WHERE v.technician_id = ?1 AND v.business_id = :business
            AND v.id = (SELECT o.id FROM visit o WHERE o.job_id = v.job_id AND o.technician_id = ?1 ORDER BY o.date DESC, o.position DESC, o.id LIMIT 1)
          ORDER BY v.date DESC, v.position DESC LIMIT 200`,
       )
       .bind(c.var.user.id)
-      .all<{ number: number; status: string; appliance_type: string; brand: string | null; service_suburb: string; customer_name: string; visit_id: string; date: string }>();
+      .all<{ number: number; status: string; appliance_type: string; brand: string | null; service_suburb: string; customer_name: string; partner: string | null; date: string }>();
     return c.json(
       results.map((j) => ({
         number: j.number,
         status: j.status,
-        applianceType: j.appliance_type,
-        brand: j.brand,
+        appliance: { type: j.appliance_type, brand: j.brand },
         suburb: j.service_suburb,
         customerName: j.customer_name,
-        lastVisit: { id: j.visit_id, date: j.date },
+        partner: j.partner,
+        lastVisit: j.date,
       })),
     );
   });
 
+  /** One of those Jobs with everything that happened on it, by its number ("AR9010") or its id. Anybody else's Job answers 404. */
+  r.get("/jobs/:id", async (c) => {
+    const db = c.var.db;
+    const me = c.var.user.id;
+    const id = await jobIdOf(db, c.req.param("id"));
+    const j = await db
+      .prepare(
+        `SELECT j.id, j.number, j.status, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.model, j.serial_number, j.purchase_date, j.reported_fault,
+           j.fault_category, iif(j.status = 'Closed', NULL, j.gate_code) AS gate_code, j.customer_id, cu.name AS customer_name, j.payer_id, pa.name AS payer_name, pt.name AS partner, ${FROM_BIGIN}
+         FROM job j JOIN contact cu ON cu.id = j.customer_id JOIN contact pa ON pa.id = j.payer_id LEFT JOIN partner pt ON pt.id = j.partner_id
+         WHERE j.id = ? AND j.business_id = :business AND EXISTS (SELECT 1 FROM visit WHERE job_id = j.id AND technician_id = ?)`,
+      )
+      .bind(id, me)
+      .first<Record<string, any>>();
+    if (!j) return c.json({ error: "not_found" }, 404);
+
+    const { results: visits } = await db
+      .prepare(
+        `SELECT v.id, v.date, v.status, v.technician_id, ${TECHNICIAN_NAME} AS technician_name
+         FROM visit v JOIN app_user u ON u.id = v.technician_id WHERE v.job_id = ? AND v.business_id = :business ORDER BY v.date DESC, v.position DESC, v.created_at DESC`,
+      )
+      .bind(j.id)
+      .all<{ id: string; date: string; status: string; technician_id: string; technician_name: string }>();
+    const [phones, parts, reports] = await Promise.all([phonesOf(db, [j.customer_id, j.payer_id]), partsForTechnician(db, [j.id]), closeOutsFor(db, visits.map((v) => v.id))]);
+    return c.json({
+      number: j.number,
+      status: j.status,
+      // Until the switch, what happens on a copied Job is written in Bigin (ADR 0016).
+      fromBigin: j.from_bigin === 1,
+      customer: { name: j.customer_name, phones: phones(j.customer_id) },
+      billing: j.payer_id === j.customer_id ? null : { name: j.payer_name, phones: phones(j.payer_id) },
+      partner: j.partner,
+      address: { line: j.service_line, suburb: j.service_suburb },
+      gateCode: j.gate_code,
+      appliance: { type: j.appliance_type, brand: j.brand, model: j.model, serialNumber: j.serial_number, purchaseDate: j.purchase_date },
+      reportedFault: j.reported_fault,
+      faultCategory: j.fault_category,
+      parts: parts.get(j.id),
+      visits: visits.map((v) => ({ id: v.id, date: v.date, status: v.status, technicianName: v.technician_name, mine: v.technician_id === me, ...reports.get(v.id)! })),
+    });
+  });
+
   /** One day of theirs, in the order the Office set. */
   r.get("/visits", async (c) => {
+    const db = c.var.db;
     const date = c.req.query("date") ?? capeTownDate(c.var.deps.clock.now());
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return c.json({ error: "invalid_date" }, 400);
-    const { results } = await c.var.db.prepare(
-      `SELECT v.id, v.date, v.status,
-              j.number, j.service_suburb, j.appliance_type, j.reported_fault, cu.name AS customer_name
-       FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
-       WHERE v.technician_id = ? AND v.date = ? AND v.business_id = :business ORDER BY v.position, v.created_at, v.id`,
-    )
+    const { results } = await db
+      .prepare(
+        `SELECT v.id, v.date, v.status, j.id AS job_id, j.number, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.reported_fault,
+           iif(j.status = 'Closed' OR v.status = 'Done', NULL, j.gate_code) AS gate_code, j.customer_id, cu.name AS customer_name, pt.name AS partner, ${FROM_BIGIN},
+           EXISTS (SELECT 1 FROM visit d WHERE d.job_id = j.id AND d.status = 'Done' AND d.id != v.id AND (v.status = 'Planned' OR d.date < v.date)) AS is_return
+         FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id LEFT JOIN partner pt ON pt.id = j.partner_id
+         WHERE v.technician_id = ? AND v.date = ? AND v.business_id = :business ORDER BY v.position, v.created_at, v.id`,
+      )
       .bind(c.var.user.id, date)
-      .all<{ id: string; date: string; status: string; number: number; service_suburb: string; appliance_type: string; reported_fault: string; customer_name: string }>();
+      .all<Record<string, any>>();
+    const [phones, parts] = await Promise.all([phonesOf(db, results.map((v) => v.customer_id)), partsForTechnician(db, results.map((v) => v.job_id))]);
     return c.json(
       results.map((v) => ({
         id: v.id,
         date: v.date,
         status: v.status,
+        fromBigin: v.from_bigin === 1,
+        isReturn: v.is_return === 1,
         jobNumber: v.number,
-        customerName: v.customer_name,
-        suburb: v.service_suburb,
-        applianceType: v.appliance_type,
+        customer: { name: v.customer_name, phones: phones(v.customer_id) },
+        partner: v.partner,
+        address: { line: v.service_line, suburb: v.service_suburb },
+        gateCode: v.gate_code,
+        appliance: { type: v.appliance_type, brand: v.brand },
         reportedFault: v.reported_fault,
+        /** Parts that have arrived for this Job and aren't fitted yet. */
+        takeAlong: v.status === "Done" ? [] : parts.get(v.job_id)!.filter((p) => p.state === "Here").map(({ partNumber, description, quantity }) => ({ partNumber, description, quantity })),
       })),
     );
   });
@@ -194,54 +260,28 @@ export function myRoutes() {
     return c.json({ ok: true });
   });
 
+  /** What the report of one of their Visits starts with. The rest is on the Job. */
   r.get("/visits/:id", async (c) => {
-    const db = c.var.db;
-    const v = await db
+    const v = await c.var.db
       .prepare(
-        `SELECT v.id, v.job_id, v.date, v.status,
-                v.round_trip_km, v.km_source, EXISTS (SELECT 1 FROM job_bigin WHERE job_id = v.job_id AND here_at IS NULL) AS from_bigin,
-                j.number, j.customer_id, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.model,
-                j.serial_number, j.purchase_date, j.reported_fault, j.fault_category, cu.name AS customer_name
+        `SELECT v.id, v.date, v.status, v.round_trip_km, v.km_source, ${FROM_BIGIN}, j.number, j.appliance_type, j.brand, j.fault_category, cu.name AS customer_name
          FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id
          WHERE v.id = ? AND v.technician_id = ? AND v.business_id = :business`,
       )
       .bind(c.req.param("id"), c.var.user.id)
       .first<Record<string, any>>();
     if (!v) return c.json({ error: "not_found" }, 404);
-
-    const [phones, past] = await db.batch([
-      db.prepare("SELECT COALESCE(e164, as_typed) AS phone FROM contact_phone WHERE contact_id = ? ORDER BY position").bind(v.customer_id),
-      db
-        .prepare(
-          `SELECT v.id, v.date, v.status, ${TECHNICIAN_NAME} AS technician_name
-           FROM visit v JOIN app_user u ON u.id = v.technician_id
-           WHERE v.job_id = ? AND v.id != ? AND v.business_id = :business ORDER BY v.date, v.position`,
-        )
-        .bind(v.job_id, v.id),
-    ]);
-
-    const history = await closeOutsFor(db, (past!.results as { id: string }[]).map((p) => p.id));
     return c.json({
       id: v.id,
       date: v.date,
       status: v.status,
-      // Until the switch, what happens on a copied Visit is written in Bigin (ADR 0016).
       fromBigin: v.from_bigin === 1,
       jobNumber: v.number,
-      customer: { name: v.customer_name, phones: (phones!.results as { phone: string }[]).map((p) => p.phone) },
-      address: { line: v.service_line, suburb: v.service_suburb },
-      appliance: { type: v.appliance_type, brand: v.brand, model: v.model, serialNumber: v.serial_number, purchaseDate: v.purchase_date },
-      reportedFault: v.reported_fault,
+      customerName: v.customer_name,
+      appliance: { type: v.appliance_type, brand: v.brand },
       faultCategory: v.fault_category,
       // Just the figure and where it came from, so the Technician can correct it at close-out.
       travel: { roundTripKm: v.round_trip_km, source: v.km_source },
-      pastVisits: (past!.results as { id: string; date: string; status: string; technician_name: string }[]).map((p) => ({
-        id: p.id,
-        date: p.date,
-        status: p.status,
-        technicianName: p.technician_name,
-        ...(history.get(p.id) ?? { workNotes: null, partsUsed: [], partsNeeded: [], photos: [] }),
-      })),
     });
   });
 

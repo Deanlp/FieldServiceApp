@@ -21,6 +21,7 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - Never test a partner's name. What a partner needs is a rule on the `partner` table that the owner can tick (ADR 0012).
 - Fees, names and message wording come from `loadSettings` in `src/worker/settings.ts`, read each time. Leave real amounts out of the code and tests.
 - Who may do what is guarded in the worker with `requireOwner` and `requireRole`, never only by hiding a button (ADR 0013). `test/server/access.test.ts` takes a new route for an office route, unless you add it to another list there.
+- What a Technician gets comes only from the routes in `src/worker/my.ts`: their own Visits and those Jobs. Never select a price, the fee, an email address, a supplier, or a partner, quote, invoice or order number there, and the gate code only while the Job is open. `test/server/technician-day.test.ts` checks the data that is sent.
 - When a table, an outside service or a role changes, change `docs/privacy.md` too.
 - Every screen has its own address and starts with `Page` (ADR 0014). Add it to the lists in `src/web/main.tsx`, link to it with `Link`, and add it to `test/browser/screens.test.ts`.
 - Never put a name, phone number, email or anything typed in an address: pass it as `find` or `note` (ADR 0018). A screen with somebody's name as its title gets a `tab` too.

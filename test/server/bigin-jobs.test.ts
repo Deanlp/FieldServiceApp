@@ -275,7 +275,7 @@ describe("a copied visit", () => {
 
     // The technician sees it on the day, with the earlier visit, and writes it up in Bigin for now.
     expect(await t.get("/my/visits?date=2026-11-03", tumi.cookie)).toEqual([expect.objectContaining({ id: next.id, jobNumber: 5001 })]);
-    expect(await t.get(`/my/visits/${next.id}`, tumi.cookie)).toMatchObject({ fromBigin: true, pastVisits: [{ date: "2026-10-01", technicianName: "Tumi" }] });
+    expect(await t.get("/my/jobs/AR5001", tumi.cookie)).toMatchObject({ fromBigin: true, visits: [{ id: next.id, mine: true }, { date: "2026-10-01", technicianName: "Tumi" }] });
     expect(await t.get("/my/jobs", tumi.cookie)).toEqual([expect.objectContaining({ number: 5001 })]);
   });
 

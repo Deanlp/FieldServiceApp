@@ -61,6 +61,39 @@ async function partsForJobs(db: BusinessDb, jobIds: string[]): Promise<Map<strin
   return out;
 }
 
+/** How far a part is, in the words a Technician sees. No supplier, reference or price: those are the Office's. */
+export interface PartOnTheWay {
+  partNumber: string;
+  description: string;
+  quantity: number;
+  state: "To order" | "Ordered" | "Here" | "Fitted";
+  expectedDate: string | null;
+}
+
+/** The parts of each Job for the Technician. A part that is "Here" has to come along to the next Visit. */
+export async function partsForTechnician(db: BusinessDb, jobIds: string[]): Promise<Map<string, PartOnTheWay[]>> {
+  const parts = await partsForJobs(db, jobIds);
+  const [used] = await selectByIds<[{ job_id: string; part_number: string }[]]>(
+    db,
+    jobIds,
+    "SELECT v.job_id, vp.part_number FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'used'",
+  );
+  const key = (jobId: string, partNumber: string) => `${jobId} ${partNumber.toLowerCase()}`;
+  const fitted = new Set(used.map((p) => key(p.job_id, p.part_number)));
+  return new Map(
+    [...parts].map(([jobId, { orders, needed }]) => [
+      jobId,
+      [
+        ...orders.map((o) => ({
+          partNumber: o.partNumber, description: o.description, quantity: o.quantity, expectedDate: o.arrivedAt === null ? o.expectedDate : null,
+          state: o.arrivedAt === null ? ("Ordered" as const) : fitted.has(key(jobId, o.partNumber)) ? ("Fitted" as const) : ("Here" as const),
+        })),
+        ...needed.map((n) => ({ partNumber: n.partNumber, description: n.description, quantity: n.quantity, expectedDate: null, state: "To order" as const })),
+      ],
+    ]),
+  );
+}
+
 const neededParts = async (db: BusinessDb, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.needed;
 const ordersFor = async (db: BusinessDb, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.orders;
 

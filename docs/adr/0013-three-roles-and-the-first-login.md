@@ -4,7 +4,7 @@ Agreed on 25 December 2026 (#36).
 
 Everyone signs in with a 6-digit code sent to their email address. There are no passwords and no shared logins.
 
-- **Three roles.** An owner does everything. The office does the work on jobs, contacts and visits, but can't open the settings or the users. A technician sees their own visits and the history of those jobs.
+- **Three roles.** An owner does everything. The office does the work on jobs, contacts and visits, but can't open the settings or the users. A technician sees their own visits and the history of those jobs. Since #46 that includes the partner's name, because of the release form, and the billing contact's name and number, because "Job finished" can go to them. It leaves out every price and the numbers of partners, quotes, invoices and orders.
 - **A lost phone.** The owner presses "Sign out all devices", or switches the login off. Both work on that person's next request, and the app then clears the screen. Nothing from the server is kept on a phone (`cache-control: no-store`).
 - **An owner is always left.** Nobody can switch off their own login or change their own role, and the database refuses a change that would leave no owner.
 - **Users are never deleted.** Old visits and notes keep their name.

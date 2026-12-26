@@ -6,8 +6,8 @@ Written for the privacy check (#44) on 25 December 2026. Change it when a table,
 
 | What | Details | Who can see it |
 |---|---|---|
-| Contacts and companies | Name, phone numbers, email, addresses, the company a person belongs to, and notes copied from Bigin | Office and owner. A technician sees the people of their own visits only |
-| Jobs | Address, gate code, partner and order numbers, the appliance with its serial number and purchase date, the problem, and a history of every change with who made it | Office and owner. A technician sees the jobs they have a visit on |
+| Contacts and companies | Name, phone numbers, email, addresses, the company a person belongs to, and notes copied from Bigin | Office and owner. A technician sees only the person at the address and the billing contact of their own jobs, by name and phone number, and no email |
+| Jobs | Address, gate code, partner and order numbers, the appliance with its serial number and purchase date, the problem, and a history of every change with who made it | Office and owner. A technician sees the jobs they have a visit on, with the partner's name and, while the job is open, the gate code. Never the fee, a price, or a partner, quote, invoice or order number |
 | Visits | Day, technician, the report and the parts | Office and owner. A technician sees all the visits of a job they have a visit on |
 | Photos | The picture and who took it. It is drawn again on the phone before it is sent, which leaves out the place and the phone that are hidden in the original | The same people as the visit, after signing in. There is no public link |
 | Client messages | Which message, for whom, at which number, the text, and who opened it in WhatsApp | Office and owner |

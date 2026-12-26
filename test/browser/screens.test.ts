@@ -36,12 +36,14 @@ beforeAll(async () => {
     });
   // A partner whose jobs need the signed release form, by the rule in Settings.
   fee = await job({ feeBeforeVisit: true, partnerId: "azoza", partnerReference: "000205", appliance: { type: "Washing machine" }, reportedFault: "Not cold" });
-  paid = await job({ warranty: true, partnerId: "smeg", partnerReference: "000104", payerId: agent.id });
+  paid = await job({ warranty: true, gateCode: "#4321", partnerId: "smeg", partnerReference: "000104", payerId: agent.id });
   const waiting = await job({ reportedFault: "Loud noise on spin" });
   const ordered = await job({ reportedFault: "Leaks at the front" });
   const done = await job({ reportedFault: "Trips the power" });
   visit = await send(office, "POST", `/jobs/${paid.id}/visits`, { technicianId: tech.id, date: TODAY });
   await send(office, "POST", `/jobs/${waiting.id}/visits`, { technicianId: tech.id, date: TODAY });
+  const { orders } = await send(office, "POST", `/jobs/${paid.id}/parts-orders`, { supplier: "Demo Supplies", parts: [{ partNumber: "DEMO-1102", description: "Door seal", quantity: 1 }] });
+  await send(office, "PATCH", `/parts-orders/${orders[0].id}`, { arrived: true });
   await send(office, "POST", `/jobs/${ordered.id}/parts-orders`, { supplier: "Demo Supplies", orderDate: "2026-01-05", expectedDate: "2026-01-09", parts: [{ partNumber: "DEMO-1101", description: "Bearing kit", quantity: 1 }] });
   await send(office, "POST", `/jobs/${done.id}/transition`, { to: "Closed", reason: "Repaired" });
 
@@ -71,7 +73,7 @@ async function check(page: Page, address: string, title: string, ready?: string)
       expect(at(page)).toBe(address);
       expect(await page.getByText("Loading…").count()).toBe(0);
       wrong.push(...(await flaws(page)).map((f) => `${size}, ${colorScheme}: ${f}`));
-      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${address.replace(/\W+/g, "-").slice(1, 70)}-${size}-${colorScheme}.png`, fullPage: true });
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${page === technician ? "technician-" : ""}${address.replace(/\W+/g, "-").slice(1, 70)}-${size}-${colorScheme}.png`, fullPage: true });
     }
   }
   expect(wrong).toEqual([]);
@@ -103,7 +105,8 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
   it.each<[string, () => string, () => string, string?]>([
     ["My day", () => "/my-day", () => "My day", "Nandi Example"],
     ["My jobs", () => "/my-jobs", () => "My jobs", "Nandi Example"],
-    ["a visit", () => `/visits/${visit.id}`, () => `AR${paid.number}`, "Start the visit"],
+    ["a job", () => `/jobs/AR${paid.number}`, () => `AR${paid.number}`, "Start the visit"],
+    ["a job that isn't theirs", () => "/jobs/AR501", () => "Job", "It isn't there, or it isn't one of yours."],
     ["a message", () => `/visits/${visit.id}/message`, () => "Message", "Open in WhatsApp"],
     ["a screen of the office", () => "/users", () => "Nothing here"],
   ])("a technician's: %s", (_, address, title, ready) => check(technician, address(), title(), ready));
@@ -312,7 +315,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     }
     expect(await day.getByRole("button", { name: `Move ${added} up` }).count()).toBe(0);
     await technician.goto("/my-day");
-    await expect.poll(() => technician.locator("main .list li").first().textContent()).toContain("Not cold");
+    await expect.poll(() => technician.locator(".day-stop").first().textContent()).toContain("Not cold");
 
     // To another technician, and then off the day.
     await day.getByRole("button", { name: `Move ${added} to another day or technician` }).click();
@@ -330,8 +333,14 @@ describe("finding the way", { timeout: 60_000 }, () => {
 
   it("gives a technician only their two messages, from the visit", async () => {
     const opened = await whatsApp(technician);
-    await technician.goto(`/visits/${visit.id}`);
-    await technician.getByRole("link", { name: "Tell the client you're on the way" }).click();
+    await technician.goto("/my-day");
+    const stop = technician.locator(".day-stop").first();
+    await stop.getByText("Take along: 1 × DEMO-1102 Door seal").waitFor();
+    expect(await stop.textContent()).toContain("Gate code #4321");
+    await stop.getByRole("link", { name: "Job history" }).click();
+    await expect.poll(() => heading(technician).textContent()).toBe(`AR${paid.number}`);
+    await technician.getByText("Marguerite van der Voorbeeld-Placeholder").waitFor();
+    await technician.getByRole("link", { name: "On my way" }).click();
     await expect.poll(() => technician.getByRole("group", { name: "Which message" }).getByRole("button").allTextContents()).toEqual(["On the way", "Job finished"]);
     await technician.getByRole("button", { name: "On the way" }).click();
     const [tab] = await Promise.all([technician.waitForEvent("popup"), technician.getByRole("link", { name: "Open in WhatsApp" }).click()]);

@@ -182,7 +182,7 @@ describe("photos", () => {
 
 describe("history for the next Visit", () => {
   it("shows earlier notes, parts and photos to the next Technician, and still no prices or billing details", async () => {
-    const { call, book, closeOut, upload, techOne, techTwo } = await setup();
+    const { call, job, book, closeOut, upload, techOne, techTwo } = await setup();
     const first = await book(techOne.user.id, "2026-11-02");
     const photo = (await (await upload(first, JPEG())).json()) as { id: string };
     await closeOut(first, {
@@ -190,16 +190,17 @@ describe("history for the next Visit", () => {
       partsUsed: [{ partNumber: "810930075", description: "Ignitor", quantity: 1 }],
       partsNeeded: [{ partNumber: "NEW-123", description: "Oven door glass", quantity: 1 }],
     });
-    const second = await book(techTwo.user.id, "2026-11-09");
+    await book(techTwo.user.id, "2026-11-09");
 
-    const detail = (await call("GET", `/api/my/visits/${second.id}`, undefined, techTwo.cookie)).body;
+    const { visits } = (await call("GET", `/api/my/jobs/${job.id}`, undefined, techTwo.cookie)).body;
 
-    expect(detail.pastVisits).toEqual([
+    expect(visits.slice(1)).toEqual([
       {
         id: first.id,
         date: "2026-11-02",
         status: "Done",
         technicianName: "TechOne",
+        mine: false,
         workNotes: "Assessed: door glass cracked",
         partsUsed: [{ partNumber: "810930075", description: "Ignitor", quantity: 1 }],
         partsNeeded: [{ partNumber: "NEW-123", description: "Oven door glass", quantity: 1 }],
