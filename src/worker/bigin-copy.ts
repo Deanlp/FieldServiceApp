@@ -30,7 +30,7 @@ const COUNTS_AS: Partial<Record<Step, "companies" | "people" | "jobs" | "visits"
 const MAX_DELETED_PAGES = 10;
 
 /** The most queries that a page of each step takes, unless its texts are very long. */
-const QUERIES: Record<Step, number> = { Accounts: 18, Contacts: 18, Pipelines: 15, Events: 11, "Deleted visits": 7, "Deleted jobs": 9 };
+const QUERIES: Record<Step, number> = { Accounts: 18, Contacts: 18, Pipelines: 15, Events: 12, "Deleted visits": 9, "Deleted jobs": 9 };
 const EMPTY_PAGE_QUERIES = 3;
 /** The smallest Cloudflare plan allows 50 queries in a scheduled run, and finding out what to do takes a few. A usual pass fits in two runs. */
 const QUERIES_PER_RUN = 43;

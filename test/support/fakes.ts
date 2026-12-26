@@ -1,6 +1,6 @@
 import type { BookDocument } from "../../src/domain/book-link";
 import type { BookKind } from "../../src/domain/book-number";
-import { CrmError, DistanceError, LedgerError, type Adapters, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
+import { CrmError, DistanceError, LedgerError, type Adapters, type BiginFile, type BiginNote, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
 import type { BiginModule, BiginRecord } from "../../src/domain/bigin-record";
 import type { NoteQuestion } from "../../src/domain/job-note";
 import { FEATURES, type Features } from "../../src/domain/features";
@@ -80,6 +80,35 @@ export function fakeAdapters(features: Partial<Features> = {}) {
     const f = crmFailures.shift();
     if (f) throw f;
   };
+  // Everything in Bigin for the backup: its files, and what each of its lists holds. `archiveCalls` records every question.
+  const archiveCalls: string[] = [];
+  const archive = {
+    ready: true,
+    pageSize: 200,
+    /** How many times Bigin says that it is still making a list. */
+    busyFor: 1,
+    files: new Map<string, BiginFile & { bytes: Uint8Array | null }>(),
+    notes: [] as BiginNote[],
+    /** What Bigin says it has of a kind, where that isn't what it exports. */
+    counts: {} as Record<string, number>,
+    failures: [] as CrmError[],
+    /** Somebody adds a file to a record in Bigin. With `size`, Bigin says another size than it has. */
+    add(module: BiginFile["module"], recordId: string, name: string, bytes: Uint8Array | null, more: Partial<BiginFile> = {}) {
+      const id = more.id ?? String(1000 + this.files.size);
+      this.files.set(id, { id, name, size: bytes?.length ?? 5, madeAt: now, module, recordId, bytes, ...more });
+      return id;
+    },
+  };
+  const exportsAsked = new Map<string, { module: string; busy: number }>();
+  const archiveFail = (what: string) => {
+    archiveCalls.push(what);
+    const f = archive.failures.shift();
+    if (f) throw f;
+  };
+  const inPages = <T extends { id: string }>(all: T[], after: string | null) =>
+    [...all].sort((a, b) => Number(a.id) - Number(b.id)).filter((x) => after === null || Number(x.id) > Number(after)).slice(0, archive.pageSize);
+  const stream = (bytes: Uint8Array) => ({ body: new Response(bytes as BodyInit).body!, size: bytes.length });
+
   // The documents in Zoho Books, oldest page first. `booksCalls` records every page asked for.
   const booksCalls: { kind: BookKind; page: number }[] = [];
   const books = {
@@ -181,6 +210,44 @@ export function fakeAdapters(features: Partial<Features> = {}) {
         };
       },
     },
+    biginArchive: {
+      get ready() {
+        return archive.ready;
+      },
+      async count(module) {
+        archiveFail(`count ${module}`);
+        return archive.counts[module] ?? (module in crmRecords ? crmRecords[module as BiginModule].size : 0);
+      },
+      async startExport(module) {
+        archiveFail(`export ${module}`);
+        const id = String(500 + exportsAsked.size);
+        exportsAsked.set(id, { module, busy: archive.busyFor });
+        return id;
+      },
+      async exported(id) {
+        archiveFail(`exported ${exportsAsked.get(id)!.module}`);
+        const e = exportsAsked.get(id)!;
+        return e.busy-- > 0 ? null : { count: e.module in crmRecords ? crmRecords[e.module as BiginModule].size : 0 };
+      },
+      async exportFile(id) {
+        const { module } = exportsAsked.get(id)!;
+        archiveFail(`export file ${module}`);
+        return stream(new TextEncoder().encode(`PK list of ${module}`));
+      },
+      async notes(after) {
+        archiveFail(`notes after ${after}`);
+        return structuredClone(inPages(archive.notes, after));
+      },
+      async files(after) {
+        archiveFail(`files after ${after}`);
+        return inPages([...archive.files.values()], after).map(({ bytes: _, ...f }) => f);
+      },
+      async file({ id }) {
+        archiveFail(`file ${id}`);
+        const bytes = archive.files.get(id)?.bytes;
+        return bytes ? stream(bytes) : { gone: "Bigin: the given URL seems to be wrong (INVALID_URL_PATTERN)" };
+      },
+    },
     jobReader: {
       ready: true,
       async read(question) {
@@ -201,5 +268,5 @@ export function fakeAdapters(features: Partial<Features> = {}) {
   };
 
   const deps: Deps = { ...adapters, clock, features: { ...FEATURES, ...features } };
-  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls, questions, books: booksCalls }, reader, books, zoho: ledger, bigin, maps });
+  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls, questions, books: booksCalls, archive: archiveCalls }, reader, books, archive, zoho: ledger, bigin, maps });
 }

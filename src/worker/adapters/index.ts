@@ -134,11 +134,58 @@ export interface JobReader {
   read(question: NoteQuestion): Promise<unknown>;
 }
 
+/** The kinds of record that Bigin exports as a list. */
+export const ARCHIVE_MODULES = ["Contacts", "Accounts", "Pipelines", "Events", "Tasks", "Calls", "Products"] as const;
+export type ArchiveModule = (typeof ARCHIVE_MODULES)[number] | "Notes";
+
+/** A file on its way, so that it never has to fit in memory. `size` is null when the sender doesn't say. */
+export interface StreamedFile {
+  body: ReadableStream;
+  size: number | null;
+}
+export interface BiginNote {
+  id: string;
+  /** What it is about: a kind of record and its id. */
+  module: ArchiveModule | null;
+  recordId: string;
+  title: string;
+  content: string;
+  /** Times as Bigin writes them. */
+  madeAt: string;
+  changedAt: string;
+  by: string;
+}
+export interface BiginFile {
+  id: string;
+  name: string;
+  size: number;
+  madeAt: number;
+  module: ArchiveModule | null;
+  recordId: string;
+}
+
+/** Everything in Bigin, to keep before it is cancelled (ADR 0029). It is only read: there is nothing here that writes, and nothing may be added. */
+export interface BiginArchive {
+  ready: boolean;
+  count(module: ArchiveModule): Promise<number>;
+  /** Has Bigin make a list of every record of a kind, with all of its fields. Gives an id to ask after it. */
+  startExport(module: ArchiveModule): Promise<string>;
+  /** Null while Bigin is still busy with it. */
+  exported(id: string): Promise<{ count: number } | null>;
+  /** The list, as a zip with a CSV file in it. */
+  exportFile(id: string): Promise<StreamedFile>;
+  /** The next notes and files after an id, lowest id first. None when there are no more. */
+  notes(after: string | null): Promise<BiginNote[]>;
+  files(after: string | null): Promise<BiginFile[]>;
+  file(file: { module: ArchiveModule; recordId: string; id: string }): Promise<StreamedFile | { gone: string }>;
+}
+
 export interface Adapters {
   mailer: Mailer;
   ledger: Ledger;
   booksReader: BooksReader;
   crm: Crm;
+  biginArchive: BiginArchive;
   distance: Distance;
   jobReader: JobReader;
 }

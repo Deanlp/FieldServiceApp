@@ -52,8 +52,8 @@ export function* inGroups(rows: unknown[]): Generator<string> {
 }
 
 /** Who made the copied jobs and visits: "Bigin copy". Made with the first of them. Nobody can sign in as it. */
-const copier = (db: BusinessDb) => `bigin-copy:${db.businessId}`;
-const makeCopier = (db: BusinessDb, now: number) =>
+export const copier = (db: BusinessDb) => `bigin-copy:${db.businessId}`;
+export const makeCopier = (db: BusinessDb, now: number) =>
   db
     .prepare("INSERT OR IGNORE INTO app_user (id, business_id, name, email, role, is_owner, active, is_system, created_at) VALUES (?, :business, 'Bigin copy', ?, 'office', 0, 0, 1, ?)")
     .bind(copier(db), `bigin-copy@${db.businessId}.invalid`, now);
@@ -365,6 +365,13 @@ function saveVisits(db: BusinessDb, visits: Record<string, unknown>[], now: numb
          ON CONFLICT (visit_id) DO UPDATE SET technician_name = excluded.technician_name, hash = excluded.hash, copied_at = excluded.copied_at`,
       )
       .bind(now, links),
+    // The photos of a visit go with it when somebody puts it on another job in Bigin.
+    db
+      .prepare(
+        `UPDATE photo SET job_id = (SELECT job_id FROM visit WHERE id = photo.visit_id)
+         WHERE business_id = :business AND visit_id IN (SELECT value->>'visitId' FROM json_each(?)) AND job_id != (SELECT job_id FROM visit WHERE id = photo.visit_id)`,
+      )
+      .bind(links),
   ];
 }
 
@@ -387,7 +394,14 @@ export async function planDeletedVisits(db: BusinessDb, deleted: string[]): Prom
     read: deleted,
     count: { removed: results.length },
     notes: [],
-    writes: results.length > 0 ? [db.prepare(`DELETE FROM visit WHERE business_id = :business AND id IN (${gone})`).bind(json(deleted))] : [],
+    writes:
+      results.length === 0
+        ? []
+        : [
+            // Its photos, and what happened to its parts, stay on the job.
+            ...["photo", "part_event"].map((table) => db.prepare(`UPDATE ${table} SET visit_id = NULL WHERE business_id = :business AND visit_id IN (${gone})`).bind(json(deleted))),
+            db.prepare(`DELETE FROM visit WHERE business_id = :business AND id IN (${gone})`).bind(json(deleted)),
+          ],
   };
 }
 

@@ -2,6 +2,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import type { Features } from "../domain/features";
 import type { Adapters } from "./adapters";
 import { authRoutes, requireUser, type User } from "./auth";
+import { biginBackupRoutes, jobFileRoutes } from "./bigin-backup";
 import { biginCopyRoutes } from "./bigin-copy";
 import { bookLinkRoutes } from "./book-links";
 import { hasOutsideAccounts, type BusinessDb } from "./business";
@@ -46,12 +47,13 @@ const FEATURE_ROUTES: Record<keyof Features, string[]> = {
   itemSearch: ["/items/*"],
   contactPush: ["/contacts/:id/sync/*"],
   biginCopy: ["/bigin-copy/*"],
+  biginBackup: ["/bigin-backup/*"],
   booksLinks: ["/books-links/*"],
   jobReader: ["/job-reader/read"],
 };
 
 /** Parts that use the business's own account somewhere else. */
-const OUTSIDE = new Set<string>(["contactPush", "itemSearch", "biginCopy", "booksLinks", "jobReader"] satisfies (keyof Features)[]);
+const OUTSIDE = new Set<string>(["contactPush", "itemSearch", "biginCopy", "biginBackup", "booksLinks", "jobReader"] satisfies (keyof Features)[]);
 
 const notFound: MiddlewareHandler<AppContext> = async (c) => c.json({ error: "not_found" }, 404);
 const withOutsideAccounts: MiddlewareHandler<AppContext> = async (c, next) => (hasOutsideAccounts(c.var.db) ? next() : c.json({ error: "not_found" }, 404));
@@ -105,6 +107,7 @@ export function createApp(deps: Deps) {
   app.route("/todos", todoRoutes());
   app.route("/staff", staffRoutes());
   app.route("/bigin-copy", biginCopyRoutes());
+  app.route("/bigin-backup", biginBackupRoutes());
   app.route("/books-links", bookLinkRoutes());
   app.route("/job-reader", jobReaderRoutes());
   app.route("/partners", partnerRoutes());
@@ -116,6 +119,7 @@ export function createApp(deps: Deps) {
   app.route("/jobs", jobPartRoutes());
   app.route("/jobs", jobMessageRoutes());
   app.route("/jobs", jobPhotoRoutes());
+  app.route("/jobs", jobFileRoutes());
   app.route("/jobs", jobAssignedRoutes());
   app.route("/jobs", jobBookRoutes());
   // Before the routes for one Job, which would take its name for a number.

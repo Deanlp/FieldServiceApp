@@ -16,6 +16,8 @@ export interface Features {
   contactPush: boolean;
   /** Copying contacts and companies from Bigin until the switch (ADR 0015). Stays off until the privacy check (#44) is done and the owner says so. */
   biginCopy: boolean;
+  /** Bringing the photos in Bigin across, and saving a full backup of it (ADR 0029). Stays off until the owner says so. */
+  biginBackup: boolean;
   /** Reading the numbers of quotes, invoices and purchase orders from Zoho Books (ADR 0028). Stays off until the owner says so. */
   booksLinks: boolean;
   /** Filling in a new Job from a pasted message (ADR 0023). Stays off until the owner has chosen the AI service that reads it. */
@@ -29,6 +31,7 @@ export const FEATURES: Features = {
   itemSearch: false,
   contactPush: false,
   biginCopy: false,
+  biginBackup: false,
   booksLinks: false,
   jobReader: false,
 };
