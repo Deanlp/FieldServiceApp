@@ -7,13 +7,15 @@ import { api, ApiError } from "./api";
 import { ItemSearch } from "./ItemSearch";
 import { Link, navigate, useAddress } from "./router";
 import { dayLabel, todayInCapeTown } from "./Schedule";
-import { InBigin, Thumbs } from "./TechDay";
+import { OtherPhotos, PhotoSlots, type Album, type Photo } from "./Photos";
+import { InBigin } from "./TechDay";
 import { applianceName, ErrorText, explain, Page, PrivateNumberNote, say, useLoad } from "./ui";
-import { draftOf, draftsOf, forget, keep, NOTHING_YET, partsOf, REPORT_SENT, sendDraft, toReport, useDrafts, type Draft, type Filled, type ReportSent, type Sent } from "./unsent";
+import { draftOf, draftsOf, forget, keep, NOTHING_YET, partsOf, REPORT_SENT, sendDraft, toReport, useDrafts, useTryingAgain, type Draft, type Filled, type ReportSent, type Sent } from "./unsent";
 
 /** A visit as the server gives it to this form, for the technician and the office alike. */
 interface VisitToReport {
   id: string;
+  jobId: string;
   jobNumber: number;
   date: string;
   status: "Planned" | "Done";
@@ -25,7 +27,9 @@ interface VisitToReport {
   workNotes: string | null;
   partsNeeded: { partNumber: string; description: string; quantity: number; ordered: boolean }[];
   arrived: { id: string; partNumber: string; description: string; wrong: boolean; ordered: boolean }[];
-  photos: string[];
+  /** All of the job, also from an earlier visit. */
+  photos: Photo[];
+  showsReleaseForm: boolean;
 }
 
 const ERRORS: Record<string, string> = {
@@ -121,72 +125,12 @@ function ReportFields({ value: f, visit, onChange }: { value: Filled; visit: Vis
   );
 }
 
-/** Shrinks a phone photo to at most 1600 px on the long side, as JPEG, before upload. */
-async function compress(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("compress failed"))), "image/jpeg", 0.8));
-}
-
-/** Photos go up one by one while the report is written. */
-function VisitPhotos({ visit, onBusy }: { visit: VisitToReport; onBusy: (busy: boolean) => void }) {
-  const [photos, setPhotos] = useState(visit.photos);
-  const [uploading, setUploading] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => onBusy(uploading > 0), [uploading]);
-
-  async function add(files: File[]) {
-    setError(null);
-    for (const file of files) {
-      setUploading((n) => n + 1);
-      try {
-        const blob = await compress(file);
-        const res = await fetch(`/api/my/visits/${visit.id}/photos`, { method: "POST", credentials: "same-origin", headers: { "content-type": "image/jpeg" }, body: blob });
-        if (!res.ok) throw new Error(String(res.status));
-        const { id } = (await res.json()) as { id: string };
-        setPhotos((p) => [...p, id]);
-      } catch {
-        setError("A photo didn't upload. Check your signal, then add it again.");
-      } finally {
-        setUploading((n) => n - 1);
-      }
-    }
-  }
-  async function remove(id: string) {
-    setError(null);
-    try {
-      await api("DELETE", `/my/visits/${visit.id}/photos/${id}`);
-      setPhotos((p) => p.filter((x) => x !== id));
-    } catch (err) {
-      setError(explain(err, "Couldn't remove the photo."));
-    }
-  }
-
-  return (
-    <div className="stack">
-      <h2>Photos</h2>
-      <p className="muted small">Photograph the appliance, not the home or the people in it.</p>
-      <Thumbs ids={photos} onRemove={remove} />
-      <label className="photo-button">
-        {uploading > 0 ? `Uploading ${uploading}…` : "Take or add photos"}
-        <input type="file" accept="image/*" capture="environment" multiple className="unseen" onChange={(e) => { void add(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-      </label>
-      <ErrorText>{error}</ErrorText>
-    </div>
-  );
-}
-
 const MY_DAY = { to: "/my-day", label: "My day" };
 const dayOf = (date: string) => (date === todayInCapeTown() ? "/my-day" : `/my-day?day=${date}`);
 
 /** The report of one of the technician's own visits, at /visits/:id/finish. `me` is who is signed in. */
 export function VisitReport({ id, me }: { id: string; me: string }) {
-  const { data: visit, waiting, failed } = useLoad<VisitToReport>(`/my/visits/${id}`, "Couldn't open this visit.");
+  const { data: visit, waiting, failed, reload } = useLoad<VisitToReport>(`/my/visits/${id}`, "Couldn't open this visit.");
   const draft = useDrafts(me).find((d) => d.visit === id) ?? null;
   const [sent, setSent] = useState<Sent | null>(null);
 
@@ -217,7 +161,7 @@ export function VisitReport({ id, me }: { id: string; me: string }) {
     <div className="stack form">
       {!visit && <>{waiting}<p className="note">What you typed is still here, and you can send it. The office looks at it if the visit has changed.</p></>}
       {visit?.status === "Done" && <p className="note">There is already a report of this visit. Yours is saved beside it, and the office looks at both.</p>}
-      <WriteReport key={id} id={id} me={me} visit={visit} draft={draft} />
+      <WriteReport key={id} id={id} me={me} visit={visit} draft={draft} reload={reload} />
     </div>,
   );
 }
@@ -232,9 +176,8 @@ const ReportIsIn = ({ visit, finished }: { visit: string; finished: boolean }) =
   </>
 );
 
-function WriteReport({ id, me, visit, draft }: { id: string; me: string; visit: VisitToReport | null; draft: Draft | null }) {
+function WriteReport({ id, me, visit, draft, reload }: { id: string; me: string; visit: VisitToReport | null; draft: Draft | null; reload: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Where the phone won't keep it, it is only here. */
   const [notKept, setNotKept] = useState<Draft | null>(null);
@@ -271,14 +214,18 @@ function WriteReport({ id, me, visit, draft }: { id: string; me: string; visit: 
     }
   }
 
+  const album: Album | null = visit?.status === "Planned"
+    ? { photos: visit.photos, showsReleaseForm: visit.showsReleaseForm, to: { me, job: visit.jobId, path: `/my/jobs/${visit.jobId}/photos`, visit: id }, canAdd: true, office: false, onChanged: reload }
+    : null;
   const waiting = draft?.state === "waiting" && !busy;
   const refused = draft?.state === "refused" ? (ERRORS[draft.problem ?? ""] ?? "The report couldn't be sent. Tell the owner.") : null;
   return (
     <>
-      {visit?.status === "Planned" && <VisitPhotos visit={visit} onBusy={setUploading} />}
+      {album && <PhotoSlots album={album} />}
       <fieldset className="stack" disabled={busy}>
         <ReportFields value={now} visit={visit} onChange={change} />
       </fieldset>
+      {album && <div className="stack"><h2>Other photos</h2><OtherPhotos album={album} /></div>}
       {notKept && <p className="note">This phone doesn't keep what you type here. Don't close the app before the report is saved.</p>}
       <ErrorText>{error ?? refused}</ErrorText>
       {waiting ? (
@@ -287,7 +234,7 @@ function WriteReport({ id, me, visit, draft }: { id: string; me: string; visit: 
           <button onClick={save}>Try again</button>
         </div>
       ) : (
-        <button className="big-button" disabled={busy || uploading} onClick={save}>{busy ? "Saving…" : "Save the visit"}</button>
+        <button className="big-button" disabled={busy} onClick={save}>{busy ? "Saving…" : "Save the visit"}</button>
       )}
       {draft && !busy && (
         <button className="link" onClick={() => { if (confirm("Throw away what you typed in this report?")) { setNotKept(null); forget(me, id); setError(null); if (!visit) navigate("/my-day", { replace: true }); } }}>
@@ -316,19 +263,8 @@ export function UnsentReports({ me }: { me: string }) {
       }
     }
   }
-  useEffect(() => {
-    if (!any) return;
-    const go = () => { if (document.visibilityState === "visible") void sendAll(false); };
-    go();
-    const timer = setInterval(go, 60_000);
-    window.addEventListener("online", go);
-    document.addEventListener("visibilitychange", go);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("online", go);
-      document.removeEventListener("visibilitychange", go);
-    };
-  }, [any, me]);
+  useTryingAgain(any, () => void sendAll(false));
+  useEffect(() => { if (any) void sendAll(false); }, [any, me]); // and at once, when the app is opened again
 
   // On its own screen, the report says this itself.
   const here = (d: Draft) => path !== `/visits/${d.visit}/finish`;

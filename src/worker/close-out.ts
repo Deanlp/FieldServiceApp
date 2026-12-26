@@ -4,6 +4,7 @@ import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { applyJobEvent, jobNote, text, upper, type Ctx } from "./jobs";
 import { itemsById } from "./ledger";
+import { photosOf, type Photo } from "./photos";
 import { TECHNICIAN_NAME } from "./sql";
 import { atTheEnd, describeDay } from "./visits";
 
@@ -26,23 +27,21 @@ export interface CloseOut {
   workNotes: string | null;
   partsUsed: Part[];
   partsNeeded: Part[];
-  photos: { id: string }[];
 }
 
 /**
- * What was recorded on each Visit: how it ended, work notes, parts used and needed, and photo ids.
+ * What was recorded on each Visit: how it ended, work notes, and parts used and needed.
  * Prices are included only when `withPrices` is set (Office views).
  */
 export async function closeOutsFor(db: BusinessDb, visitIds: string[], { withPrices = false } = {}): Promise<Map<string, CloseOut>> {
-  const out = new Map<string, CloseOut>(visitIds.map((id) => [id, { result: null, workNotes: null, partsUsed: [], partsNeeded: [], photos: [] }]));
+  const out = new Map<string, CloseOut>(visitIds.map((id) => [id, { result: null, workNotes: null, partsUsed: [], partsNeeded: [] }]));
   if (visitIds.length === 0) return out;
   type PartRow = { visit_id: string; kind: "used" | "needed"; part_number: string; description: string; quantity: number; item_id: string | null; unit_price: number | null; wrong: number };
-  const [notes, parts, photos] = await selectByIds<[{ id: string; result: VisitResult | null; work_notes: string | null }[], PartRow[], { id: string; visit_id: string }[]]>(
+  const [notes, parts] = await selectByIds<[{ id: string; result: VisitResult | null; work_notes: string | null }[], PartRow[]]>(
     db,
     visitIds,
     "SELECT id, result, work_notes FROM visit WHERE id IN (:ids) AND business_id = :business",
     "SELECT visit_id, kind, part_number, description, quantity, item_id, unit_price, wrong_order_id IS NOT NULL AS wrong FROM visit_part WHERE visit_id IN (:ids) AND business_id = :business ORDER BY kind, position, rowid",
-    "SELECT id, visit_id FROM visit_photo WHERE visit_id IN (:ids) AND business_id = :business ORDER BY created_at, rowid",
   );
   for (const n of notes) Object.assign(out.get(n.id)!, { result: n.result, workNotes: n.work_notes });
   for (const p of parts) {
@@ -50,7 +49,6 @@ export async function closeOutsFor(db: BusinessDb, visitIds: string[], { withPri
     if (withPrices && p.item_id) Object.assign(part, { itemId: p.item_id, unitPrice: p.unit_price });
     out.get(p.visit_id)![p.kind === "used" ? "partsUsed" : "partsNeeded"].push(part);
   }
-  for (const ph of photos) out.get(ph.visit_id)!.photos.push({ id: ph.id });
   return out;
 }
 
@@ -90,16 +88,18 @@ export interface ReportForm {
   partsNeeded: (Part & { ordered: boolean })[];
   /** The parts that had arrived for this Visit. */
   arrived: { id: string; partNumber: string; description: string; wrong: boolean; ordered: boolean }[];
-  photos: string[];
+  /** Everything on the Job, so that a rating plate from an earlier Visit isn't photographed again. */
+  photos: Photo[];
+  showsReleaseForm: boolean;
 }
 
-export async function reportForm(db: BusinessDb, visitId: string): Promise<ReportForm | null> {
-  const [visits, needed, arrived, photos] = await db.batch<any>([
+export async function reportForm(db: BusinessDb, visitId: string, userId: string): Promise<ReportForm | null> {
+  const [visits, needed, arrived] = await db.batch<any>([
     db
       .prepare(
-        `SELECT v.id, v.job_id, v.date, v.status, v.result, v.work_notes, ${TECHNICIAN_NAME} AS technician_name, j.number, j.appliance_type, j.brand, j.model, j.serial_number, cu.name AS customer_name,
+        `SELECT v.id, v.job_id, v.date, v.status, v.result, v.work_notes, ${TECHNICIAN_NAME} AS technician_name, j.number, j.appliance_type, j.brand, j.model, j.serial_number, cu.name AS customer_name, pt.shows_release_form,
            EXISTS (SELECT 1 FROM job_bigin WHERE job_id = j.id AND here_at IS NULL) AS from_bigin
-         FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id JOIN app_user u ON u.id = v.technician_id WHERE v.id = ? AND v.business_id = :business`,
+         FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id JOIN app_user u ON u.id = v.technician_id LEFT JOIN partner pt ON pt.id = j.partner_id WHERE v.id = ? AND v.business_id = :business`,
       )
       .bind(visitId),
     db
@@ -114,7 +114,6 @@ export async function reportForm(db: BusinessDb, visitId: string): Promise<Repor
            AND NOT EXISTS (SELECT 1 FROM visit_part p WHERE p.visit_id != ?1 AND (p.wrong_order_id = o.id OR (p.kind = 'used' AND p.part_order_id = o.id))) ORDER BY o.created_at, o.rowid`,
       )
       .bind(visitId),
-    db.prepare("SELECT id FROM visit_photo WHERE visit_id = ? AND business_id = :business ORDER BY created_at, rowid").bind(visitId),
   ]);
   const v = visits!.results[0];
   if (!v) return null;
@@ -132,7 +131,8 @@ export async function reportForm(db: BusinessDb, visitId: string): Promise<Repor
     workNotes: v.work_notes,
     partsNeeded: needed!.results.map((p) => ({ partNumber: p.part_number, description: p.description, quantity: p.quantity, ordered: p.ordered === 1 })),
     arrived: arrived!.results.map((o) => ({ id: o.id, partNumber: o.part_number, description: o.description, wrong: o.wrong === 1, ordered: o.ordered === 1 })),
-    photos: photos!.results.map((p) => p.id),
+    photos: await photosOf(db, v.job_id, userId),
+    showsReleaseForm: v.shows_release_form === 1,
   };
 }
 

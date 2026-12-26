@@ -9,12 +9,12 @@ const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: 
 /** Without signing in. Nothing here says anything about a client. */
 const OPEN = ["GET /health", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out"];
 
-/** For everybody who is signed in. Each only gives what is theirs: see technician-day, close-out (photos) and messages.test.ts. */
+/** For everybody who is signed in. Each only gives what is theirs: see technician-day, photos and messages.test.ts. */
 const SIGNED_IN = [
   "GET /me", "GET /items", "GET /photos/:id",
   "GET /my/visits", "GET /my/visits/:id", "GET /my/jobs", "GET /my/jobs/:id",
   "POST /my/visits/:id/close-out",
-  "POST /my/visits/:id/photos", "DELETE /my/visits/:id/photos/:photoId", "GET /my/visits/:id/messages/new", "POST /my/visits/:id/messages",
+  "PUT /my/jobs/:id/photos/:photo", "DELETE /my/jobs/:id/photos/:photo", "GET /my/visits/:id/messages/new", "POST /my/visits/:id/messages",
 ];
 
 const OWNER = [

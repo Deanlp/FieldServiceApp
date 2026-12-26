@@ -25,6 +25,7 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - A visit report is saved in `src/worker/close-out.ts`, for the Technician and the Office alike, and must never be lost or saved twice (ADR 0019). Taking a Visit away from somebody leaves a row in `visit_before`, so use `takeOff` or the route that moves it.
 - Only what a Technician typed into a report is kept on a phone, through `src/web/unsent.ts`: ids and their own words, and never a name, number or address of a client. Everything else stays on the server (ADR 0003).
 - A fitted or wrong part is linked to its order in `visit_part` (`part_order_id`, `wrong_order_id`). Never match parts by their number: a Technician doesn't always know it. Write a part with `partText`.
+- A photo hangs on a Job and has a kind (ADR 0020). Everything about photos on the server is in `src/worker/photos.ts`, and on screen in `src/web/Photos.tsx`. Send one only through `addPhotos` in `src/web/unsent-photos.ts`, which gives it its id, and never store one on the phone.
 - When a table, an outside service or a role changes, change `docs/privacy.md` too.
 - Every screen has its own address and starts with `Page` (ADR 0014). Add it to the lists in `src/web/main.tsx`, link to it with `Link`, and add it to `test/browser/screens.test.ts`.
 - Never put a name, phone number, email or anything typed in an address: pass it as `find` or `note` (ADR 0018). A screen with somebody's name as its title gets a `tab` too.

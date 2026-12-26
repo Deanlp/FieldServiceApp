@@ -2,6 +2,7 @@ import type { VisitResult } from "../domain/job-lifecycle";
 import { jobRef } from "../domain/job-number";
 import { partText } from "../domain/part-text";
 import { PhoneLine } from "./Contacts";
+import { OtherPhotos, PhotoSlots, type Album, type Photo } from "./Photos";
 import { Link, setQuery, useAddress } from "./router";
 import { dayLabel, neededText, ResultPill, todayInCapeTown } from "./Schedule";
 import { applianceName, Page, Pill, StatusPill, useLoad } from "./ui";
@@ -31,6 +32,7 @@ interface Stop {
   takeAlong: Part[];
 }
 interface JobHistory {
+  id: string;
   number: number;
   status: string;
   fromBigin: boolean;
@@ -44,7 +46,9 @@ interface JobHistory {
   reportedFault: string;
   faultCategory: string | null;
   parts: (Part & { state: "To order" | "Ordered" | "Here" | "Fitted" | "Wrong part"; expectedDate: string | null })[];
-  visits: { id: string; date: string; status: "Planned" | "Done"; technicianName: string; mine: boolean; result: VisitResult | null; workNotes: string | null; partsUsed: Part[]; partsNeeded: Part[]; photos: { id: string }[] }[];
+  visits: { id: string; date: string; status: "Planned" | "Done"; technicianName: string; mine: boolean; result: VisitResult | null; workNotes: string | null; partsUsed: Part[]; partsNeeded: Part[] }[];
+  photos: Photo[];
+  showsReleaseForm: boolean;
 }
 interface Part {
   partNumber: string;
@@ -175,7 +179,7 @@ const PART_TONE = { "To order": "warn", Ordered: "warn", Here: "good", Fitted: u
 
 /** A job that the technician has a visit on, with everything that happened on it, at /jobs/AR9010. */
 export function TechJob({ job, me }: { job: string; me: string }) {
-  const { data: j, waiting } = useLoad<JobHistory>(`/my/jobs/${job}`, "Couldn't open this job.");
+  const { data: j, waiting, reload } = useLoad<JobHistory>(`/my/jobs/${job}`, "Couldn't open this job.");
   const drafts = useDrafts(me);
   const back = { to: "/my-day", label: "My day" };
   if (!j) return <Page title="Job" back={back}>{waiting}</Page>;
@@ -183,8 +187,10 @@ export function TechJob({ job, me }: { job: string; me: string }) {
   const a = j.appliance;
   const planned = j.visits.filter((v) => v.mine && v.status === "Planned").at(-1);
   const visit = planned ?? j.visits.find((v) => v.mine);
+  const album: Album = { photos: j.photos, showsReleaseForm: j.showsReleaseForm, to: { me, job: j.id, path: `/my/jobs/${j.id}/photos` }, canAdd: !j.fromBigin, office: false, onChanged: reload };
   return (
     <Page title={jobRef(j.number)} sub={`${applianceName(a)}, ${j.customer.name}`} back={back} pills={<StatusPill status={j.status} />}>
+      <PhotoSlots album={album} />
       {visit && (
         <section className="next stack">
           <h2>{planned ? `Your visit, ${dayLabel(planned.date)}` : `Your last visit was ${dayLabel(visit.date)}`}</h2>
@@ -210,7 +216,6 @@ export function TechJob({ job, me }: { job: string; me: string }) {
                     {v.workNotes && <p className="notes">{v.workNotes}</p>}
                     {v.partsUsed.length > 0 && <div className="small">Fitted: {v.partsUsed.map(partText).join("; ")}</div>}
                     {v.partsNeeded.length > 0 && <div className="small">Parts needed: {neededText(v.partsNeeded)}</div>}
-                    {v.photos.length > 0 && <Thumbs ids={v.photos.map((x) => x.id)} />}
                   </div>
                 </li>
               ))}
@@ -233,6 +238,7 @@ export function TechJob({ job, me }: { job: string; me: string }) {
               </ul>
             )}
           </section>
+          <section><h2>Other photos</h2><OtherPhotos album={album} /></section>
         </div>
         <div>
           <section>
@@ -260,20 +266,5 @@ export function TechJob({ job, me }: { job: string; me: string }) {
         </div>
       </div>
     </Page>
-  );
-}
-
-export function Thumbs({ ids, onRemove }: { ids: string[]; onRemove?: (id: string) => void }) {
-  return (
-    <div className="thumbs">
-      {ids.map((id) => (
-        <div key={id} className="thumb">
-          <a href={`/api/photos/${id}`} target="_blank" rel="noreferrer">
-            <img src={`/api/photos/${id}`} alt="Visit photo" loading="lazy" />
-          </a>
-          {onRemove && <button type="button" aria-label="Remove photo" onClick={() => onRemove(id)}>×</button>}
-        </div>
-      ))}
-    </div>
   );
 }

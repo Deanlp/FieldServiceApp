@@ -124,30 +124,20 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     await technician.getByRole("button", { name: "Add this part" }).click();
     await technician.getByText("no number yet").waitFor();
 
-    // A number that looks private gets a warning, and a photo still goes up and opens by itself.
+    // A number that looks private gets a warning.
     await technician.getByLabel("What was wrong").fill("The client's ID is 800101 5009 087.");
     await technician.getByText("This looks like an ID number.").waitFor();
     expect(await flaws(technician)).toEqual([]);
-    await technician.locator("input[type=file]").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: await technician.screenshot() });
-    const thumb = technician.getByAltText("Visit photo");
-    await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
     if (SHOTS) await technician.screenshot({ path: `${SHOTS}/private-number.png`, fullPage: true });
-    const photo = await technician.context().newPage();
-    await photo.goto(await thumb.evaluate((img: HTMLImageElement) => img.src));
-    expect(await photo.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
-    await photo.close();
 
     // It is all still there after a refresh, until they throw it away.
     await technician.reload();
     await expect.poll(() => technician.getByLabel("What was wrong").inputValue()).toBe("The client's ID is 800101 5009 087.");
     expect(await technician.getByLabel("Door seal was the wrong part").isChecked()).toBe(true);
-    await technician.getByAltText("Visit photo").waitFor();
     technician.once("dialog", (d) => d.accept());
     await technician.getByRole("button", { name: "Throw away what I typed" }).click();
     await expect.poll(() => technician.getByLabel("What was wrong").inputValue()).toBe("");
     expect(await kept(technician)).toEqual([]);
-    await technician.getByRole("button", { name: "Remove photo" }).click();
-    await thumb.waitFor({ state: "detached" });
   });
 
   it("the forms that open inside a screen", async () => {
@@ -684,6 +674,196 @@ describe("finding the way", { timeout: 60_000 }, () => {
       await office.locator("#visits").getByText("Can't be repaired").waitFor();
       await office.getByText("History").click();
       await office.getByText("Result: Parts needed → Can't be repaired").waitFor();
+    });
+  });
+
+  describe("photos", () => {
+    let phone: Page;
+    let themba: { id: string };
+    let asks: { id: string; number: number }; // a job whose partner asks for the release form
+    let visit: { id: string };
+    const DEVICE = { viewport: PHONE, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
+    beforeAll(async () => {
+      themba = (await send(office, "GET", "/technicians")).find((t: any) => t.name === "Themba Technician");
+      asks = await send(office, "POST", "/jobs", {
+        customerId: contact.id, serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" }, warranty: false, feeBeforeVisit: false, partnerId: "azoza", partnerReference: "000206", appliance: { type: "Washing machine" }, reportedFault: "Drips",
+      });
+      visit = await send(office, "POST", `/jobs/${asks.id}/visits`, { technicianId: themba.id, date: TODAY });
+      phone = await signIn(app, "themba@example.co.za", DEVICE);
+      phone.on("pageerror", (e) => broken.push(e.message));
+      phone.on("console", (m) => { if (/content security policy/i.test(m.text())) broken.push(m.text()); });
+    }, 60_000);
+
+    /** A photo as a phone takes it, 12 megapixels, of a plate that fills a third of it. */
+    const picture = async (words: string) => ({
+      name: "photo.png", mimeType: "image/png",
+      buffer: Buffer.from(
+        await phone.evaluate((words) => {
+          const canvas = Object.assign(document.createElement("canvas"), { width: 4032, height: 3024 });
+          const pen = canvas.getContext("2d")!;
+          pen.fillStyle = "#8d9799";
+          pen.fillRect(0, 0, 4032, 3024);
+          pen.fillStyle = "#e9ebe8";
+          pen.fillRect(1300, 1050, 1430, 920);
+          pen.fillStyle = "#1b2122";
+          pen.font = "56px monospace";
+          words.split("\n").forEach((line, i) => pen.fillText(line, 1360, 1160 + i * 90));
+          return canvas.toDataURL("image/png").split(",")[1]!;
+        }, words),
+        "base64",
+      ),
+    });
+    const PLATE = "DEMO APPLIANCES\nMOD OV-DEMO60B8\nS/N 0008 5OS1 I1l7 260\n230V 50Hz 2100W\nPNC 000 111 222";
+    const add = async (page: Page, button: string, words = PLATE) => page.getByLabel(button, { exact: true }).setInputFiles(await picture(words));
+    const photos = (): Promise<{ id: string; kind: string; by: string }[]> => send(office, "GET", `/jobs/${asks.id}/photos`);
+    const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/photos-${name}.png`, fullPage: true }); };
+
+    it("the rating plate and the release form have their own place in the report, and the print stays readable", async () => {
+      await phone.goto(`/visits/${visit.id}/finish`);
+      await phone.getByText("Add release form photo").waitFor();
+      expect(await flaws(phone)).toEqual([]);
+      await shot(phone, "empty");
+      await add(phone, "Add rating plate photo");
+      const plate = phone.getByRole("button", { name: "Rating plate", exact: true });
+      await plate.waitFor();
+      await add(phone, "Add fault photo", "Burnt wire");
+      await phone.getByRole("button", { name: "Fault", exact: true }).waitFor();
+      expect((await photos()).map((p) => [p.kind, p.by])).toEqual([["fault", "Themba Technician"], ["plate", "Themba Technician"]]);
+      expect(await flaws(phone)).toEqual([]);
+      await shot(phone, "report");
+
+      await plate.click();
+      const picture = phone.getByRole("img", { name: "Rating plate" });
+      await expect.poll(() => picture.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([2000, 1500]);
+      expect(await flaws(phone)).toEqual([]);
+      if (SHOTS) await phone.screenshot({ path: `${SHOTS}/photos-open.png` });
+      await phone.getByRole("button", { name: "Make it larger" }).click();
+      expect(await picture.evaluate((img) => img.getBoundingClientRect().width)).toBe(2000);
+      // What was tapped, the middle, is in the middle.
+      const [left, right] = await phone.locator(".picture").evaluate((box) => [box.scrollLeft, box.scrollWidth - box.clientWidth - box.scrollLeft]);
+      expect(Math.abs(left! - right!)).toBeLessThan(4);
+      expect(await flaws(phone)).toEqual([]);
+      if (SHOTS) await phone.screenshot({ path: `${SHOTS}/photos-larger.png` });
+      await phone.keyboard.press("Escape");
+      await picture.waitFor({ state: "detached" });
+    });
+
+    it("a newer plate goes before the old one, and one that was taken by mistake can go", async () => {
+      await phone.goto(`/jobs/AR${asks.number}`);
+      await phone.getByRole("button", { name: "Rating plate", exact: true }).click();
+      await phone.getByLabel("Add a newer one").setInputFiles(await picture("SECOND PLATE"));
+      await expect.poll(async () => (await photos()).filter((p) => p.kind === "plate").length).toBe(2);
+      await phone.getByText("Sending…").waitFor({ state: "detached" });
+      await phone.getByRole("button", { name: "Rating plate", exact: true }).click();
+      await phone.getByText("2 photos of this, the last one first").waitFor();
+      expect(await flaws(phone)).toEqual([]);
+      if (SHOTS) await phone.screenshot({ path: `${SHOTS}/photos-two-plates.png` });
+      phone.once("dialog", (d) => d.accept());
+      await phone.getByRole("button", { name: "Remove this photo" }).click();
+      await phone.getByText("The photo is removed").waitFor();
+      expect((await photos()).filter((p) => p.kind === "plate")).toHaveLength(1);
+      expect(await flaws(phone)).toEqual([]);
+      await shot(phone, "job");
+    });
+
+    it("that doesn't go says so on every screen, asks before leaving, and is added once with Try again", async () => {
+      const before = (await photos()).length;
+      await phone.goto(`/visits/${visit.id}/finish`);
+      const file = await picture("Signed");
+      // The server gets it, and the phone never hears that it did.
+      await phone.route("**/photos/*kind=release*", async (route) => { await route.fetch(); await route.abort(); });
+      await phone.getByLabel("Add release form photo", { exact: true }).setInputFiles(file);
+      await phone.getByText("Not sent", { exact: true }).waitFor();
+      await phone.getByText("A photo isn't sent yet.").waitFor();
+      expect(await flaws(phone)).toEqual([]);
+      await shot(phone, "not-sent");
+
+      // It never keeps the report from being saved.
+      await phone.getByLabel("What was wrong").fill("Cleared the drain.");
+      await phone.getByLabel("Finished", { exact: true }).check();
+      await phone.getByRole("button", { name: "Save the visit" }).click();
+      await phone.getByText("This report is in, and the office can see it.").waitFor();
+      await phone.getByRole("link", { name: "My jobs", exact: true }).click();
+      await phone.getByText("A photo isn't sent yet.").waitFor();
+      expect(await kept(phone)).toEqual([]); // nothing of it is stored on the phone
+
+      const asked: string[] = [];
+      const stay = (d: import("playwright-core").Dialog) => (asked.push(d.type()), d.dismiss());
+      phone.on("dialog", stay);
+      await phone.reload({ timeout: 2000 }).catch(() => {});
+      expect(asked).toEqual(["beforeunload"]);
+      await phone.getByText("A photo isn't sent yet.").waitFor();
+      phone.off("dialog", stay);
+
+      await phone.unroute("**/photos/*kind=release*");
+      await phone.getByRole("button", { name: "Try again" }).click();
+      await phone.getByText("A photo isn't sent yet.").waitFor({ state: "detached" });
+      expect((await photos()).filter((p) => p.kind === "release")).toHaveLength(1);
+      expect(await photos()).toHaveLength(before + 1);
+      await phone.reload(); // and nothing is asked any more
+    });
+
+    it("goes by itself when the connection is back, and is asked about when signing out", async () => {
+      await phone.goto(`/jobs/AR${asks.number}`);
+      await phone.getByText("Add a photo that is already on this phone").click();
+      await phone.getByLabel("What is on it?").selectOption("Appliance");
+      const files = [await picture("One"), await picture("Two")];
+      await phone.context().setOffline(true);
+      await phone.getByLabel("Choose from this phone").setInputFiles(files);
+      await phone.getByText("2 photos aren't sent yet.").waitFor();
+      expect(await flaws(phone)).toEqual([]);
+      const said = phone.waitForEvent("dialog").then(async (d) => { const words = d.message(); await d.dismiss(); return words; });
+      await phone.getByRole("button", { name: "Menu" }).click();
+      await phone.getByRole("button", { name: "Sign out" }).click();
+      expect(await said).toBe("2 photos aren't sent yet, and signing out deletes them. Sign out anyway?");
+      await phone.context().setOffline(false);
+      await phone.getByText("2 photos aren't sent yet.").waitFor({ state: "detached" });
+      await expect.poll(async () => (await photos()).filter((p) => p.kind === "appliance").length).toBe(2);
+      await expect.poll(() => phone.getByRole("button", { name: "Appliance", exact: true }).count()).toBe(2);
+      expect(await flaws(phone)).toEqual([]);
+      await shot(phone, "job-full");
+    });
+
+    it("a picture that can't be opened says so", async () => {
+      await phone.goto(`/jobs/AR${asks.number}`);
+      await phone.getByLabel("Add fault photo", { exact: true }).setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: Buffer.from("no picture") });
+      await phone.getByText("This picture can't be opened here.").waitFor();
+      expect(await flaws(phone)).toEqual([]);
+      await phone.getByRole("button", { name: "Throw it away" }).click();
+      await phone.getByText("This picture can't be opened here.").waitFor({ state: "detached" });
+      await phone.context().close();
+    });
+
+    it("the office finds the plate at the top, says what is on a photo, and adds one", async () => {
+      for (const viewport of [PHONE, COMPUTER]) {
+        await office.setViewportSize(viewport);
+        await office.goto(`/jobs/AR${asks.number}`);
+        await office.getByRole("button", { name: "Release form", exact: true }).waitFor();
+        await office.waitForLoadState("networkidle");
+        expect(await flaws(office)).toEqual([]);
+        await shot(office, `office-${viewport.width}`);
+      }
+      expect(await office.getByText("already on this phone").count()).toBe(0);
+      await office.getByRole("button", { name: "Fault", exact: true }).click();
+      expect(await office.getByRole("button", { name: "Remove this photo" }).count()).toBe(0); // it is the technician's
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/photos-office-open.png` });
+      await office.getByLabel("What is on it?").selectOption("Rating plate");
+      await office.getByText("Saved", { exact: true }).waitFor();
+      await office.getByRole("button", { name: "Fault", exact: true }).waitFor({ state: "detached" });
+      await office.getByRole("button", { name: "Rating plate", exact: true }).click();
+      await office.getByText("2 photos of this, the last one first").waitFor();
+      await office.getByRole("button", { name: "Close", exact: true }).click();
+      await office.getByText("History", { exact: true }).click();
+      await office.getByText("Photo: Fault → Rating plate").waitFor();
+
+      // A job without that rule has one slot, and a copied job can't be added to.
+      await office.goto(`/jobs/AR${paid.number}`);
+      await office.getByText("Add rating plate photo").waitFor();
+      expect(await office.getByText(/release form/i).count()).toBe(0);
+      await office.goto("/jobs/AR501");
+      await office.locator(".slot").getByText("None yet").waitFor();
+      expect(await office.locator("input[type=file]").count()).toBe(0);
     });
   });
 

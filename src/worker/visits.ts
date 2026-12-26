@@ -50,7 +50,7 @@ const describe = (date: string, techName: string) => `${describeDay(date)} with 
 export const atTheEnd = (technician: string, date: string) => `(SELECT COALESCE(MAX(position), 0) + 1 FROM visit WHERE technician_id = ${technician} AND date = ${date} AND business_id = :business)`;
 
 /** A Visit that still has to happen, without anything that was already added to it on site. */
-const UNTOUCHED = "status = 'Planned' AND NOT EXISTS (SELECT 1 FROM visit_photo WHERE visit_id = visit.id)";
+const UNTOUCHED = "status = 'Planned' AND NOT EXISTS (SELECT 1 FROM photo WHERE visit_id = visit.id)";
 
 /**
  * Remembers who had a Visit, when the change just before it in the same batch took it from them: they may have been there,
@@ -218,13 +218,13 @@ export function visitRoutes() {
 
   /** What the form for the report starts with. */
   r.get("/visits/:id/close-out", async (c) => {
-    const form = await reportForm(c.var.db, c.req.param("id"));
+    const form = await reportForm(c.var.db, c.req.param("id"), c.var.user.id);
     return form ? c.json(form) : c.json({ error: "not_found" }, 404);
   });
 
   /** The Office fills in a report for the Technician, or corrects one. The history says what it was. */
   r.put("/visits/:id/close-out", async (c) => {
-    const visit = await reportForm(c.var.db, c.req.param("id"));
+    const visit = await reportForm(c.var.db, c.req.param("id"), c.var.user.id);
     if (!visit) return c.json({ error: "not_found" }, 404);
     if (!isOpen((await jobStatus(c.var.db, visit.jobId))!.status)) return c.json({ error: "job_not_open" }, 400);
     const report = readReport(await c.req.json().catch(() => null), visit);

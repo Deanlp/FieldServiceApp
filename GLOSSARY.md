@@ -65,6 +65,8 @@ _Avoid_: Access code, security code
 
 ### Photos
 
+A photo belongs to a **Job** and says what is on it: rating plate, release form, fault or appliance.
+
 **Rating plate photo**:
 The photo of the label with the appliance's model and serial number. It has its own place at the top of a **Job**.
 _Avoid_: Serial photo, sticker photo

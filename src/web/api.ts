@@ -25,15 +25,8 @@ export const NO_CONNECTION = "no_connection";
 /** Fired when the server says that the session has ended, so that the app can clear the screen. */
 export const SESSION_ENDED = "session-ended";
 
-/** With `keepalive`, the request still arrives when the person goes to another app at the same moment. */
-export async function api<T>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}, keepalive = false): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    credentials: "same-origin",
-    keepalive,
-    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...extraHeaders },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  }).catch(() => {
+async function ask<T>(path: string, init: RequestInit): Promise<T> {
+  const res = await fetch(`/api${path}`, { credentials: "same-origin", ...init }).catch(() => {
     throw new ApiError(0, NO_CONNECTION);
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
@@ -41,3 +34,15 @@ export async function api<T>(method: string, path: string, body?: unknown, extra
   if (!res.ok) throw new ApiError(res.status, data.error ?? "error");
   return data;
 }
+
+/** With `keepalive`, the request still arrives when the person goes to another app at the same moment. */
+export const api = <T>(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}, keepalive = false): Promise<T> =>
+  ask<T>(path, {
+    method,
+    keepalive,
+    headers: { ...(body === undefined ? {} : { "content-type": "application/json" }), ...extraHeaders },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+/** A connection that hangs counts as none after two minutes, so that the photo can be sent again. */
+export const putPhoto = (path: string, photo: Blob) => ask(path, { method: "PUT", headers: { "content-type": photo.type }, body: photo, signal: AbortSignal.timeout(120_000) });

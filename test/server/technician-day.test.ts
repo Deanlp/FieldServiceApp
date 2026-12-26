@@ -135,7 +135,8 @@ describe("a Technician's jobs", () => {
     const techTwo = await addTech("TechTwo");
     const job = await newJob({ gateCode: "#4321" });
     const first = await book(job.id, techTwo.user.id, "2026-11-02");
-    const photo = (await (await h.callRaw("POST", `/api/my/visits/${first.id}/photos`, new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]), { "content-type": "image/jpeg" }, techTwo.cookie)).json()) as { id: string };
+    const photo = crypto.randomUUID();
+    await h.callRaw("PUT", `/api/my/jobs/${job.id}/photos/${photo}?kind=plate&visit=${first.id}`, new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]), { "content-type": "image/jpeg" }, techTwo.cookie);
     await report(first, techTwo.cookie, { partsUsed: [order("000444", "Fuse")] });
     const second = await book(job.id, techOne.user.id, "2026-12-08");
 
@@ -143,6 +144,7 @@ describe("a Technician's jobs", () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
+      id: job.id,
       number: job.number,
       status: "In progress",
       fromBigin: false,
@@ -155,13 +157,15 @@ describe("a Technician's jobs", () => {
       reportedFault: "Lower oven burner cutting out",
       faultCategory: "Ignition",
       parts: [],
+      showsReleaseForm: true,
+      photos: [{ id: photo, kind: "plate", by: "TechTwo", at: expect.any(Number), canRemove: false }],
       visits: [
-        { id: second.id, date: "2026-12-08", status: "Planned", technicianName: "TechOne", mine: true, result: null, workNotes: null, partsUsed: [], partsNeeded: [], photos: [] },
-        { id: first.id, date: "2026-11-02", status: "Done", technicianName: "TechTwo", mine: false, result: "Finished", workNotes: "Looked at it", partsUsed: [order("000444", "Fuse")], partsNeeded: [], photos: [photo] },
+        { id: second.id, date: "2026-12-08", status: "Planned", technicianName: "TechOne", mine: true, result: null, workNotes: null, partsUsed: [], partsNeeded: [] },
+        { id: first.id, date: "2026-11-02", status: "Done", technicianName: "TechTwo", mine: false, result: "Finished", workNotes: "Looked at it", partsUsed: [order("000444", "Fuse")], partsNeeded: [] },
       ],
     });
     expect((await call("GET", `/api/my/jobs/${job.id}`, undefined, techOne.cookie)).body).toEqual(res.body);
-    expect((await h.callRaw("GET", `/api/photos/${photo.id}`, undefined, {}, techOne.cookie)).status).toBe(200);
+    expect((await h.callRaw("GET", `/api/photos/${photo}`, undefined, {}, techOne.cookie)).status).toBe(200);
   });
 
   it("has no billing contact of its own when that is the person at the address", async () => {
@@ -267,7 +271,7 @@ describe("the report of a Visit", () => {
 
     expect((await open(visit.id, techOne.cookie)).body).toEqual({
       id: visit.id, jobId: job.id, jobNumber: job.number, date: "2026-12-03", status: "Planned", fromBigin: false, technicianName: "TechOne", customerName: "Nandi Example",
-      appliance: { type: "Oven", brand: "SMEG", model: "SF6341GVX", serialNumber: "ABC123" }, result: null, workNotes: null, partsNeeded: [], arrived: [], photos: [],
+      appliance: { type: "Oven", brand: "SMEG", model: "SF6341GVX", serialNumber: "ABC123" }, result: null, workNotes: null, partsNeeded: [], arrived: [], photos: [], showsReleaseForm: true,
     });
     for (const cookie of [techTwo.cookie, owner]) expect((await open(visit.id, cookie)).status).toBe(404);
     expect((await open("missing", techOne.cookie)).status).toBe(404);

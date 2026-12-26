@@ -40,8 +40,10 @@ async function fill(h: Harness, owner: string, word: string) {
   const book = (jobId: string) => call("POST", `/jobs/${jobId}/visits`, { technicianId: tech.id, date: TODAY });
   const done = await book(job.id);
   const upload = async (visit: { id: string }) => {
-    const res = await h.callRaw("POST", `/api/my/visits/${visit.id}/photos`, JPEG, { "content-type": "image/jpeg" }, techCookie);
-    return (await res.json<{ id: string }>()).id;
+    const id = crypto.randomUUID();
+    const res = await h.callRaw("PUT", `/api/my/jobs/${job.id}/photos/${id}?kind=plate&visit=${visit.id}`, JPEG, { "content-type": "image/jpeg" }, techCookie);
+    if (res.status !== 201) throw new Error(`photo: ${res.status}`);
+    return id;
   };
   const photo = await upload(done);
   await call("POST", `/my/visits/${done.id}/close-out`, { result: "Parts needed", workNotes: `${word} notes`, partsNeeded: [{ partNumber: "000111", description: `${word} seal`, quantity: 1 }, { partNumber: "000112", description: `${word} hinge`, quantity: 1 }] }, techCookie);
@@ -84,6 +86,7 @@ async function everything() {
   return out;
 }
 
+const NEW_PHOTO = "00000000-0000-4000-8000-000000000001";
 type Who = "office" | "technician";
 /** Routes that name a record: asked for with the other business's id, they answer 404. */
 const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: string, body?: object]> = {
@@ -124,8 +127,12 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /my/visits/:id/messages/new": (id) => ["technician", `/my/visits/${id.planned}/messages/new`],
   "POST /my/visits/:id/messages": (id) => ["technician", `/my/visits/${id.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: "Hi" }],
   "POST /my/visits/:id/close-out": (id) => ["technician", `/my/visits/${id.started}/close-out`, { result: "Finished", workNotes: "Changed" }],
-  "POST /my/visits/:id/photos": (id) => ["technician", `/my/visits/${id.started}/photos`],
-  "DELETE /my/visits/:id/photos/:photoId": (id) => ["technician", `/my/visits/${id.started}/photos/${id.openPhoto}`],
+  "GET /jobs/:id/photos": (id) => ["office", `/jobs/${id.job}/photos`],
+  "PUT /jobs/:id/photos/:photo": (id) => ["office", `/jobs/${id.job}/photos/${NEW_PHOTO}?kind=plate`],
+  "PATCH /jobs/:id/photos/:photo": (id) => ["office", `/jobs/${id.job}/photos/${id.photo}`, { kind: "fault" }],
+  "DELETE /jobs/:id/photos/:photo": (id) => ["office", `/jobs/${id.job}/photos/${id.photo}`],
+  "PUT /my/jobs/:id/photos/:photo": (id) => ["technician", `/my/jobs/${id.job}/photos/${NEW_PHOTO}?kind=plate`],
+  "DELETE /my/jobs/:id/photos/:photo": (id) => ["technician", `/my/jobs/${id.job}/photos/${id.openPhoto}`],
 };
 
 /** Routes that answer with a list, a search or a sum: they hold the business's own records and none of the other's. */
@@ -177,7 +184,7 @@ describe("two businesses in one app", () => {
     for (const [me, them] of [[first, second], [second, first]] as const) {
       for (const [route, make] of Object.entries(BY_ID)) {
         const [who, path, body] = make(them.ids);
-        const isPhoto = route === "POST /my/visits/:id/photos";
+        const isPhoto = route.startsWith("PUT") && route.endsWith("/photos/:photo");
         const cookie = who === "office" ? me.owner : me.techCookie;
         const res = await h.callRaw(route.split(" ")[0]!, `/api${path}`, isPhoto ? JPEG : body && JSON.stringify(body), { "content-type": isPhoto ? "image/jpeg" : "application/json" }, cookie);
         expect([me.word, route, res.status]).toEqual([me.word, route, 404]);
@@ -283,7 +290,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "job", "job_bigin", "ledger_item", "part_order", "partner", "picklist_item", "visit", "visit_before", "visit_bigin", "visit_part", "visit_photo"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "job", "job_bigin", "ledger_item", "part_order", "partner", "photo", "picklist_item", "visit", "visit_before", "visit_bigin", "visit_part"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
@@ -310,7 +317,9 @@ describe("the database itself", () => {
     await link(message, FIRST_BUSINESS, second.ids.job, first.ids.contact, first.ids.tech);
     await link(message, FIRST_BUSINESS, first.ids.job, second.ids.contact, first.ids.tech);
     await link(message, FIRST_BUSINESS, first.ids.job, first.ids.contact, second.ids.tech);
-    await link("UPDATE visit_photo SET visit_id = ? WHERE id = ?", second.ids.done, first.ids.photo);
+    await link("UPDATE photo SET visit_id = ? WHERE id = ?", second.ids.done, first.ids.photo);
+    await link("UPDATE photo SET job_id = ? WHERE id = ?", second.ids.job, first.ids.photo);
+    await link("UPDATE photo SET added_by = ? WHERE id = ?", second.ids.tech, first.ids.photo);
   });
 });
 
@@ -326,7 +335,7 @@ describe("businessDb", () => {
   });
 
   it("refuses a query that forgets the business, or has the wrong number of values", () => {
-    for (const sql of ["SELECT * FROM job", "UPDATE contact SET name = 'x'", "DELETE FROM visit WHERE id = ?", "INSERT INTO app_user (id) VALUES (?)", "SELECT 1 FROM visit_photo s join visit v ON v.id = s.visit_id"]) {
+    for (const sql of ["SELECT * FROM job", "UPDATE contact SET name = 'x'", "DELETE FROM visit WHERE id = ?", "INSERT INTO app_user (id) VALUES (?)", "SELECT 1 FROM photo s join visit v ON v.id = s.visit_id"]) {
       expect(() => db.prepare(sql)).toThrow(/without :business/);
     }
     expect(() => db.prepare("SELECT ? AS x, :business AS b").bind()).toThrow(/needs 1 values/);

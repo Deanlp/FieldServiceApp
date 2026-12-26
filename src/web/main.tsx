@@ -8,6 +8,7 @@ import { ContactForm, ContactSearch, ContactView } from "./Contacts";
 import { JobList, JobView, NewJob } from "./Jobs";
 import { MessageView } from "./Message";
 import { WaitingForParts } from "./Parts";
+import { UnsentPhotos } from "./Photos";
 import { Link, navigate, useAddress } from "./router";
 import { Planner } from "./Schedule";
 import { Settings } from "./Settings";
@@ -17,6 +18,7 @@ import { StatsView } from "./Stats";
 import { MyDay, MyJobs, TechJob } from "./TechDay";
 import { explain, Loading, Page, Problem, Toast } from "./ui";
 import { draftsOf, forget } from "./unsent";
+import { throwAway, unsentPhotos } from "./unsent-photos";
 import { Users } from "./Users";
 import { OfficeReport, UnsentReports, VisitReport } from "./VisitReport";
 import { WarrantyOverview } from "./Warranty";
@@ -30,7 +32,7 @@ type Screens = Record<string, (part: Record<string, string>, user: User) => Reac
 const OFFICE: Screens = {
   "/jobs": () => <JobList />,
   "/jobs/new": () => <ContactSearch forJob />,
-  "/jobs/:job": ({ job }) => <JobView key={job} job={job!} />,
+  "/jobs/:job": ({ job }, user) => <JobView key={job} job={job!} me={user.id} />,
   "/jobs/:job/message": ({ job }) => <MessageView key={job} from={`/jobs/${job}`} />,
   "/jobs/:job/visits/:visit/report": ({ job, visit }) => <OfficeReport key={visit} job={job!} visit={visit!} />,
   "/planner": () => <Planner />,
@@ -173,6 +175,7 @@ function Shell({ user, onSignOut }: { user: User; onSignOut: () => void }) {
       </nav>
       <main id="main" ref={main} tabIndex={-1} className="stack">
         {user.role === "technician" && <UnsentReports me={user.id} />}
+        <UnsentPhotos me={user.id} />
         {screenAt(path, user)}
       </main>
       <Toast />
@@ -230,7 +233,11 @@ function App() {
         const unsent = draftsOf(user.id);
         const what = unsent.length === 1 ? "a visit report that isn't sent yet. Signing out deletes it" : `${unsent.length} visit reports that aren't sent yet. Signing out deletes them`;
         if (unsent.length > 0 && !confirm(`You have ${what} from this phone. Sign out anyway?`)) return;
+        const photos = unsentPhotos(user.id);
+        const many = photos.length === 1 ? "A photo isn't" : `${photos.length} photos aren't`;
+        if (photos.length > 0 && !confirm(`${many} sent yet, and signing out deletes ${photos.length === 1 ? "it" : "them"}. Sign out anyway?`)) return;
         for (const d of unsent) forget(user.id, d.visit);
+        for (const p of photos) throwAway(p.id);
         await api("POST", "/auth/sign-out").catch(() => {});
         navigate("/", { replace: true });
         setUser(null);
