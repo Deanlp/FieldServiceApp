@@ -92,16 +92,16 @@ describe("a Technician's day", () => {
     const day = async (date: string) => (await call("GET", `/api/my/visits?date=${date}`, undefined, techOne.cookie)).body[0];
     const history = async () => (await call("GET", `/api/my/jobs/${job.id}`, undefined, techOne.cookie)).body.parts.map((p: any) => [p.description, p.state, p.expectedDate]);
     await report(await book(job.id, techOne.user.id, "2026-11-02"), techOne.cookie, { partsNeeded: [order("000111", "Element"), order("000222", "Hinge"), order("000333", "Seal")] });
-    const { needed } = (await call("GET", `/api/jobs/${job.id}/parts-orders`)).body;
-    const { orders } = (await call("POST", `/api/jobs/${job.id}/parts-orders`, { supplier: "Secret Supplies", supplierRef: "PO-SECRET", expectedDate: "2026-11-09", parts: needed.slice(0, 2).map((n: any) => ({ ...n, visitPartId: n.id })) })).body;
-    await call("PATCH", `/api/parts-orders/${orders[0].id}`, { arrived: true });
+    const [element, hinge] = (await call("GET", `/api/jobs/${job.id}/parts`)).body;
+    await call("POST", `/api/jobs/${job.id}/parts/move`, { from: "Needed", to: "Ordered", parts: [element.id, hinge.id], supplier: "Secret Supplies", orderNumber: "PO-SECRET", expectedDate: "2026-11-09" });
+    await call("POST", `/api/jobs/${job.id}/parts/move`, { from: "Ordered", to: "Arrived", parts: [element.id] });
     const second = await book(job.id, techOne.user.id, "2026-11-10");
 
     expect(await day("2026-11-02")).toMatchObject({ status: "Done", isReturn: false, takeAlong: [] });
     expect(await day("2026-11-10")).toMatchObject({ status: "Planned", isReturn: true, takeAlong: [order("000111", "Element")] });
     expect(await history()).toEqual([["Element", "Here", null], ["Hinge", "Ordered", "2026-11-09"], ["Seal", "To order", null]]);
 
-    await report(second, techOne.cookie, { partsUsed: [order("000111", "Element")] });
+    await report(second, techOne.cookie);
     await book(job.id, techOne.user.id, "2026-11-20");
     expect((await day("2026-11-20")).takeAlong).toEqual([]);
     expect((await history())[0]).toEqual(["Element", "Fitted", null]);
@@ -137,7 +137,7 @@ describe("a Technician's jobs", () => {
     const first = await book(job.id, techTwo.user.id, "2026-11-02");
     const photo = crypto.randomUUID();
     await h.callRaw("PUT", `/api/my/jobs/${job.id}/photos/${photo}?kind=plate&visit=${first.id}`, new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]), { "content-type": "image/jpeg" }, techTwo.cookie);
-    await report(first, techTwo.cookie, { partsUsed: [order("000444", "Fuse")] });
+    await report(first, techTwo.cookie);
     const second = await book(job.id, techOne.user.id, "2026-12-08");
 
     const res = await call("GET", `/api/my/jobs/AR${job.number}`, undefined, techOne.cookie);
@@ -161,7 +161,7 @@ describe("a Technician's jobs", () => {
       photos: [{ id: photo, kind: "plate", by: "TechTwo", at: expect.any(Number), canRemove: false }],
       visits: [
         { id: second.id, date: "2026-12-08", status: "Planned", technicianName: "TechOne", mine: true, result: null, workNotes: null, partsUsed: [], partsNeeded: [] },
-        { id: first.id, date: "2026-11-02", status: "Done", technicianName: "TechTwo", mine: false, result: "Finished", workNotes: "Looked at it", partsUsed: [order("000444", "Fuse")], partsNeeded: [] },
+        { id: first.id, date: "2026-11-02", status: "Done", technicianName: "TechTwo", mine: false, result: "Finished", workNotes: "Looked at it", partsUsed: [], partsNeeded: [] },
       ],
     });
     expect((await call("GET", `/api/my/jobs/${job.id}`, undefined, techOne.cookie)).body).toEqual(res.body);
@@ -232,25 +232,24 @@ function withoutIds(raw: string): string {
 
 describe("what never goes to a Technician's phone", () => {
   it("prices, the fee, email addresses, suppliers, and partner, quote, invoice and order numbers", async () => {
-    const { h, call, addTech, newJob, book, report } = await setup({ itemSearch: true });
-    h.deps.zoho.items = [{ itemId: "i1", sku: "000111", name: "Element", description: null, rate: 987.65, unit: "pcs" }];
-    await call("POST", "/api/items/refresh");
+    const { call, addTech, newJob, book, report } = await setup();
     await call("PATCH", "/api/settings", { fee: "765" });
     const techOne = await addTech("TechOne");
     const job = await newJob();
     const visit = await book(job.id, techOne.user.id, "2026-11-02");
-    await report(visit, techOne.cookie, { partsUsed: [{ ...order("000111", "Element"), itemId: "i1" }], partsNeeded: [order("000222", "Hinge")] });
-    await call("POST", `/api/jobs/${job.id}/parts-orders`, { supplier: "Secret Supplies", supplierRef: "PO-SECRET", parts: [order("000222", "Hinge")] });
+    await report(visit, techOne.cookie, { partsNeeded: [order("000222", "Hinge")] });
+    await call("POST", `/api/jobs/${job.id}/parts/move`, { from: "Needed", to: "Ordered", supplier: "Secret Supplies", orderNumber: "PO-SECRET" });
+    await call("POST", `/api/jobs/${job.id}/parts/move`, { from: "Ordered", to: "Arrived" });
     await book(job.id, techOne.user.id, "2026-11-10");
-    // The Office does get the price, so it is there to leak.
-    expect(JSON.stringify((await call("GET", `/api/jobs/${job.id}/visits`)).body)).toContain("987.65");
+    // The Office does get the order, so it is there to leak.
+    expect(JSON.stringify((await call("GET", `/api/jobs/${job.id}/parts`)).body)).toContain("PO-SECRET");
 
     const paths = ["/api/my/jobs", `/api/my/jobs/${job.id}`, "/api/my/visits?date=2026-11-02", "/api/my/visits?date=2026-11-10", `/api/my/visits/${visit.id}`];
     for (const path of paths) {
       const { status, body } = await call("GET", path, undefined, techOne.cookie);
       expect([path, status]).toEqual([path, 200]);
       const raw = JSON.stringify(body);
-      for (const secret of ["SMEG-000052", "WO-88-SECRET", "PO-SECRET", "Secret Supplies", "987", "765", "example.co.za"]) expect([path, secret, withoutIds(raw).includes(secret)]).toEqual([path, secret, false]);
+      for (const secret of ["SMEG-000052", "WO-88-SECRET", "PO-SECRET", "Secret Supplies", "765", "example.co.za"]) expect([path, secret, withoutIds(raw).includes(secret)]).toEqual([path, secret, false]);
       for (const id of [job.customer.id, job.payer.id]) expect([path, id, raw.includes(id)]).toEqual([path, id, false]);
       for (const key of ["payer", "reference", "price", "rate", "fee", "warranty", "email", "estimate", "invoice", "supplier", "item"]) expect([path, key, raw.toLowerCase().includes(`"${key}`)]).toEqual([path, key, false]);
     }
@@ -260,7 +259,7 @@ describe("what never goes to a Technician's phone", () => {
     const { call, addTech, newJob } = await setup();
     const techOne = await addTech("TechOne");
     const job = await newJob();
-    for (const path of [`/api/jobs/${job.id}`, `/api/jobs/${job.id}/visits`, `/api/jobs/${job.id}/timeline`, `/api/jobs/${job.id}/parts-orders`, "/api/schedule?from=2026-12-01&to=2026-12-07", "/api/contacts?q=nandi", "/api/technicians"]) {
+    for (const path of [`/api/jobs/${job.id}`, `/api/jobs/${job.id}/visits`, `/api/jobs/${job.id}/timeline`, `/api/jobs/${job.id}/parts`, "/api/parts", "/api/schedule?from=2026-12-01&to=2026-12-07", "/api/contacts?q=nandi", "/api/technicians"]) {
       expect((await call("GET", path, undefined, techOne.cookie)).status, path).toBe(403);
     }
   });

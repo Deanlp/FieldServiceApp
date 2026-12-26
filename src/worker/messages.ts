@@ -3,12 +3,13 @@ import { technicianWords } from "../domain/bigin-job";
 import { clientMessage, greetingName, MAX_MESSAGE, recipients, suggestedMessage, type MessageJob, type Role } from "../domain/client-messages";
 import type { ClosingReason, JobStatus } from "../domain/job-lifecycle";
 import { MESSAGE_KINDS, messageKind, type MessageKey } from "../domain/message-wording";
+import type { PartStatus } from "../domain/part-status";
 import { isPhone } from "../domain/phone";
 import { numberToMessage } from "../domain/whatsapp";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
-import { jobIdOf, NOT_WRONG, PARTS_NEEDED, type Ctx } from "./jobs";
+import { jobIdOf, type Ctx } from "./jobs";
 import { capeTownDate } from "./my";
 import { loadSettings } from "./settings";
 import { TECHNICIAN_NAME } from "./sql";
@@ -37,18 +38,18 @@ interface Facts {
 
 type Row = {
   number: number; status: JobStatus; appliance_type: string; brand: string | null; fee_before_visit: number; outcome: ClosingReason | null; partner_name: string | null;
-  customer_id: string; customer_name: string; customer_kind: string; payer_id: string; payer_name: string; payer_kind: string; parts_needed: number; part_status: string | null;
+  customer_id: string; customer_name: string; customer_kind: string; payer_id: string; payer_name: string; payer_kind: string;
 };
 
 /** What the messages say about a Job. The gate code, prices and references are never read here. */
 async function loadFacts(db: BusinessDb, jobId: string): Promise<Facts> {
-  const [jobs, planned, done, orders, phones] = await db.batch<any>([
+  const [jobs, planned, done, open, phones] = await db.batch<any>([
     db
       .prepare(
-        `SELECT j.number, j.status, j.appliance_type, j.brand, j.fee_before_visit, j.outcome, pt.name AS partner_name, ${PARTS_NEEDED} AS parts_needed, bi.part_status,
+        `SELECT j.number, j.status, j.appliance_type, j.brand, j.fee_before_visit, j.outcome, pt.name AS partner_name,
            cu.id AS customer_id, cu.name AS customer_name, cu.kind AS customer_kind, pa.id AS payer_id, pa.name AS payer_name, pa.kind AS payer_kind
          FROM job j JOIN contact cu ON cu.id = j.customer_id JOIN contact pa ON pa.id = j.payer_id
-         LEFT JOIN partner pt ON pt.id = j.partner_id LEFT JOIN job_bigin bi ON bi.job_id = j.id WHERE j.id = ? AND j.business_id = :business`,
+         LEFT JOIN partner pt ON pt.id = j.partner_id WHERE j.id = ? AND j.business_id = :business`,
       )
       .bind(jobId),
     db
@@ -60,7 +61,7 @@ async function loadFacts(db: BusinessDb, jobId: string): Promise<Facts> {
          WHERE v.job_id = ? AND v.status = 'Done' AND v.business_id = :business ORDER BY v.date DESC, v.position DESC LIMIT 1`,
       )
       .bind(jobId),
-    db.prepare(`SELECT arrived_at IS NOT NULL AS arrived, expected_date AS expected FROM part_order WHERE job_id = ? AND ${NOT_WRONG} AND business_id = :business`).bind(jobId),
+    db.prepare("SELECT status, expected_date AS expected FROM part WHERE job_id = ? AND status != 'Fitted' AND business_id = :business").bind(jobId),
     db
       .prepare(
         `SELECT p.contact_id, COALESCE(p.e164, p.as_typed) AS phone FROM contact_phone p JOIN job j ON p.contact_id IN (j.customer_id, j.payer_id)
@@ -70,7 +71,7 @@ async function loadFacts(db: BusinessDb, jobId: string): Promise<Facts> {
   ]);
   const j = jobs!.results[0] as Row;
   const last = done!.results[0] as { work_notes: string | null; copied: number } | undefined;
-  const ordered = (orders!.results as { arrived: number; expected: string | null }[]).map((p) => ({ arrived: p.arrived === 1, expected: p.expected }));
+  const parts = open!.results as { status: PartStatus; expected: string | null }[];
   const phoneOf = (id: string) => numberToMessage((phones!.results as { contact_id: string; phone: string }[]).filter((p) => p.contact_id === id).map((p) => p.phone));
   return {
     job: {
@@ -80,9 +81,9 @@ async function loadFacts(db: BusinessDb, jobId: string): Promise<Facts> {
       planned: planned!.results as MessageJob["planned"],
       visited: last !== undefined,
       report: last?.work_notes ? (last.copied === 1 ? technicianWords(last.work_notes) : last.work_notes) : null,
-      partsNeeded: j.parts_needed === 1,
-      // Of a copied Job, Bigin says only that the parts are ordered, until a real order is saved here.
-      parts: ordered.length === 0 && j.part_status === "Ordered" ? [{ arrived: false, expected: null }] : ordered,
+      partsNeeded: parts.some((p) => p.status === "Needed"),
+      toOrder: parts.some((p) => p.status === "Quoted" || p.status === "Approved"),
+      parts: parts.flatMap((p) => (p.status === "Ordered" || p.status === "Arrived" ? [{ arrived: p.status === "Arrived", expected: p.expected }] : [])),
       reason: j.outcome,
     },
     brand: j.brand,

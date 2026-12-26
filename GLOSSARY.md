@@ -44,8 +44,12 @@ _Avoid_: Close-out (only in code), job card, service report (that is the one fro
 How a **Visit** ended: Finished, Parts needed, Taken to the workshop, Nobody home, or Can't be repaired. It moves the **Job** along.
 _Avoid_: Outcome
 
+**Part**:
+Something that a **Job** needs for the repair. Each one is Needed, Quoted, Approved, Ordered, Arrived or Fitted, in that order (ADR 0025). The **Technician** lists it in the **Visit report** and the **Office** moves it along. It is Fitted when a **Visit** ends as Finished.
+_Avoid_: Spare, order line
+
 **Wrong part**:
-A part that arrived and turned out to be the wrong one. The **Technician** says so in the **Visit report**, and it is needed again.
+A part that arrived and turned out to be the wrong one. The **Technician** says so in the **Visit report**, or the **Office** on the **Job**, and the part is Needed again. It keeps a short note, and how often this happened.
 
 **Quote**:
 The priced proposal for a **Private Job**, which the **Payer** must approve before parts are ordered. Made by hand in Zoho Books (ADR 0009).

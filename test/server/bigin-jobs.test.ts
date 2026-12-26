@@ -58,6 +58,10 @@ async function work() {
   return Promise.all(tables.map(async (t) => (await env.DB.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()).results));
 }
 
+/** What the parts of job 5001 are, and where they stand. */
+const partsOf = async (t: Awaited<ReturnType<typeof setup>>) =>
+  (await t.get(`/jobs/${(await t.open(5001)).id}/parts`)).map((p: any) => [p.description, p.status]);
+
 describe("a stage in Bigin", () => {
   it.each([
     ["Today", "To book", null, null],
@@ -78,7 +82,8 @@ describe("a stage in Bigin", () => {
     t.job({ Stage });
     const view = await t.copyAll();
     expect(view.last).toMatchObject({ jobs: 1, skipped: 0 });
-    expect(await t.open(5001)).toMatchObject({ status, closingReason, closedOn: null, labels: Stage === "Needs Analysis" ? ["In the workshop"] : [], fromBigin: true, bigin: { parts } });
+    expect(await t.open(5001)).toMatchObject({ status, closingReason, closedOn: null, labels: Stage === "Needs Analysis" ? ["In the workshop"] : [], fromBigin: true });
+    expect(await partsOf(t)).toEqual(parts ? [["Parts from Bigin", parts]] : []);
   });
 
   it("Doing is In progress while a visit is planned, and To book again when it is done or gone", async () => {
@@ -140,7 +145,7 @@ describe("a copied job", () => {
       number: 5001, status: "To submit to SMEG", customer: { id: nandi.id }, payer: { id: nandi.id }, partner: { name: "SMEG" }, partnerReference: "000111", warranty: true,
       serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" }, appliance: { type: "Electric oven / hob", brand: "SMEG", model: "OV-DEMO60", serialNumber: "SN-DEMO" },
       reportedFault: "It won't heat\nSince Monday", feeBeforeVisit: false, createdAt: Date.parse("2026-10-20T06:00:00Z"), fromBigin: true,
-      bigin: { stage: "SMEG tickets to be submitted", serviceReport: "Element replaced", note: null, parts: null },
+      bigin: { stage: "SMEG tickets to be submitted", serviceReport: "Element replaced", note: null },
     });
     expect(await t.get(`/jobs/${job.id}/timeline`)).toEqual([expect.objectContaining({ by: "Bigin copy", from: null, to: "To submit to SMEG", note: "Copied from Bigin" })]);
     expect((await t.get("/jobs?open=true")).jobs).toEqual([expect.objectContaining({ number: 5001, customerName: "Nandi Example" })]);
@@ -182,7 +187,8 @@ describe("a copied job", () => {
     const job = t.job({ Stage: "Parts Ordered" });
     await t.copyAll();
     await t.change("Pipelines", job, { Stage: "Closed Won", ServiceReport: "Done", Model: "new" });
-    expect(await t.open(5001)).toMatchObject({ status: "Closed", closingReason: "Repaired", closedOn: TODAY, appliance: { model: "NEW" }, bigin: { serviceReport: "Done", parts: null } });
+    expect(await t.open(5001)).toMatchObject({ status: "Closed", closingReason: "Repaired", closedOn: TODAY, appliance: { model: "NEW" }, bigin: { serviceReport: "Done" } });
+    expect(await partsOf(t)).toEqual([]);
     await t.change("Pipelines", job, { Stage: "Needs Analysis" });
     expect(await t.open(5001)).toMatchObject({ status: "In progress", closingReason: null, closedOn: null, labels: ["In the workshop"] });
   });
@@ -367,7 +373,7 @@ describe("a job from Bigin is read-only here", () => {
   it("for the office and the technician, whatever they try", async () => {
     const t = await setup();
     const tumi = await t.tech();
-    const biginJob = t.job({ Stage: "Today" });
+    const biginJob = t.job({ Stage: "Parts Ordered" });
     t.visit(biginJob);
     await t.copyAll();
     const job = await t.open(5001);
@@ -378,7 +384,11 @@ describe("a job from Bigin is read-only here", () => {
       ["POST", `/jobs/${job.id}/step`, { step: "takenToWorkshop" }],
       ["PATCH", `/jobs/${job.id}`, { reportedFault: "Changed" }],
       ["POST", `/jobs/${job.id}/visits`, { technicianId: tumi.id, date: TODAY }],
-      ["POST", `/jobs/${job.id}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1 }] }],
+      ["POST", `/jobs/${job.id}/parts`, { description: "X" }],
+      ["POST", `/jobs/${job.id}/parts/move`, { from: "Ordered", to: "Arrived" }],
+      ["PATCH", `/parts/bigin-${job.id}`, { supplier: "X" }],
+      ["POST", `/parts/bigin-${job.id}/wrong`, {}],
+      ["DELETE", `/parts/bigin-${job.id}`, {}],
       ["PATCH", `/visits/${visit.id}`, { date: TODAY }],
       ["POST", `/visits/${visit.id}/move`, { to: "earlier" }],
       ["DELETE", `/visits/${visit.id}`, {}],
@@ -407,7 +417,7 @@ describe("Work on this job here", () => {
     await t.copyAll();
     const { id } = await t.open(5001);
     const res = await t.call("POST", `/jobs/${id}/work-here`);
-    expect(res.body).toMatchObject({ fromBigin: false, status: "Waiting for parts", bigin: { parts: "Ordered" } });
+    expect(res.body).toMatchObject({ fromBigin: false, status: "Waiting for parts" });
     await t.call("POST", `/jobs/${id}/work-here`); // pressing it twice does nothing more
     expect((await t.get(`/jobs/${id}/timeline`)).filter((e: any) => e.kind === "bigin")).toEqual([expect.objectContaining({ by: "Owner", note: "Worked on here from now on. Changes in Bigin no longer reach this job" })]);
 
@@ -415,9 +425,9 @@ describe("Work on this job here", () => {
     const [planned] = await t.visits(5001);
     const moved = await t.call("PATCH", `/visits/${planned.id}`, { technicianId: tumi.id, date: TODAY });
     expect(moved.body).toMatchObject({ technician: { id: tumi.id, name: "Tumi" } });
-    expect((await t.get("/parts/awaiting"))[0]).toMatchObject({ jobNumber: 5001, ordered: true, fromBigin: true });
-    await t.call("POST", `/jobs/${id}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "Seal", quantity: 1 }] });
-    expect((await t.open(5001)).bigin.parts).toBeNull(); // the real order takes its place
+    const part = (await t.get("/parts?status=Ordered")).parts[0];
+    expect(part).toMatchObject({ jobNumber: 5001, description: "Parts from Bigin", fromBigin: false });
+    await t.call("PATCH", `/parts/${part.id}`, { description: "Seal", supplier: "X" });
     await t.call("POST", `/jobs/${id}/transition`, { to: "To check" });
     const before = await work();
     const about = (rows: any[]) => rows.map((table: any[]) => table.filter((r) => [r.id, r.job_id].includes(id)));
@@ -446,6 +456,7 @@ describe("Work on this job here", () => {
     const { id } = await t.open(5001);
     await t.call("POST", `/jobs/${id}/work-here`);
     expect((await t.call("POST", `/jobs/${id}/step`, { step: "approved" })).body.status).toBe("Waiting for parts");
+    expect(await partsOf(t)).toEqual([["Parts from Bigin", "Approved"]]);
   });
 
   it("is for the office, on a job that is there", async () => {

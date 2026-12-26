@@ -1,12 +1,16 @@
 import { isVisitResult, type VisitResult } from "../domain/job-lifecycle";
+import type { PartStatus } from "../domain/part-status";
 import { partText } from "../domain/part-text";
 import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { applyJobEvent, jobNote, text, upper, type Ctx } from "./jobs";
-import { itemsById } from "./ledger";
+import { onItemList } from "./ledger";
 import { photosOf, type Photo } from "./photos";
 import { TECHNICIAN_NAME } from "./sql";
 import { atTheEnd, describeDay } from "./visits";
+
+/** Nothing happened to the part after event `e`. */
+const IS_LAST = "NOT EXISTS (SELECT 1 FROM part_event l WHERE l.part_id = e.part_id AND l.rowid > e.rowid)";
 
 export interface Part {
   /** Empty when the Technician didn't know it. */
@@ -14,9 +18,7 @@ export interface Part {
   description: string;
   quantity: number;
   /** Set when the part was picked from the Zoho Books item list. */
-  itemId?: string | null;
-  /** Ex-VAT ZAR from the item list at close-out. Office only: never sent to Technicians. */
-  unitPrice?: number | null;
+  itemId?: string;
   /** Needed again, because the one that arrived was the wrong part. */
   wrong?: true;
 }
@@ -29,25 +31,21 @@ export interface CloseOut {
   partsNeeded: Part[];
 }
 
-/**
- * What was recorded on each Visit: how it ended, work notes, and parts used and needed.
- * Prices are included only when `withPrices` is set (Office views).
- */
-export async function closeOutsFor(db: BusinessDb, visitIds: string[], { withPrices = false } = {}): Promise<Map<string, CloseOut>> {
+/** What was recorded on each Visit: how it ended, work notes, and the parts that it fitted and needed. */
+export async function closeOutsFor(db: BusinessDb, visitIds: string[]): Promise<Map<string, CloseOut>> {
   const out = new Map<string, CloseOut>(visitIds.map((id) => [id, { result: null, workNotes: null, partsUsed: [], partsNeeded: [] }]));
   if (visitIds.length === 0) return out;
-  type PartRow = { visit_id: string; kind: "used" | "needed"; part_number: string; description: string; quantity: number; item_id: string | null; unit_price: number | null; wrong: number };
+  type PartRow = { visit_id: string; status: "Needed" | "Fitted"; part_number: string; description: string; quantity: number; wrong: number };
   const [notes, parts] = await selectByIds<[{ id: string; result: VisitResult | null; work_notes: string | null }[], PartRow[]]>(
     db,
     visitIds,
     "SELECT id, result, work_notes FROM visit WHERE id IN (:ids) AND business_id = :business",
-    "SELECT visit_id, kind, part_number, description, quantity, item_id, unit_price, wrong_order_id IS NOT NULL AS wrong FROM visit_part WHERE visit_id IN (:ids) AND business_id = :business ORDER BY kind, position, rowid",
+    "SELECT e.visit_id, e.status, e.wrong, p.part_number, p.description, p.quantity FROM part_event e JOIN part p ON p.id = e.part_id WHERE e.visit_id IN (:ids) AND e.business_id = :business ORDER BY e.wrong, e.rowid",
   );
   for (const n of notes) Object.assign(out.get(n.id)!, { result: n.result, workNotes: n.work_notes });
   for (const p of parts) {
     const part: Part = { partNumber: p.part_number, description: p.description, quantity: p.quantity, ...(p.wrong === 1 && { wrong: true as const }) };
-    if (withPrices && p.item_id) Object.assign(part, { itemId: p.item_id, unitPrice: p.unit_price });
-    out.get(p.visit_id)![p.kind === "used" ? "partsUsed" : "partsNeeded"].push(part);
+    out.get(p.visit_id)![p.status === "Fitted" ? "partsUsed" : "partsNeeded"].push(part);
   }
   return out;
 }
@@ -84,10 +82,10 @@ export interface ReportForm {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null };
   result: VisitResult | null;
   workNotes: string | null;
-  /** What this report said is needed. Once a part is `ordered`, the report can't take it back. */
-  partsNeeded: (Part & { ordered: boolean })[];
+  /** What this report said is needed. Once the Office went on with a part, it is `settled`: the report can't take it back. */
+  partsNeeded: (Part & { status: PartStatus; settled: boolean })[];
   /** The parts that had arrived for this Visit. */
-  arrived: { id: string; partNumber: string; description: string; wrong: boolean; ordered: boolean }[];
+  arrived: { id: string; partNumber: string; description: string; wrong: boolean; settled: boolean }[];
   /** Everything on the Job, so that a rating plate from an earlier Visit isn't photographed again. */
   photos: Photo[];
   showsReleaseForm: boolean;
@@ -103,15 +101,15 @@ export async function reportForm(db: BusinessDb, visitId: string, userId: string
       )
       .bind(visitId),
     db
-      .prepare("SELECT part_number, description, quantity, part_order_id IS NOT NULL AS ordered FROM visit_part WHERE visit_id = ? AND kind = 'needed' AND wrong_order_id IS NULL AND business_id = :business ORDER BY position, rowid")
+      .prepare(`SELECT p.part_number, p.description, p.quantity, p.status, NOT ${IS_LAST} AS settled FROM part_event e JOIN part p ON p.id = e.part_id WHERE e.visit_id = ? AND e.status = 'Needed' AND e.wrong = 0 AND e.business_id = :business ORDER BY e.rowid`)
       .bind(visitId),
-    // Without the ones that another Visit fitted, or that another report said were wrong.
+    // What is here now, and what this Visit already said something about.
     db
       .prepare(
-        `SELECT o.id, o.part_number, o.description, w.id IS NOT NULL AS wrong, w.part_order_id IS NOT NULL AS ordered
-         FROM part_order o JOIN visit v ON v.job_id = o.job_id LEFT JOIN visit_part w ON w.wrong_order_id = o.id AND w.visit_id = v.id
-         WHERE v.id = ?1 AND o.arrived_at IS NOT NULL AND o.business_id = :business
-           AND NOT EXISTS (SELECT 1 FROM visit_part p WHERE p.visit_id != ?1 AND (p.wrong_order_id = o.id OR (p.kind = 'used' AND p.part_order_id = o.id))) ORDER BY o.created_at, o.rowid`,
+        `SELECT p.id, p.part_number, p.description, COALESCE(e.wrong, 0) AS wrong, COALESCE(e.wrong = 1 AND NOT ${IS_LAST}, 0) AS settled
+         FROM part p JOIN visit v ON v.job_id = p.job_id LEFT JOIN part_event e ON e.part_id = p.id AND e.visit_id = v.id AND (e.wrong = 1 OR e.status = 'Fitted')
+         WHERE v.id = ? AND (p.status = 'Arrived' OR e.wrong = 1 OR (e.status = 'Fitted' AND EXISTS (SELECT 1 FROM part_event f WHERE f.part_id = p.id AND f.status = 'Arrived'))) AND p.business_id = :business
+         GROUP BY p.id ORDER BY p.rowid`,
       )
       .bind(visitId),
   ]);
@@ -129,8 +127,8 @@ export async function reportForm(db: BusinessDb, visitId: string, userId: string
     appliance: { type: v.appliance_type, brand: v.brand, model: v.model, serialNumber: v.serial_number },
     result: v.result,
     workNotes: v.work_notes,
-    partsNeeded: needed!.results.map((p) => ({ partNumber: p.part_number, description: p.description, quantity: p.quantity, ordered: p.ordered === 1 })),
-    arrived: arrived!.results.map((o) => ({ id: o.id, partNumber: o.part_number, description: o.description, wrong: o.wrong === 1, ordered: o.ordered === 1 })),
+    partsNeeded: needed!.results.map((p) => ({ partNumber: p.part_number, description: p.description, quantity: p.quantity, status: p.status, settled: p.settled === 1 })),
+    arrived: arrived!.results.map((o) => ({ id: o.id, partNumber: o.part_number, description: o.description, wrong: o.wrong === 1, settled: o.settled === 1 })),
     photos: await photosOf(db, v.job_id, userId),
     showsReleaseForm: v.shows_release_form === 1,
   };
@@ -144,13 +142,11 @@ export interface Report {
   model?: string | null;
   serialNumber?: string | null;
   needed: Part[];
-  /** Orders that turned out to be the wrong part. */
+  /** The ids of parts that turned out to be the wrong one. */
   wrong: string[];
-  /** Not asked in the form: a finished Visit fits what had arrived. */
-  used: Part[];
 }
 
-/** `already`: the parts of this report that are ordered by now, and stay on it. */
+/** `already`: the parts of this report that the Office went on with, and that stay on it. */
 export function readReport(body: unknown, already?: Pick<ReportForm, "partsNeeded" | "arrived">): Report {
   const b = (body ?? {}) as Record<string, unknown>;
   const fail = (code: string): never => {
@@ -166,7 +162,7 @@ export function readReport(body: unknown, already?: Pick<ReportForm, "partsNeede
   const forParts = b.result === "Parts needed";
   const needed = forParts ? parseParts(b.partsNeeded) : [];
   const wrong = forParts && Array.isArray(b.wrongParts) ? b.wrongParts.filter((id) => typeof id === "string").slice(0, 50) : [];
-  if (forParts && needed.length + wrong.length === 0 && !already?.partsNeeded.some((p) => p.ordered) && !already?.arrived.some((o) => o.ordered)) fail("parts_required");
+  if (forParts && needed.length + wrong.length === 0 && !already?.partsNeeded.some((p) => p.settled) && !already?.arrived.some((o) => o.settled)) fail("parts_required");
   return {
     result: b.result,
     workNotes,
@@ -174,39 +170,41 @@ export function readReport(body: unknown, already?: Pick<ReportForm, "partsNeede
     ...("serialNumber" in b && { serialNumber: short(b.serialNumber) }),
     needed,
     wrong,
-    used: parseParts(b.partsUsed),
   };
 }
 
 /** Everything of a report that isn't on the Visit itself. It is saved only when the Visit was, in the same batch before it. */
 async function rest(c: Ctx, visit: { id: string; jobId: string }, reportId: string | null, saveId: string, report: Report): Promise<D1PreparedStatement[]> {
   const db = c.var.db;
-  // The ids are worked out from the save, so that the same report twice at the same moment is still there once.
-  const COLUMNS = "INSERT OR IGNORE INTO visit_part (id, business_id, visit_id, kind, position, part_number, description, quantity, item_id, unit_price, part_order_id, wrong_order_id)";
+  const now = c.var.deps.clock.now();
   const saved = "EXISTS (SELECT 1 FROM visit WHERE id = ? AND status = 'Done' AND report_id IS ? AND business_id = :business)";
-  // Parts picked from the item list keep their link and take the item's price; an id that is no longer on the list is saved as a typed-in part.
-  const items = await itemsById(db, c.var.deps.features.itemSearch ? [...report.used, ...report.needed].flatMap((p) => (p.itemId ? [p.itemId] : [])) : []);
-  const typed = (kind: "used" | "needed") => (p: Part, i: number) => {
-    const item = p.itemId ? items.get(p.itemId) : undefined;
-    return db
-      .prepare(`${COLUMNS} SELECT ?, :business, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL WHERE ${saved}`)
-      .bind(`${saveId}-${kind}-${i}`, visit.id, kind, i, p.partNumber, p.description, p.quantity, item ? p.itemId : null, item ? item.rate : null, visit.id, reportId);
-  };
-  /** A line about a part that had arrived, unless another report already said what became of it. */
-  const fromOrder = (kind: "used" | "needed", which: string, ...values: string[]) =>
+  // Parts picked from the item list keep their link; an id that is no longer on the list is saved as a typed-in part.
+  const items = await onItemList(db, c.var.deps.features.itemSearch ? report.needed.flatMap((p) => (p.itemId ? [p.itemId] : [])) : []);
+  // The ids are worked out from the save, so that the same report twice at the same moment is still there once.
+  const listed = report.needed.flatMap((p, i) => {
+    const id = `${saveId}-needed-${i}`;
+    return [
+      db
+        .prepare(`INSERT OR IGNORE INTO part (id, business_id, job_id, status, part_number, description, quantity, item_id) SELECT ?, :business, ?, 'Needed', ?, ?, ?, ? WHERE ${saved}`)
+        .bind(id, visit.jobId, p.partNumber, p.description, p.quantity, p.itemId && items.has(p.itemId) ? p.itemId : null, visit.id, reportId),
+      db.prepare("INSERT OR IGNORE INTO part_event (id, business_id, part_id, at, by_user, status, visit_id) SELECT id, :business, id, ?, ?, 'Needed', ? FROM part WHERE id = ? AND business_id = :business").bind(now, c.var.user.id, visit.id, id),
+    ];
+  });
+  /** What this Visit says about parts that had arrived. One that somebody already said something else about is left alone. */
+  const becomes = (status: "Fitted" | "Needed", which: string, ...values: string[]) => [
     db
       .prepare(
-        `${COLUMNS} SELECT ? || o.id, :business, ?, '${kind}', 100 + ROW_NUMBER() OVER (ORDER BY o.created_at, o.rowid), o.part_number, o.description, o.quantity, NULL, NULL, ${kind === "used" ? "o.id, NULL" : "NULL, o.id"}
-         FROM part_order o WHERE o.job_id = ? AND ${which} AND o.arrived_at IS NOT NULL AND o.business_id = :business
-           AND NOT EXISTS (SELECT 1 FROM visit_part p WHERE p.wrong_order_id = o.id OR (p.kind = 'used' AND p.part_order_id = o.id)) AND ${saved}`,
+        `INSERT OR IGNORE INTO part_event (id, business_id, part_id, at, by_user, status, visit_id, wrong)
+         SELECT ? || part.id, :business, part.id, ?, ?, ?, ?, ? FROM part WHERE part.job_id = ? AND part.status = 'Arrived' AND ${which} AND part.business_id = :business AND ${saved}`,
       )
-      .bind(`${saveId}-${kind}-`, visit.id, visit.jobId, ...values, visit.id, reportId);
+      .bind(`${saveId}-${status}-`, now, c.var.user.id, status, visit.id, status === "Needed" ? 1 : 0, visit.jobId, ...values, visit.id, reportId),
+    db.prepare("UPDATE part SET status = ? WHERE job_id = ? AND status = 'Arrived' AND EXISTS (SELECT 1 FROM part_event e WHERE e.id = ? || part.id) AND business_id = :business").bind(status, visit.jobId, `${saveId}-${status}-`),
+  ];
 
   return [
-    ...report.used.map(typed("used")),
-    ...report.needed.map(typed("needed")),
-    ...report.wrong.map((id) => fromOrder("needed", "o.id = ?", id)),
-    ...(report.result === "Finished" ? [fromOrder("used", "1")] : []),
+    ...listed,
+    ...(report.wrong.length > 0 ? becomes("Needed", "part.id IN (SELECT value FROM json_each(?))", JSON.stringify(report.wrong)) : []),
+    ...(report.result === "Finished" ? becomes("Fitted", "1") : []),
     ...(await onAppliance(c, visit.jobId, report)),
   ];
 }
@@ -322,7 +320,19 @@ export async function fillInReport(c: Ctx, visit: ReportForm, report: Report): P
   return done && moveJob(c, { ...visit, result: report.result, jobMoved: false });
 }
 
-/** The Office changes a report. Parts that were ordered for it stay on it. */
+/** Undoes what a report said about parts, where nobody went on from there, so that the corrected one can say it again. */
+function takeBack(db: BusinessDb, visit: { id: string }, report: Report): D1PreparedStatement[] {
+  // Still wrong is left as it is, with the note that the Office may have added.
+  const undone = `e.visit_id = ? AND ${IS_LAST} AND ((e.status = 'Fitted' AND EXISTS (SELECT 1 FROM part_event a WHERE a.part_id = e.part_id AND a.status = 'Arrived')) OR (e.wrong = 1 AND e.part_id NOT IN (SELECT value FROM json_each(?))))`;
+  const values = [visit.id, JSON.stringify(report.wrong)];
+  return [
+    db.prepare(`DELETE FROM part WHERE business_id = :business AND id IN (SELECT e.part_id FROM part_event e WHERE e.visit_id = ? AND e.status = 'Needed' AND e.wrong = 0 AND ${IS_LAST})`).bind(visit.id),
+    db.prepare(`UPDATE part SET status = 'Arrived' WHERE business_id = :business AND id IN (SELECT e.part_id FROM part_event e WHERE ${undone})`).bind(...values),
+    db.prepare(`DELETE FROM part_event WHERE business_id = :business AND id IN (SELECT e.id FROM part_event e WHERE ${undone})`).bind(...values),
+  ];
+}
+
+/** The Office changes a report. Parts that it went on with stay on it. */
 export async function correctReport(c: Ctx, visit: ReportForm, report: Report): Promise<boolean> {
   const db = c.var.db;
   const v = (await db
@@ -342,14 +352,13 @@ export async function correctReport(c: Ctx, visit: ReportForm, report: Report): 
   changed(
     "Parts needed",
     inWords(visit.partsNeeded, visit.arrived.filter((o) => o.wrong)),
-    inWords([...visit.partsNeeded.filter((p) => p.ordered), ...report.needed], visit.arrived.filter((o) => o.ordered || report.wrong.includes(o.id))),
+    inWords([...visit.partsNeeded.filter((p) => p.settled), ...report.needed], visit.arrived.filter((o) => o.settled || report.wrong.includes(o.id))),
   );
 
   const [update] = await db.batch([
     db.prepare("UPDATE visit SET result = ?, work_notes = ? WHERE id = ? AND status = 'Done' AND business_id = :business").bind(report.result, report.workNotes, visit.id),
     ...(lines.length ? [jobNote(c, visit.jobId, "visit", [`${visit.technicianName}'s report of ${describeDay(visit.date)} was corrected`, ...lines].join("\n"), "changes() > 0")] : []),
-    // What was needed and isn't ordered yet, and what was fitted because the Visit was finished. Both are worked out again.
-    db.prepare("DELETE FROM visit_part WHERE visit_id = ? AND ((kind = 'needed' AND part_order_id IS NULL) OR (kind = 'used' AND part_order_id IS NOT NULL)) AND business_id = :business").bind(visit.id),
+    ...takeBack(db, visit, report),
     ...(await rest(c, visit, v.report_id, crypto.randomUUID(), report)),
   ]);
   if ((update?.meta.changes ?? 0) === 0) return false;

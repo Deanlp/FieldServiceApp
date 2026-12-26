@@ -3,6 +3,8 @@
  * Pure: routes ask `applyEvent` what should happen and save the answer (see `applyJobEvent` in src/worker/jobs.ts).
  */
 
+import type { PartStatus } from "./part-status";
+
 export const JOB_STATUSES = ["To book", "In progress", "To check", "Waiting for approval", "Waiting for parts", "To submit to SMEG", "Closed"] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 
@@ -39,9 +41,12 @@ export type JobEvent =
   | { type: "workshopDone" }
   | { type: "quoteSent" }
   | { type: "approved"; partsToOrder: boolean }
+  | { type: "partsApproved" }
   | { type: "partsOrdered" }
   | { type: "partsArrived" }
   | { type: "partsMissing" }
+  /** The Office took a step with a part back, before it was ordered. */
+  | { type: "partsBack"; to: PartStatus }
   | { type: "checked"; reason?: unknown }
   | { type: "claimed" }
   | { type: "movedByHand"; to: unknown; reason?: unknown };
@@ -112,6 +117,7 @@ export function applyEvent(job: JobState, event: JobEvent): EventResult {
       return status === "To check" || (status === "In progress" && job.inWorkshop) ? to("Waiting for approval", { reason: null }) : refuse;
     case "approved":
       return status === "Waiting for approval" ? to(event.partsToOrder ? "Waiting for parts" : carryOn) : refuse;
+    case "partsApproved":
     case "partsOrdered":
       // Parts ordered while a Visit is still planned don't call it off.
       if (status === "To book" || status === "To check" || status === "Waiting for approval" || (status === "In progress" && job.inWorkshop)) return to("Waiting for parts", { reason: null });
@@ -120,6 +126,9 @@ export function applyEvent(job: JobState, event: JobEvent): EventResult {
       return status === "Waiting for parts" ? to(carryOn) : stay();
     case "partsMissing":
       return status === "To book" || (status === "In progress" && job.inWorkshop) ? to("Waiting for parts") : stay();
+    case "partsBack":
+      if (event.to === "Quoted") return status === "Waiting for parts" ? to("Waiting for approval") : stay();
+      return event.to === "Needed" && (status === "Waiting for approval" || status === "Waiting for parts") ? to("To check") : stay();
     case "checked": {
       if (status !== "To check") return refuse;
       const reason = event.reason ?? job.reason;

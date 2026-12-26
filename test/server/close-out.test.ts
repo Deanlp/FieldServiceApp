@@ -36,12 +36,15 @@ async function setup(features: Partial<Features> = {}) {
   const notes = async () => (await call("GET", `/api/jobs/${job.id}/timeline`)).body.map((e: { by: string; note: string | null }) => `${e.by}: ${e.note}`) as string[];
   /** A part that the Office ordered for the Job, and that is here. */
   const arrived = async (description: string, partNumber = "000111") => {
-    const { orders } = (await call("POST", `/api/jobs/${job.id}/parts-orders`, { supplier: "Demo Supplies", parts: [{ partNumber, description, quantity: 1 }] })).body;
-    await call("PATCH", `/api/parts-orders/${orders[0].id}`, { arrived: true });
-    return orders[0].id as string;
+    const id = await listed(description, partNumber);
+    await move(id, "Needed", "Arrived");
+    return id;
   };
+  const move = (id: string, from: string, to: string) => call("POST", `/api/jobs/${job.id}/parts/move`, { from, to, parts: [id] });
+  /** A part that the Office put on the Job. */
+  const listed = async (description: string, partNumber: string, quantity = 1) => (await call("POST", `/api/jobs/${job.id}/parts`, { partNumber, description, quantity })).body.at(-1).id as string;
   const partsNow = async (cookie = techOne.cookie) => (await call("GET", `/api/my/jobs/${job.id}`, undefined, cookie)).body.parts.map((p: any) => [p.description, p.state]);
-  return { h, owner, call, techOne, techTwo, job, book, closeOut, see, visits, notes, arrived, partsNow };
+  return { h, owner, call, techOne, techTwo, job, book, closeOut, see, visits, notes, arrived, listed, move, partsNow };
 }
 
 const element = { partNumber: "000111", description: "Element" };
@@ -74,13 +77,13 @@ describe("the report of a Visit", () => {
 
     expect((await visits())[0]!.closeOut.partsNeeded).toEqual([{ partNumber: "000222", description: "Oven door glass", quantity: 1 }, { partNumber: "", description: "Hinge", quantity: 1 }]);
     expect((await call("GET", `/api/jobs/${job.id}`)).body).toMatchObject({ partsNeeded: true, next: "Check the report, then quote" });
-    expect((await call("GET", `/api/jobs/${job.id}/parts-orders`)).body.needed.map((p: any) => p.description)).toEqual(["Oven door glass", "Hinge"]);
+    expect((await call("GET", `/api/jobs/${job.id}/parts`)).body.map((p: any) => p.description)).toEqual(["Oven door glass", "Hinge"]);
   });
 
   it("Finished marks the parts that had arrived as fitted, and no others", async () => {
-    const { call, job, book, closeOut, techOne, visits, arrived, partsNow } = await setup();
+    const { book, closeOut, techOne, visits, arrived, listed, move, partsNow } = await setup();
     await arrived("Element");
-    await call("POST", `/api/jobs/${job.id}/parts-orders`, { supplier: "Demo Supplies", parts: [{ partNumber: "000222", description: "Hinge", quantity: 2 }] });
+    await move(await listed("Hinge", "000222", 2), "Needed", "Ordered");
     const visit = await book(techOne.user.id, DAY);
     expect(await partsNow()).toEqual([["Element", "Here"], ["Hinge", "Ordered"]]);
 
@@ -91,31 +94,29 @@ describe("the report of a Visit", () => {
   });
 
   it("a wrong part is needed again, and nobody has to take it along", async () => {
-    const { call, job, book, closeOut, techOne, visits, arrived, partsNow } = await setup();
+    const { call, job, book, closeOut, techOne, visits, arrived, move, partsNow } = await setup();
     const wrong = await arrived("Element");
     await arrived("Seal", "000222");
     const visit = await book(techOne.user.id, DAY);
     expect((await call("GET", `/api/my/visits/${visit.id}`, undefined, techOne.cookie)).body.arrived.map((o: any) => [o.description, o.wrong])).toEqual([["Element", false], ["Seal", false]]);
 
-    // The wrong part is enough: nothing else has to be listed. An order that isn't there any more is left out.
+    // The wrong part is enough: nothing else has to be listed. A part that isn't there any more is left out.
     expect((await closeOut(visit, { result: "Parts needed", wrongParts: [wrong, "gone"] })).status).toBe(200);
 
     expect((await visits())[0]!.closeOut.partsNeeded).toEqual([{ partNumber: "000111", description: "Element", quantity: 1, wrong: true }]);
-    expect(await partsNow()).toEqual([["Element", "Wrong part"], ["Seal", "Here"], ["Element", "To order"]]);
-    const { orders, needed } = (await call("GET", `/api/jobs/${job.id}/parts-orders`)).body;
-    expect(orders.map((o: any) => [o.description, o.wrong])).toEqual([["Element", true], ["Seal", undefined]]);
+    expect(await partsNow()).toEqual([["Element", "To order"], ["Seal", "Here"]]);
+    expect((await call("GET", `/api/jobs/${job.id}/parts`)).body.map((p: any) => [p.description, p.status, p.wrong])).toEqual([["Element", "Needed", 1], ["Seal", "Arrived", 0]]);
 
     // The right one is ordered and arrives: the Job can be booked again, with that one.
-    const again = (await call("POST", `/api/jobs/${job.id}/parts-orders`, { supplier: "Demo Supplies", parts: [{ partNumber: "000112", description: "Element", quantity: 1, visitPartId: needed[0].id }] })).body.orders[0];
+    await call("PATCH", `/api/parts/${wrong}`, { partNumber: "000112" });
+    await move(wrong, "Needed", "Ordered");
     expect((await call("GET", `/api/jobs/${job.id}`)).body).toMatchObject({ status: "Waiting for parts", next: "1 of 2 parts are here", partsIn: false });
-    await call("PATCH", `/api/parts-orders/${again.id}`, { arrived: true });
+    await move(wrong, "Ordered", "Arrived");
     expect((await call("GET", `/api/jobs/${job.id}`)).body).toMatchObject({ status: "To book", partsIn: true });
     const second = await book(techOne.user.id, "2026-11-09");
-    expect((await call("GET", "/api/my/visits?date=2026-11-09", undefined, techOne.cookie)).body[0].takeAlong.map((p: any) => p.partNumber)).toEqual(["000222", "000112"]);
+    expect((await call("GET", "/api/my/visits?date=2026-11-09", undefined, techOne.cookie)).body[0].takeAlong.map((p: any) => p.partNumber)).toEqual(["000112", "000222"]);
     await closeOut(second);
-    expect(await partsNow()).toEqual([["Element", "Wrong part"], ["Seal", "Fitted"], ["Element", "Fitted"]]);
-    // Removing the wrong order later doesn't get in the way.
-    expect((await call("DELETE", `/api/parts-orders/${wrong}`)).status).toBe(200);
+    expect(await partsNow()).toEqual([["Element", "Fitted"], ["Seal", "Fitted"]]);
   });
 
   it("saves the model and serial number on the Job in capitals, and only when they were sent", async () => {
@@ -315,7 +316,7 @@ describe("the Office and a report", () => {
 
     expect(await see()).toEqual(["To check", [], null]);
     expect((await visits())[0]!.closeOut).toMatchObject({ result: "Parts needed", partsUsed: [], partsNeeded: [{ description: "Hinge" }, { description: "Element", wrong: true }] });
-    expect(await partsNow()).toEqual([["Element", "Wrong part"], ["Hinge", "To order"], ["Element", "To order"]]);
+    expect(await partsNow()).toEqual([["Element", "To order"], ["Hinge", "To order"]]);
     expect((await notes()).slice(-2)).toEqual([
       "Owner: TechOne's report of Mon 2 Nov was corrected\nResult: Finished → Parts needed\nReport: Fitted it → It didn't fit\nParts needed: none → 1 × Hinge; Element was the wrong part",
       "Owner: Visit report corrected: parts needed",
@@ -339,12 +340,12 @@ describe("the Office and a report", () => {
   });
 
   it("doesn't move a Job that somebody went on with, and keeps a part that is ordered", async () => {
-    const { call, job, book, closeOut, techOne, see, visits } = await setup();
+    const { call, job, book, closeOut, move, techOne, see, visits } = await setup();
     const visit = await book(techOne.user.id, DAY);
     await closeOut(visit, { result: "Parts needed", partsNeeded: [element, { description: "Hinge" }] });
-    const { needed } = (await call("GET", `/api/jobs/${job.id}/parts-orders`)).body;
-    await call("POST", `/api/jobs/${job.id}/parts-orders`, { supplier: "Demo Supplies", parts: [{ ...element, quantity: 1, visitPartId: needed[0].id }] });
-    expect((await call("GET", `/api/visits/${visit.id}/close-out`)).body.partsNeeded.map((p: any) => [p.description, p.ordered])).toEqual([["Element", true], ["Hinge", false]]);
+    await move((await call("GET", `/api/jobs/${job.id}/parts`)).body[0].id, "Needed", "Ordered");
+    await call("POST", `/api/jobs/${job.id}/transition`, { to: "Waiting for parts" });
+    expect((await call("GET", `/api/visits/${visit.id}/close-out`)).body.partsNeeded.map((p: any) => [p.description, p.settled])).toEqual([["Element", true], ["Hinge", false]]);
 
     expect((await call("PUT", `/api/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Done after all" })).status).toBe(200);
     expect((await see())[0]).toBe("Waiting for parts");

@@ -86,12 +86,10 @@ describe("writing a message", () => {
     const t = await setup();
     await t.finish(await t.book(), { workNotes: "We need a new element.", partsNeeded: [{ partNumber: "1", description: "Element", quantity: 1 }] });
     expect((await t.write()).suggested).toBe("quote");
-    const { needed } = await t.call("GET", `/jobs/${t.job.id}/parts-orders`);
-    await t.call("POST", `/jobs/${t.job.id}/parts-orders`, { supplier: "Demo", expectedDate: "2026-11-09", parts: [{ partNumber: "1", description: "Element", quantity: 1, visitPartId: needed[0].id }] });
+    await t.call("POST", `/jobs/${t.job.id}/parts/move`, { from: "Needed", to: "Ordered", expectedDate: "2026-11-09" });
     const waiting = await t.write();
     expect([waiting.suggested, waiting.people[0].texts["parts-ordered"]]).toEqual(["parts-ordered", expect.stringContaining("around 9 November.")]);
-    const { orders } = await t.call("GET", `/jobs/${t.job.id}/parts-orders`);
-    await t.call("PATCH", `/parts-orders/${orders[0].id}`, { arrived: true });
+    await t.call("POST", `/jobs/${t.job.id}/parts/move`, { from: "Ordered", to: "Arrived" });
     expect((await t.write()).suggested).toBe("parts-arrived");
     t.h.deps.clock.advanceDays(1);
     await t.finish(await t.book(t.tumi.id, "2026-11-03"), { workNotes: "Replaced the element and tested it." });
@@ -190,9 +188,9 @@ describe("a technician", () => {
     const first = await t.book();
     await t.finish(first, { workNotes: "Needs a part", partsNeeded: [{ partNumber: "1", description: "Element", quantity: 1 }] });
     expect(await offered(first)).toBeNull();
+    await t.call("POST", `/jobs/${t.job.id}/parts/move`, { from: "Needed", to: "Arrived" });
     const second = await t.book();
     await t.finish(second, { workNotes: "Fitted it" });
-    await env.DB.prepare("UPDATE visit_part SET kind = 'used'").run();
     expect(await offered(second)).toBe("finished");
   });
 });
@@ -205,7 +203,8 @@ describe("a Job that is still copied from Bigin", () => {
     const planned = await t.book(t.tumi.id, "2026-11-05");
     const { notes } = copiedVisit({ id: "1", ServiceREport: "The element is burnt through.\nOrdered a new one.", Primary_Cause_of_Failure: "Old age", Repair_Status: "Repair NOT Complete" } as any);
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO job_bigin (job_id, business_id, bigin_id, stage, part_status, hash, copied_at) VALUES (?, 'happy-appliances', 'b1', 'Parts Ordered', 'Ordered', '', 0)").bind(t.job.id),
+      env.DB.prepare("INSERT INTO job_bigin (job_id, business_id, bigin_id, stage, hash, copied_at) VALUES (?, 'happy-appliances', 'b1', 'Parts Ordered', '', 0)").bind(t.job.id),
+      env.DB.prepare("INSERT INTO part (id, business_id, job_id, status, part_number, description, quantity) VALUES ('bp', 'happy-appliances', ?, 'Ordered', '', 'Parts from Bigin', 1)").bind(t.job.id),
       env.DB.prepare("UPDATE job SET status = 'Waiting for parts' WHERE id = ?").bind(t.job.id),
       env.DB.prepare("UPDATE visit SET work_notes = ? WHERE id = ?").bind(notes, visit),
       env.DB.prepare("INSERT INTO visit_bigin (visit_id, business_id, bigin_id, technician_name, hash, copied_at) VALUES (?1, 'happy-appliances', ?1, 'Old Hand', '', 0)").bind(visit),

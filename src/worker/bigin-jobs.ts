@@ -201,8 +201,8 @@ function saveJobs(db: BusinessDb, jobs: Record<string, unknown>[], now: number):
   if (jobs.length === 0) return [];
   const notHere = "NOT EXISTS (SELECT 1 FROM job_bigin h WHERE h.job_id = job.id AND h.here_at IS NOT NULL)";
   // The long texts go in once. The rest of the queries get what they need of each job, which is little.
-  const small = json(jobs.map(({ jobId, isNew, eventId, status, reason }) => ({ jobId, isNew, eventId, status, reason })));
-  const links = jobs.map(({ jobId, biginId, stage, partStatus, serviceReport, note, hash }) => ({ jobId, biginId, stage, partStatus, serviceReport, note, hash }));
+  const small = json(jobs.map(({ jobId, isNew, eventId, status, reason, partStatus }) => ({ jobId, isNew, eventId, status, reason, partStatus })));
+  const links = jobs.map(({ jobId, biginId, stage, serviceReport, note, hash }) => ({ jobId, biginId, stage, serviceReport, note, hash }));
   return [
     makeCopier(db, now),
     // Before the status changes, because the history says where the job came from.
@@ -239,13 +239,35 @@ function saveJobs(db: BusinessDb, jobs: Record<string, unknown>[], now: number):
     ...[...inGroups(links)].map((group) =>
       db
         .prepare(
-          `INSERT INTO job_bigin (job_id, business_id, bigin_id, stage, part_status, service_report, note, hash, copied_at)
-           SELECT value->>'jobId', :business, value->>'biginId', value->>'stage', value->>'partStatus', value->>'serviceReport', value->>'note', value->>'hash', ? FROM json_each(?) WHERE true
-           ON CONFLICT (job_id) DO UPDATE SET stage = excluded.stage, part_status = excluded.part_status, service_report = excluded.service_report, note = excluded.note,
+          `INSERT INTO job_bigin (job_id, business_id, bigin_id, stage, service_report, note, hash, copied_at)
+           SELECT value->>'jobId', :business, value->>'biginId', value->>'stage', value->>'serviceReport', value->>'note', value->>'hash', ? FROM json_each(?) WHERE true
+           ON CONFLICT (job_id) DO UPDATE SET stage = excluded.stage, service_report = excluded.service_report, note = excluded.note,
              hash = excluded.hash, copied_at = excluded.copied_at WHERE job_bigin.here_at IS NULL`,
         )
         .bind(now, group),
     ),
+    ...savePart(db, small, now),
+  ];
+}
+
+/** Bigin says only that a job has parts, not which, so that is one part, which follows Bigin until the job is worked on here. */
+function savePart(db: BusinessDb, jobs: string, now: number): D1PreparedStatement[] {
+  const copied = "json_each(?) JOIN job_bigin b ON b.job_id = value->>'jobId' AND b.here_at IS NULL";
+  return [
+    db.prepare(`DELETE FROM part WHERE business_id = :business AND id IN (SELECT 'bigin-' || b.job_id FROM ${copied} WHERE value->>'partStatus' IS NULL)`).bind(jobs),
+    db
+      .prepare(
+        `INSERT INTO part (id, business_id, job_id, status, part_number, description, quantity)
+         SELECT 'bigin-' || b.job_id, :business, b.job_id, value->>'partStatus', '', 'Parts from Bigin', 1 FROM ${copied} WHERE value->>'partStatus' IS NOT NULL
+         ON CONFLICT (id) DO UPDATE SET status = excluded.status`,
+      )
+      .bind(jobs),
+    db
+      .prepare(
+        `INSERT INTO part_event (id, business_id, part_id, at, by_user, status) SELECT p.id || '-' || ?, :business, p.id, ?, ?, p.status FROM ${copied} JOIN part p ON p.id = 'bigin-' || b.job_id
+         WHERE p.business_id = :business AND p.status IS NOT (SELECT status FROM part_event WHERE part_id = p.id ORDER BY rowid DESC LIMIT 1)`,
+      )
+      .bind(now, now, copier(db), jobs),
   ];
 }
 

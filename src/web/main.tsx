@@ -8,7 +8,7 @@ import { ContactForm, ContactView, MergeContact, People } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
 import { NewJob, NewJobFor } from "./NewJob";
 import { MessageView } from "./Message";
-import { WaitingForParts } from "./Parts";
+import { PartsList } from "./Parts";
 import { UnsentPhotos } from "./Photos";
 import { Link, navigate, useAddress } from "./router";
 import { Planner } from "./Schedule";
@@ -38,7 +38,7 @@ const OFFICE: Screens = {
   "/jobs/:job/message": ({ job }) => <MessageView key={job} from={`/jobs/${job}`} />,
   "/jobs/:job/visits/:visit/report": ({ job, visit }) => <OfficeReport key={visit} job={job!} visit={visit!} />,
   "/planner": () => <Planner />,
-  "/parts": () => <WaitingForParts />,
+  "/parts": () => <PartsList />,
   "/to-dos": (_, user) => <TodosView me={user.id} />,
   "/people": () => <People />,
   "/people/new": () => <ContactForm />,

@@ -56,13 +56,12 @@ async function fill(h: Harness, owner: string, word: string) {
   const todo = (await call("POST", "/todos", { what: `${word} errand`, who: tech.id, job: job.id })).id;
   await call("POST", "/my/todos", { what: `${word} own errand` }, techCookie);
   await call("PUT", `/jobs/${job.id}/assigned`, { who: tech.id });
-  const needed = (await call("GET", `/jobs/${job.id}/parts-orders`)).needed as { id: string }[];
-  const { orders } = await call("POST", `/jobs/${job.id}/parts-orders`, {
-    supplier: `${word} Supplier`, parts: [{ partNumber: "000111", description: `${word} seal`, quantity: 1, visitPartId: needed[0]!.id }],
-  });
+  const [part] = (await call("GET", `/jobs/${job.id}/parts`)) as { id: string }[];
+  await call("POST", `/jobs/${job.id}/parts/move`, { from: "Needed", to: "Ordered", parts: [part!.id], supplier: `${word} Supplier` });
+  await call("POST", `/jobs/${job.id}/parts/move`, { from: "Ordered", to: "Arrived" });
   return {
     word, owner, techCookie, jobNumber: job.number as number,
-    ids: { contact: contact.id, partner: partner.id, tech: tech.id, job: job.id, done: done.id, started: started.id, planned: planned.id, photo, openPhoto, todo, order: orders[0].id, needed: needed[1]!.id } as Record<string, string>,
+    ids: { contact: contact.id, partner: partner.id, tech: tech.id, job: job.id, done: done.id, started: started.id, planned: planned.id, photo, openPhoto, todo, part: part!.id } as Record<string, string>,
   };
 }
 
@@ -115,10 +114,12 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "POST /jobs/:id/messages": (id) => ["office", `/jobs/${id.job}/messages`, { kind: "booked", to: "atAddress", text: "Hi" }],
   "GET /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`],
   "POST /jobs/:jobId/visits": (id) => ["office", `/jobs/${id.job}/visits`, { technicianId: id.tech, date: TODAY }],
-  "GET /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`],
-  "POST /jobs/:jobId/parts-orders": (id) => ["office", `/jobs/${id.job}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1 }] }],
-  "PATCH /parts-orders/:id": (id) => ["office", `/parts-orders/${id.order}`, { arrived: true }],
-  "DELETE /parts-orders/:id": (id) => ["office", `/parts-orders/${id.order}`],
+  "GET /jobs/:jobId/parts": (id) => ["office", `/jobs/${id.job}/parts`],
+  "POST /jobs/:jobId/parts": (id) => ["office", `/jobs/${id.job}/parts`, { description: "X" }],
+  "POST /jobs/:jobId/parts/move": (id) => ["office", `/jobs/${id.job}/parts/move`, { from: "Needed", to: "Quoted" }],
+  "PATCH /parts/:id": (id) => ["office", `/parts/${id.part}`, { supplier: "Changed" }],
+  "POST /parts/:id/wrong": (id) => ["office", `/parts/${id.part}/wrong`, { note: "x" }],
+  "DELETE /parts/:id": (id) => ["office", `/parts/${id.part}`],
   "PATCH /visits/:id": (id) => ["office", `/visits/${id.planned}`, { date: "2026-11-05" }],
   "POST /visits/:id/move": (id) => ["office", `/visits/${id.planned}/move`, { to: "earlier" }],
   "DELETE /visits/:id": (id) => ["office", `/visits/${id.planned}`],
@@ -151,7 +152,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
   "GET /contacts": [["office", "/contacts?q=082"], ["office", "/contacts?q=same@home"], ["office", "/contacts?q=Person"]],
   "GET /contacts/list": [["office", "/contacts/list"], ["office", "/contacts/list?kind=organisation"], ["office", "/contacts/list?q=082"], ["office", "/contacts/list?q=Person"]],
   "GET /jobs": [["office", "/jobs"], ["office", "/jobs?open=true"], ["office", "/jobs?status=Waiting%20for%20parts"], ["office", "/jobs?q=082%20123"], ["office", "/jobs?q=Person"], ["office", "/jobs?q=Partner"]],
-  "GET /parts/awaiting": [["office", "/parts/awaiting"]],
+  "GET /parts": [["office", "/parts"], ["office", "/parts?status=Needed"]],
   "GET /schedule": [["office", `/schedule?from=${TODAY}&to=${TODAY}`]],
   "GET /technicians": [["office", "/technicians"]],
   "GET /users": [["office", "/users"]],
@@ -279,7 +280,7 @@ describe("two businesses in one app", () => {
     expect((await h.call("PUT", `/api/jobs/${first.ids.job}/assigned`, { who: second.ids.tech }, first.owner)).body.error).toBe("person_required");
     expect((await h.call("GET", `/api/todos?job=${second.ids.job}`, undefined, first.owner)).body).toEqual({ open: [], done: [] });
     expect(await post(`/jobs/${first.ids.job}/visits`, { technicianId: second.ids.tech, date: TODAY })).toBe("technician_required");
-    expect(await post(`/jobs/${first.ids.job}/parts-orders`, { supplier: "X", parts: [{ partNumber: "1", description: "X", quantity: 1, visitPartId: second.ids.needed }] })).toBe("unknown_needed_part");
+    expect((await h.call("POST", `/api/jobs/${first.ids.job}/parts/move`, { from: "Needed", to: "Quoted", parts: [second.ids.part] }, first.owner)).body.error).toBe("part_moved");
   });
 
   it("take the business from the sign-in, never from what the browser sends", async () => {
@@ -330,7 +331,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "contact_event", "job", "job_assigned", "job_bigin", "job_reader_use", "ledger_item", "part_order", "partner", "photo", "picklist_item", "todo", "visit", "visit_before", "visit_bigin", "visit_part"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "contact_event", "job", "job_assigned", "job_bigin", "job_reader_use", "ledger_item", "part", "part_event", "partner", "photo", "picklist_item", "todo", "visit", "visit_before", "visit_bigin"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
@@ -343,8 +344,11 @@ describe("the database itself", () => {
     await link("UPDATE job SET partner_id = ? WHERE id = ?", second.ids.partner, first.ids.job);
     await link("UPDATE visit SET technician_id = ? WHERE id = ?", second.ids.tech, first.ids.planned);
     await link("UPDATE visit SET job_id = ? WHERE id = ?", second.ids.job, first.ids.planned);
-    await link("UPDATE part_order SET job_id = ? WHERE id = ?", second.ids.job, first.ids.order);
-    await link("UPDATE visit_part SET part_order_id = ? WHERE id = ?", second.ids.order, first.ids.needed);
+    await link("UPDATE part SET job_id = ? WHERE id = ?", second.ids.job, first.ids.part);
+    const partEvent = "INSERT INTO part_event (id, business_id, part_id, at, by_user, status, visit_id) VALUES ('p1', ?, ?, 0, ?, 'Needed', ?)";
+    await link(partEvent, FIRST_BUSINESS, second.ids.part, first.ids.tech, null);
+    await link(partEvent, FIRST_BUSINESS, first.ids.part, second.ids.tech, null);
+    await link(partEvent, FIRST_BUSINESS, first.ids.part, first.ids.tech, second.ids.done);
     const company = "INSERT INTO contact_company (business_id, contact_id, company_id) VALUES (?, ?, ?)";
     await link(company, FIRST_BUSINESS, first.ids.contact, second.ids.contact);
     await link(company, OTHER, first.ids.contact, second.ids.contact);

@@ -169,7 +169,7 @@ describe("the wording of the messages", () => {
     const nandi = { id: "n", name: "Nandi Example", isCompany: false };
     const job: MessageJob = {
       number: 90001, status: "To book", applianceType: "Oven", partner: null, clientPays: true, atAddress: nandi, billing: nandi,
-      planned: [], visited: false, report: null, partsNeeded: false, parts: [], reason: null,
+      planned: [], visited: false, report: null, partsNeeded: false, toOrder: false, parts: [], reason: null,
     };
     const next = async () => clientMessage("received-client", job, await loadSettings(db), DAY);
     expect(await next()).toContain("The assessment fee is [fee].");

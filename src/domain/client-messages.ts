@@ -34,8 +34,10 @@ export interface MessageJob {
   visited: boolean;
   /** What the Technician wrote after the last Visit, in their own words. */
   report: string | null;
-  /** The Technician needs parts that nobody has ordered yet. */
+  /** The Technician needs parts that nobody has quoted yet. */
   partsNeeded: boolean;
+  /** Parts are quoted or approved, and not ordered yet. */
+  toOrder: boolean;
   /** The parts that were ordered. `expected` is null until the supplier gives a date. */
   parts: { arrived: boolean; expected: string | null }[];
   reason: ClosingReason | null;
@@ -124,7 +126,7 @@ export function clientMessage(key: MessageKey, job: MessageJob, settings: Messag
 /** The message that fits where the Job stands, or null when none does, so that nothing untrue is offered. */
 export function suggestedMessage(job: MessageJob, today: string): MessageKey | null {
   const waiting = job.parts.filter((p) => !p.arrived);
-  const allHere = job.parts.length > 0 && waiting.length === 0 && !job.partsNeeded;
+  const allHere = job.parts.length > 0 && waiting.length === 0 && !job.partsNeeded && !job.toOrder;
   /** Closed without a repair, there is nothing to say about what we did. */
   const finished = job.reason === null || job.reason === "Repaired" ? "finished" : null;
   switch (job.status) {

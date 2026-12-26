@@ -1,3 +1,4 @@
+import type { PartStatus } from "./part-status";
 import { line, plain, type BiginRecord } from "./bigin-record";
 import type { ClosingReason, JobStatus } from "./job-lifecycle";
 
@@ -7,7 +8,6 @@ import type { ClosingReason, JobStatus } from "./job-lifecycle";
  * The API may give either, so both are known here.
  */
 
-export type PartStatus = "Needed" | "Quoted" | "Ordered";
 interface Stage {
   /** "Doing" depends on whether a visit is planned: see `doingStatus`. */
   status: JobStatus | "Doing";

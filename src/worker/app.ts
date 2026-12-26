@@ -85,7 +85,7 @@ export function createApp(deps: Deps) {
   app.use("/visits/:id/*", unlessFromBigin("visit"));
   app.use("/my/visits/:id/*", unlessFromBigin("visit"));
   app.use("/my/jobs/:id/*", unlessFromBigin("job"));
-  app.use("/parts-orders/:id", unlessFromBigin("part_order"));
+  app.use("/parts/:id/*", unlessFromBigin("part"));
   app.route("/users", userRoutes());
   app.route("/my", myRoutes());
   app.route("/my", myMessageRoutes());

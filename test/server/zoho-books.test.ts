@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
@@ -227,7 +228,7 @@ describe("the item list", () => {
     expect((await call("GET", "/api/items/status", undefined, techCookie)).status).toBe(403);
   });
 
-  it("prices parts used at close-out for the Office, and keeps prices from the Technician", async () => {
+  it("knows the parts that were picked from it, and gives a part no price", async () => {
     const { call, tech, techCookie } = await withItems();
     const customer = (await call("POST", "/api/contacts", { kind: "person", name: "Nandi Example", phones: ["082 123 4567"] })).body.contact;
     const job = (
@@ -246,9 +247,9 @@ describe("the item list", () => {
       "POST",
       `/api/my/visits/${visit.id}/close-out`,
       {
-        result: "Finished",
-        workNotes: "Replaced thermocouple",
-        partsUsed: [
+        result: "Parts needed",
+        workNotes: "Needs a thermocouple",
+        partsNeeded: [
           { itemId: "i1", partNumber: "818650277", description: "Thermocouple 450mm", quantity: 1 },
           { partNumber: "X-1", description: "Typed-in part", quantity: 2 },
           { itemId: "gone", partNumber: "Z-9", description: "No longer listed", quantity: 1 },
@@ -258,16 +259,9 @@ describe("the item list", () => {
     );
     expect(done.status).toBe(200);
 
-    const office = (await call("GET", `/api/jobs/${job.id}/visits`)).body[0].closeOut.partsUsed;
-    expect(office).toEqual([
-      { itemId: "i1", partNumber: "818650277", description: "Thermocouple 450mm", quantity: 1, unitPrice: 285.5 },
-      { partNumber: "X-1", description: "Typed-in part", quantity: 2 },
-      { partNumber: "Z-9", description: "No longer listed", quantity: 1 },
-    ]);
-
-    const techView = JSON.stringify((await call("GET", `/api/my/visits/${visit.id}`, undefined, techCookie)).body);
-    expect(techView).not.toContain("285.5");
-    expect(techView).not.toMatch(/unitPrice|rate/);
+    const { results } = await env.DB.prepare("SELECT description, item_id FROM part ORDER BY rowid").all();
+    expect(results).toEqual([{ description: "Thermocouple 450mm", item_id: "i1" }, { description: "Typed-in part", item_id: null }, { description: "No longer listed", item_id: null }]);
+    for (const res of [await call("GET", `/api/jobs/${job.id}/parts`), await call("GET", `/api/my/visits/${visit.id}`, undefined, techCookie)]) expect(JSON.stringify(res.body)).not.toMatch(/285.5|rice|rate/);
   });
 });
 

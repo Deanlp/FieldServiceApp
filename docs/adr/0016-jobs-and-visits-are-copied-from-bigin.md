@@ -20,7 +20,7 @@ Agreed on 25 December 2026 (#39). It goes on from ADR 0015: the same check, the 
 - **Contact:** Bigin's one contact is both the billing contact and the contact at the address. Without a person it is the company. The contact's address goes on the job, and is kept up to date while the job is open.
 - **Partner:** Bigin's `Client`, when a partner here has that name. Other names are listed, and no partner is made up.
 - **Type and make:** "Other" when Bigin's word isn't on our list, with Bigin's word in a note on the job. The list got "Electric oven / hob" and "Gas oven / hob", because Bigin doesn't tell an oven from a hob.
-- **Parts:** Bigin's stage says only that there are parts. The job shows one part, "Parts from Bigin", as Needed, Quoted or Ordered, until a real order is saved or the parts list is built (#53).
+- **Parts:** Bigin's stage says only that there are parts. The job shows one part, "Parts from Bigin", as Needed, Quoted or Ordered. Once the job is worked on here it is a part like any other, and the office can give it its real name (ADR 0025).
 - **Visits:** the day without the time (ADR 0007), done once somebody saved a result or a report. The technician's report, the other findings and the result go in the notes.
 - **Who goes:** the user with the same email. Without one, the name from Bigin is kept with the visit and it gets a list of its own in the planner.
 

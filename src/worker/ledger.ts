@@ -55,12 +55,10 @@ export async function refreshItemList(db: BusinessDb, ledger: Ledger, now: numbe
   return itemListStatus(db);
 }
 
-/** Price and canonical details of items, by id, for parts entered from the item list. */
-export async function itemsById(db: BusinessDb, ids: string[]) {
-  const out = new Map<string, { rate: number }>();
-  const [items] = await selectByIds<[{ item_id: string; rate: number }[]]>(db, ids, "SELECT item_id, rate FROM ledger_item WHERE item_id IN (:ids) AND business_id = :business");
-  for (const r of items) out.set(r.item_id, { rate: r.rate });
-  return out;
+/** Which of these ids are on the item list, for a part that was picked from it. */
+export async function onItemList(db: BusinessDb, ids: string[]): Promise<Set<string>> {
+  const [items] = await selectByIds<[{ item_id: string }[]]>(db, ids, "SELECT item_id FROM ledger_item WHERE item_id IN (:ids) AND business_id = :business");
+  return new Set(items.map((r) => r.item_id));
 }
 
 /** Search the item list (both roles; prices only for the Office) and manage it (Office). */
