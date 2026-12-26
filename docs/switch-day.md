@@ -4,6 +4,7 @@ How the business goes from Bigin to this app (#58, ADR 0030). The owner picks th
 
 ## Before a day is picked
 
+- [ ] The test records were cleared before the copy was started: **Settings → Clear the test records**. It works once (ADR 0032).
 - [ ] The copy from Bigin is on, and has run for at least a week without an error (README, "Connect Bigin").
 - [ ] The partners, the assessment fee and the wording of the messages are in **Settings**.
 - [ ] Everybody has a login, with the same email as in Bigin, and has signed in on their own phone.

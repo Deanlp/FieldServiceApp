@@ -195,7 +195,7 @@ const OTHERWISE = [
   "GET /jobs/counts", "GET /jobs/claim.xlsx", "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}", "GET /job-reader", "POST /job-reader/read",
   "GET /bigin-backup", "POST /bigin-backup/:action{count|step|start|stop|retry}", "GET /bigin-backup/lists/:name", "GET /switch", "GET /switch/jobs", "POST /switch/:action{leave-out|go|back|in-bigin}",
   "GET /books-links", "POST /books-links/page", "PUT /books-links/list.xlsx", "GET /books-links/list.xlsx",
-  "GET /old-records", "GET /old-records/list", "PUT /old-records/years", "POST /old-records/:action{list|leave-out|approve|step}",
+  "GET /test-records", "POST /test-records/clear", "GET /old-records", "GET /old-records/list", "PUT /old-records/years", "POST /old-records/:action{list|leave-out|approve|step}",
 ];
 
 describe("two businesses in one app", () => {

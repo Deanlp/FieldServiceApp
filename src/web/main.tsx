@@ -22,6 +22,7 @@ import { StatsView } from "./Stats";
 import { MyDay, MyJobs, TechJob } from "./TechDay";
 import { explain, Loading, Page, Problem, Toast } from "./ui";
 import { Switch, SwitchJobs } from "./Switch";
+import { TestRecords } from "./TestRecords";
 import { TodosView } from "./Todos";
 import { draftsOf, forget } from "./unsent";
 import { throwAway, unsentPhotos } from "./unsent-photos";
@@ -55,6 +56,7 @@ const OFFICE: Screens = {
 const OWNER: Screens = {
   ...OFFICE,
   "/settings": () => <Settings />,
+  "/test-records": () => <TestRecords />,
   "/people/:contact/merge": ({ contact }) => <MergeContact key={contact} id={contact!} />,
   ...(FEATURES.biginCopy && { "/bigin-copy": () => <BiginCopy /> }),
   ...(FEATURES.biginBackup && { "/bigin-backup": () => <BiginBackup /> }),

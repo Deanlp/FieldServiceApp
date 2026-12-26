@@ -36,11 +36,11 @@ const FROM_BIGIN = `
     SELECT job.id || value, 'happy-appliances', job.id, 'copy', date('now', '+2 hours', value), '', 0, iif(value = '+0 days', 'Planned', 'Done'), iif(value = '+0 days', NULL, 'Tested the element.' || char(10) || 'Result in Bigin: Assessed - Parts needed'), 0, 'copy' FROM job, json_each('["-6 days", "+0 days"]');
   INSERT INTO visit_bigin (visit_id, business_id, bigin_id, technician_name, hash, copied_at) SELECT id, 'happy-appliances', id, 'Old Hand', '', 0 FROM visit;`;
 
-/** Runs the built app with a database of its own, and a browser. Emails are printed instead of sent. */
-export async function startApp(): Promise<App> {
+/** Runs the built app with a database of its own, and a browser. Emails are printed instead of sent. With `bigin: false` nothing came from Bigin yet. */
+export async function startApp({ bigin = true } = {}): Promise<App> {
   const state = mkdtempSync(join(tmpdir(), "app-"));
   const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
-  for (const args of [["migrations", "apply", "DB"], ["execute", "DB", "--command", FROM_BIGIN]]) {
+  for (const args of [["migrations", "apply", "DB"], ...(bigin ? [["execute", "DB", "--command", FROM_BIGIN]] : [])]) {
     const done = spawnSync("npx", ["wrangler", "d1", ...args, "--local", "--persist-to", state], { env, encoding: "utf8" });
     if (done.status !== 0) throw new Error(done.stdout + done.stderr);
   }

@@ -24,6 +24,7 @@ import { jobPhotoRoutes, myPhotoRoutes, photoRoutes } from "./photos";
 import { mySeenBeforeRoutes, seenBeforeRoutes } from "./seen-before";
 import { onePersonRoutes } from "./one-person";
 import { oldRecordRoutes } from "./old-records";
+import { testRecordRoutes } from "./test-records";
 import { setSecurityHeaders } from "./security-headers";
 import { statsRoutes } from "./stats";
 import { partnerRoutes, settingsRoutes } from "./settings";
@@ -111,6 +112,7 @@ export function createApp(deps: Deps) {
   app.route("/contacts", contactRoutes());
   app.route("/contacts", onePersonRoutes());
   app.route("/old-records", oldRecordRoutes());
+  app.route("/test-records", testRecordRoutes());
   app.route("/todos", todoRoutes());
   app.route("/staff", staffRoutes());
   app.route("/bigin-copy", biginCopyRoutes());
