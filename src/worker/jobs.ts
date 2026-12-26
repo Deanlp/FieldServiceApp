@@ -33,6 +33,8 @@ export interface Job {
   /** Null when the Job came direct. */
   partner: { id: string; name: string; showsReleaseForm: boolean; joinsSmegClaim: boolean } | null;
   serviceAddress: { line: string; suburb: string };
+  /** Who looks after it, also without a Visit. */
+  assignedTo: { id: string; name: string } | null;
   /** What the Technician needs to get in. Gone for good when the Job closes. */
   gateCode: string | null;
   /** No longer asked on screen. */
@@ -108,6 +110,7 @@ const VISIT_PLANNED = "EXISTS (SELECT 1 FROM visit WHERE job_id = j.id AND statu
 
 const JOB_SELECT = `
   SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name, pt.shows_release_form, pt.joins_smeg_claim,
+    ja.user_id AS assigned_id, au.name AS assigned_name,
     ${PHONE_OF("j.customer_id")} AS customer_phone, ${COMPANY_OF("j.customer_id")} AS customer_company, ${PHONE_OF("j.payer_id")} AS payer_phone, ${COMPANY_OF("j.payer_id")} AS payer_company,
     bi.stage AS bigin_stage, bi.service_report, bi.note AS bigin_note, bi.part_status, (bi.job_id IS NOT NULL AND bi.here_at IS NULL) AS from_bigin,
     ${PARTS_NEEDED} AS parts_needed,
@@ -124,6 +127,8 @@ const JOB_SELECT = `
   JOIN contact cu ON cu.id = j.customer_id
   JOIN contact pa ON pa.id = j.payer_id
   LEFT JOIN partner pt ON pt.id = j.partner_id
+  LEFT JOIN job_assigned ja ON ja.job_id = j.id
+  LEFT JOIN app_user au ON au.id = ja.user_id
   LEFT JOIN job_bigin bi ON bi.job_id = j.id`;
 
 /** The columns that `toState` reads. */
@@ -135,7 +140,7 @@ const toState = (r: StateRow): JobState => ({
 
 type JobRow = Record<string, unknown> & StateRow & {
   id: string; number: number; customer_id: string; customer_name: string; payer_id: string; payer_name: string;
-  partner_id: string | null; partner_name: string | null; shows_release_form: number | null; service_line: string; service_suburb: string; lead_channel: LeadChannel | null;
+  assigned_id: string | null; assigned_name: string | null; partner_id: string | null; partner_name: string | null; shows_release_form: number | null; service_line: string; service_suburb: string; lead_channel: LeadChannel | null;
   partner_reference: string | null; payer_reference: string | null; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
   customer_phone: string | null; customer_company: string | null; payer_phone: string | null; payer_company: string | null; gate_code: string | null; look_at: string | null;
@@ -151,6 +156,7 @@ const toJob = (r: JobRow, today: string): Job => ({
   payer: { id: r.payer_id, name: r.payer_name, phone: r.payer_phone, company: r.payer_company },
   partner: r.partner_id ? { id: r.partner_id, name: r.partner_name ?? "", showsReleaseForm: r.shows_release_form === 1, joinsSmegClaim: r.joins_smeg_claim === 1 } : null,
   serviceAddress: { line: r.service_line, suburb: r.service_suburb },
+  assignedTo: r.assigned_id ? { id: r.assigned_id, name: r.assigned_name ?? "" } : null,
   gateCode: r.gate_code,
   leadChannel: r.lead_channel,
   partnerReference: r.partner_reference,

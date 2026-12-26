@@ -18,6 +18,7 @@ let contact: { id: string };
 let visit: { id: string };
 let paid: { id: string; number: number };
 let fee: { number: number };
+let errand: { id: string; number: number };
 
 beforeAll(async () => {
   app = await startApp();
@@ -45,6 +46,13 @@ beforeAll(async () => {
   const { orders } = await send(office, "POST", `/jobs/${paid.id}/parts-orders`, { supplier: "Demo Supplies", parts: [{ partNumber: "DEMO-1102", description: "Door seal", quantity: 1 }] });
   await send(office, "PATCH", `/parts-orders/${orders[0].id}`, { arrived: true });
   await send(office, "POST", `/jobs/${ordered.id}/parts-orders`, { supplier: "Demo Supplies", orderDate: "2026-01-05", expectedDate: "2026-01-09", parts: [{ partNumber: "DEMO-1101", description: "Bearing kit", quantity: 1 }] });
+  // To-dos for two people, and a job that is only assigned.
+  errand = await job({ reportedFault: "The knob is loose" });
+  await send(office, "PUT", `/jobs/${errand.id}/assigned`, { who: tech.id });
+  const me = await send(office, "GET", "/me");
+  await send(office, "POST", "/todos", { what: "Fetch the bearing kit at the counter of Demo Supplies, and ask them for the long screws that were left out last time", who: tech.id, due: "2026-01-05", job: ordered.id });
+  await send(office, "POST", "/todos", { what: "Hand in the van's papers", who: tech.id });
+  await send(office, "POST", "/todos", { what: "Phone the agent about the keys", who: me.id, due: TODAY, job: paid.id });
   await send(office, "POST", `/jobs/${done.id}/transition`, { to: "Closed", reason: "Repaired" });
 
   technician = await signIn(app, "tumi@example.co.za", { viewport: PHONE });
@@ -91,6 +99,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["the planner", () => "/planner", () => "Planner", "Tumi Technician, today"],
     ["the planner on another day", () => "/planner?day=2027-02-10", () => "Planner", "Nothing planned."],
     ["Parts", () => "/parts", () => "Parts", "Overdue"],
+    ["To-dos", () => "/to-dos", () => "To-dos", "Phone the agent about the keys"],
     ["People", () => "/people", () => "People", "Find a contact"],
     ["a contact", () => `/people/${contact.id}`, () => "Nandi Example", "Milkwood"],
     ["a contact from Bigin", () => "/people/copied", () => "Peter Sample", "Change this in Bigin"],
@@ -188,7 +197,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.getByText("No jobs match. Try another word.").waitFor();
     await office.getByLabel("Search").fill("nandi milkwood");
     await office.getByText("Waiting for the assessment fee").waitFor();
-    expect(await office.locator(".list .item").count()).toBe(4); // the fifth is closed
+    expect(await office.locator(".list .item").count()).toBe(5); // the sixth is closed
     expect(at(office)).toBe("/jobs");
     await office.reload(); // and it is still there
     await office.getByText("Waiting for the assessment fee").waitFor();
@@ -864,6 +873,109 @@ describe("finding the way", { timeout: 60_000 }, () => {
       await office.goto("/jobs/AR501");
       await office.locator(".slot").getByText("None yet").waitFor();
       expect(await office.locator("input[type=file]").count()).toBe(0);
+    });
+  });
+
+  describe("to-dos and assigned jobs", () => {
+    const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/todos-${name}.png`, fullPage: true }); };
+    const mine = () => technician.locator("section", { has: technician.getByRole("heading", { name: "Assigned to me" }) });
+
+    it("a technician ticks one off, takes it back, and adds one for themselves", async () => {
+      await technician.setViewportSize(PHONE);
+      await technician.goto("/my-day");
+      await mine().getByText("Overdue since").waitFor();
+      const tick = mine().getByRole("checkbox", { name: "Hand in the van's papers" });
+      await tick.click();
+      await mine().getByText("Done", { exact: true }).waitFor();
+      await tick.click();
+      await mine().getByText("Done", { exact: true }).waitFor({ state: "detached" });
+      await tick.click();
+      await mine().getByText("Done", { exact: true }).waitFor();
+      await technician.getByRole("button", { name: "Add one for myself" }).click();
+      expect(await flaws(technician)).toEqual([]);
+      await technician.getByLabel("What do you have to do?").fill("Buy cable ties");
+      await technician.getByRole("button", { name: "Save", exact: true }).click();
+      await mine().getByRole("checkbox", { name: "Buy cable ties" }).waitFor();
+      expect(await flaws(technician)).toEqual([]);
+      await shot(technician, "my-day");
+    });
+
+    it("opens the job of a to-do until it is ticked off, and an assigned job without a visit", async () => {
+      const link = mine().getByRole("link", { name: /^AR/ });
+      const address = (await link.getAttribute("href"))!;
+      await link.click();
+      await expect.poll(() => at(technician)).toBe(address);
+      await technician.getByText("Leaks at the front").waitFor();
+      await technician.goto("/my-jobs");
+      await technician.getByText("Assigned to you", { exact: true }).waitFor();
+      await technician.getByText("You have a to-do on this job").waitFor();
+      expect(await flaws(technician)).toEqual([]);
+      await shot(technician, "my-jobs");
+      await technician.goto("/my-day");
+      await mine().getByRole("checkbox", { name: /^Fetch the bearing kit/ }).click();
+      await link.waitFor({ state: "detached" });
+      await technician.goto(address);
+      await technician.getByText("It isn't there, or it isn't one of yours.").waitFor();
+    });
+
+    it("the office adds, changes, ticks off and deletes", async () => {
+      await office.setViewportSize(PHONE);
+      await office.goto("/to-dos");
+      await office.getByRole("button", { name: "New to-do" }).click();
+      await office.getByLabel("What has to be done?").fill("Order gloves");
+      await office.getByRole("combobox", { name: "Who", exact: true }).selectOption({ label: "Themba Technician" });
+      await office.getByLabel("Job number, if it's about a job").fill("AR999999");
+      expect(await flaws(office)).toEqual([]);
+      await shot(office, "form");
+      await office.getByRole("button", { name: "Save", exact: true }).click();
+      await office.getByText("There is no job with that number.").waitFor();
+      await office.getByLabel("Job number, if it's about a job").fill(`ar${paid.number}`);
+      await office.getByRole("button", { name: "Save", exact: true }).click();
+      const themba = office.getByRole("region", { name: "Themba Technician" });
+      await themba.getByRole("link", { name: `AR${paid.number}` }).waitFor();
+      await themba.getByRole("button", { name: "Change: Order gloves" }).click();
+      await office.getByLabel("What has to be done?").fill("Order long gloves");
+      await office.getByRole("button", { name: "Save", exact: true }).click();
+      await themba.getByRole("checkbox", { name: "Order long gloves" }).click();
+      await themba.waitFor({ state: "detached" });
+      await office.locator("summary", { hasText: "Ticked off" }).click();
+      await office.getByText(/^For Themba Technician, ticked off by Olive Owner/).waitFor();
+      expect(await flaws(office)).toEqual([]);
+      await shot(office, "ticked-off");
+      await office.getByRole("button", { name: "Open again: Order long gloves" }).click();
+      await themba.getByRole("button", { name: "Change: Order long gloves" }).click();
+      office.once("dialog", (d) => d.accept());
+      await office.getByRole("button", { name: "Delete it" }).click();
+      await themba.waitFor({ state: "detached" });
+    });
+
+    it("the office does the same from the job, and says who looks after it", async () => {
+      for (const viewport of [COMPUTER, PHONE]) {
+        await office.setViewportSize(viewport);
+        await office.goto(`/jobs/AR${errand.number}`);
+        await expect.poll(() => office.getByLabel("Assigned to").locator("option:checked").textContent()).toBe("Tumi Technician");
+        await office.getByText("Nothing to do for this job.").waitFor();
+        await office.waitForLoadState("networkidle");
+        expect(await flaws(office)).toEqual([]);
+        await shot(office, `job-${viewport.width}`);
+      }
+      await office.getByRole("button", { name: "Add a to-do" }).click();
+      await office.getByLabel("What has to be done?").fill("Find a matching knob");
+      await office.getByRole("combobox", { name: "Who", exact: true }).selectOption({ label: "Themba Technician" });
+      expect(await flaws(office)).toEqual([]);
+      await office.getByRole("button", { name: "Save", exact: true }).click();
+      await office.getByText("For Themba Technician").waitFor();
+      await office.getByLabel("Assigned to").selectOption({ label: "Themba Technician" });
+      await office.getByText("Saved", { exact: true }).waitFor();
+      await office.getByText("History", { exact: true }).click();
+      await office.getByText("Assigned to: Tumi Technician → Themba Technician").waitFor();
+      await technician.goto(`/jobs/AR${errand.number}`);
+      await technician.getByText("It isn't there, or it isn't one of yours.").waitFor();
+
+      // A copied job can have a to-do, but nobody can be assigned to it.
+      await office.goto("/jobs/AR501");
+      await office.getByRole("button", { name: "Add a to-do" }).waitFor();
+      expect(await office.getByRole("combobox", { name: "Assigned to" }).count()).toBe(0);
     });
   });
 

@@ -17,6 +17,7 @@ import { SignIn } from "./SignIn";
 import { StatsView } from "./Stats";
 import { MyDay, MyJobs, TechJob } from "./TechDay";
 import { explain, Loading, Page, Problem, Toast } from "./ui";
+import { TodosView } from "./Todos";
 import { draftsOf, forget } from "./unsent";
 import { throwAway, unsentPhotos } from "./unsent-photos";
 import { Users } from "./Users";
@@ -37,6 +38,7 @@ const OFFICE: Screens = {
   "/jobs/:job/visits/:visit/report": ({ job, visit }) => <OfficeReport key={visit} job={job!} visit={visit!} />,
   "/planner": () => <Planner />,
   "/parts": () => <WaitingForParts />,
+  "/to-dos": (_, user) => <TodosView me={user.id} />,
   "/people": () => <ContactSearch />,
   "/people/new": () => <ContactForm />,
   "/people/:contact": ({ contact }) => <ContactView key={contact} id={contact!} />,
@@ -63,6 +65,7 @@ const ICONS = {
   jobs: <path d="M5 6h14M5 12h14M5 18h9" />,
   planner: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" /></>,
   parts: <><circle cx="12" cy="12" r="3" /><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18" /></>,
+  todos: <path d="M4 7l1.5 1.5L8 6M4 13l1.5 1.5L8 12M4 19l1.5 1.5L8 18M12 7h8M12 13h8M12 19h8" />,
   people: <><circle cx="9" cy="8" r="3.5" /><path d="M3 20c0-4 3-6 6-6s6 2 6 6M16 5a3.5 3.5 0 010 6M18 14c2 .8 3 3 3 6" /></>,
   day: <><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></>,
 };
@@ -71,6 +74,7 @@ const OFFICE_TABS: Tab[] = [
   { to: "/jobs", label: "Jobs", icon: "jobs" },
   { to: "/planner", label: "Planner", icon: "planner" },
   { to: "/parts", label: "Parts", icon: "parts" },
+  { to: "/to-dos", label: "To-dos", icon: "todos" },
   { to: "/people", label: "People", icon: "people" },
 ];
 const TECHNICIAN_TABS: Tab[] = [

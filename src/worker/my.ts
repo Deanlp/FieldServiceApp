@@ -8,7 +8,7 @@ import { partsForTechnician } from "./parts";
 import { photosOf } from "./photos";
 import { InvalidKm, parseKm } from "./travel";
 import { describeDay } from "./visits";
-import { TECHNICIAN_NAME } from "./sql";
+import { HAS_TODO, IS_ASSIGNED, MAY_OPEN, TECHNICIAN_NAME } from "./sql";
 
 async function ownVisit(db: BusinessDb, visitId: string, userId: string) {
   return db
@@ -32,25 +32,26 @@ async function phonesOf(db: BusinessDb, contactIds: string[]) {
 const FROM_BIGIN = "EXISTS (SELECT 1 FROM job_bigin WHERE job_id = j.id AND here_at IS NULL) AS from_bigin";
 
 /**
- * Someone's own work, whatever their role: only the Jobs they have a Visit on, and only what is needed on site (#46).
+ * Someone's own work, whatever their role: only the Jobs they may open (`MAY_OPEN`), and only what is needed on site (#46).
  * They see the partner's name, because of the release form, and the billing contact's name and number, because "Job finished" can go to
  * them. Prices, the fee, partner and order numbers, suppliers and email addresses are never selected here (POPIA: need-to-know).
  */
 export function myRoutes() {
   const r = new Hono<AppContext>();
 
-  /** The Jobs they have a Visit on, newest first, each with the last of those Visits. */
+  /** The Jobs they may open: those that are only assigned to them first, and then by the last of their Visits. */
   r.get("/jobs", async (c) => {
     const { results } = await c.var.db
       .prepare(
-        `SELECT j.number, j.status, j.appliance_type, j.brand, j.service_suburb, cu.name AS customer_name, pt.name AS partner, v.date
-         FROM visit v JOIN job j ON j.id = v.job_id JOIN contact cu ON cu.id = j.customer_id LEFT JOIN partner pt ON pt.id = j.partner_id
-         WHERE v.technician_id = ?1 AND v.business_id = :business
-           AND v.id = (SELECT o.id FROM visit o WHERE o.job_id = v.job_id AND o.technician_id = ?1 ORDER BY o.date DESC, o.position DESC, o.id LIMIT 1)
-         ORDER BY v.date DESC, v.position DESC LIMIT 200`,
+        `SELECT j.number, j.status, j.appliance_type, j.brand, j.service_suburb, cu.name AS customer_name, pt.name AS partner,
+           ${IS_ASSIGNED("j.id", "?1")} AS assigned, ${HAS_TODO("j.id", "?1")} AS has_todo, (SELECT MAX(date) FROM visit WHERE job_id = j.id AND technician_id = ?1) AS last_visit
+         FROM job j JOIN contact cu ON cu.id = j.customer_id LEFT JOIN partner pt ON pt.id = j.partner_id
+         WHERE j.business_id = :business AND j.id IN (SELECT job_id FROM visit WHERE technician_id = ?1 UNION SELECT job_id FROM job_assigned WHERE user_id = ?1 UNION SELECT job_id FROM todo WHERE for_user = ?1 AND done_at IS NULL)
+           AND ${MAY_OPEN("j.id", "?1")}
+         ORDER BY last_visit IS NOT NULL, last_visit DESC, j.number DESC LIMIT 200`,
       )
       .bind(c.var.user.id)
-      .all<{ number: number; status: string; appliance_type: string; brand: string | null; service_suburb: string; customer_name: string; partner: string | null; date: string }>();
+      .all<{ number: number; status: string; appliance_type: string; brand: string | null; service_suburb: string; customer_name: string; partner: string | null; assigned: number; has_todo: number; last_visit: string | null }>();
     return c.json(
       results.map((j) => ({
         number: j.number,
@@ -59,7 +60,9 @@ export function myRoutes() {
         suburb: j.service_suburb,
         customerName: j.customer_name,
         partner: j.partner,
-        lastVisit: j.date,
+        assigned: j.assigned === 1,
+        hasTodo: j.has_todo === 1,
+        lastVisit: j.last_visit,
       })),
     );
   });
@@ -74,7 +77,7 @@ export function myRoutes() {
         `SELECT j.id, j.number, j.status, j.service_line, j.service_suburb, j.appliance_type, j.brand, j.model, j.serial_number, j.purchase_date, j.reported_fault,
            j.fault_category, iif(j.status = 'Closed', NULL, j.gate_code) AS gate_code, j.customer_id, cu.name AS customer_name, j.payer_id, pa.name AS payer_name, pt.name AS partner, pt.shows_release_form, ${FROM_BIGIN}
          FROM job j JOIN contact cu ON cu.id = j.customer_id JOIN contact pa ON pa.id = j.payer_id LEFT JOIN partner pt ON pt.id = j.partner_id
-         WHERE j.id = ? AND j.business_id = :business AND EXISTS (SELECT 1 FROM visit WHERE job_id = j.id AND technician_id = ?)`,
+         WHERE j.id = ?1 AND j.business_id = :business AND ${MAY_OPEN("j.id", "?2")}`,
       )
       .bind(id, me)
       .first<Record<string, any>>();

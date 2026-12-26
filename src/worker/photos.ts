@@ -4,6 +4,7 @@ import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { jobNote, type Ctx } from "./jobs";
+import { MAY_OPEN } from "./sql";
 
 const MAX_PHOTO_BYTES = 6 * 1024 * 1024;
 /** Far more than a Job needs. It stops a phone that goes wrong from filling the storage. */
@@ -141,18 +142,19 @@ export function jobPhotoRoutes() {
   return r;
 }
 
-/** A Technician's, under /my/jobs/:id/photos: on the Jobs they have a Visit on. */
+/** A Technician's, under /my/jobs/:id/photos: on the Jobs they may open. */
 export function myPhotoRoutes() {
   const r = new Hono<AppContext>();
 
-  /** They may have been there with a Visit that the Office moved or took off since, so a photo that comes late still counts (as in ADR 0019). */
+  /** They may have been there with a Visit that the Office moved or took off since, or the Job may be closed by now, so a photo that comes late still counts (as in ADR 0019). */
   r.put("/jobs/:id/photos/:photo", async (c) => {
     const job = c.req.param("id");
     const visit = c.req.query("visit") ?? null;
     const theirs = await c.var.db
       .prepare(
         `SELECT (SELECT id FROM visit WHERE id = ?3 AND job_id = ?1 AND technician_id = ?2 AND business_id = :business) AS visit
-         WHERE EXISTS (SELECT 1 FROM visit WHERE job_id = ?1 AND technician_id = ?2 AND business_id = :business)
+         WHERE EXISTS (SELECT 1 FROM job WHERE id = ?1 AND business_id = :business AND ${MAY_OPEN("job.id", "?2")})
+            OR EXISTS (SELECT 1 FROM job_assigned WHERE job_id = ?1 AND user_id = ?2 AND business_id = :business)
             OR EXISTS (SELECT 1 FROM visit_before WHERE job_id = ?1 AND technician_id = ?2 AND business_id = :business)`,
       )
       .bind(job, c.var.user.id, visit)
@@ -177,7 +179,7 @@ export function photoRoutes() {
     if (!photo) return c.json({ error: "not_found" }, 404);
 
     if (user.role === "technician") {
-      const onJob = await c.var.db.prepare("SELECT 1 FROM visit WHERE job_id = ? AND technician_id = ? AND business_id = :business LIMIT 1").bind(photo.job_id, user.id).first();
+      const onJob = await c.var.db.prepare(`SELECT 1 FROM job WHERE id = ?1 AND business_id = :business AND ${MAY_OPEN("job.id", "?2")}`).bind(photo.job_id, user.id).first();
       if (!onJob) return c.json({ error: "not_found" }, 404);
     }
 

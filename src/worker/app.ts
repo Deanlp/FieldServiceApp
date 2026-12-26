@@ -17,6 +17,7 @@ import { jobPhotoRoutes, myPhotoRoutes, photoRoutes } from "./photos";
 import { setSecurityHeaders } from "./security-headers";
 import { statsRoutes } from "./stats";
 import { partnerRoutes, settingsRoutes } from "./settings";
+import { jobAssignedRoutes, myTodoRoutes, staffRoutes, todoRoutes } from "./todos";
 import { baseAddressRoutes } from "./travel";
 import { userRoutes } from "./users";
 import { jobVisitRoutes, visitRoutes } from "./visits";
@@ -86,11 +87,14 @@ export function createApp(deps: Deps) {
   app.route("/my", myRoutes());
   app.route("/my", myMessageRoutes());
   app.route("/my", myPhotoRoutes());
+  app.route("/my", myTodoRoutes());
   // Before the routers mounted at "/", whose Office-only guards would otherwise catch /items.
   app.route("/items", itemRoutes());
   app.route("/photos", photoRoutes());
   app.route("/stats", statsRoutes());
   app.route("/contacts", contactRoutes());
+  app.route("/todos", todoRoutes());
+  app.route("/staff", staffRoutes());
   app.route("/bigin-copy", biginCopyRoutes());
   app.route("/partners", partnerRoutes());
   app.route("/settings/base-address", baseAddressRoutes());
@@ -101,6 +105,7 @@ export function createApp(deps: Deps) {
   app.route("/jobs", jobPartRoutes());
   app.route("/jobs", jobMessageRoutes());
   app.route("/jobs", jobPhotoRoutes());
+  app.route("/jobs", jobAssignedRoutes());
   app.route("/jobs", jobRoutes());
   app.route("/", visitRoutes());
   app.route("/", partRoutes());
