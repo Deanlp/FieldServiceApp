@@ -84,7 +84,7 @@ npx wrangler d1 time-travel restore DB --timestamp "2027-01-15T09:30:00+02:00"
 
 Then deploy the version of the app that belongs to that moment if there was a database change in between.
 
-Tried on 25 December 2026 with made-up records, on a copy on a development computer: a saved copy was put into an empty database after the first one was damaged on purpose, and every table and record came back the same. Time Travel itself only works at Cloudflare, and hasn't been tried yet.
+Tried on 25 December 2026 with made-up records, on a copy on a development computer: a saved copy was put into an empty database after the first one was damaged on purpose, and every table and record came back the same. Time Travel itself only works at Cloudflare, and hasn't been tried yet. `docs/restore-trial.md` has the steps to try it on a spare database.
 
 ## For the owner to confirm
 
