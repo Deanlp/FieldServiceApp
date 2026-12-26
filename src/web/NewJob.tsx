@@ -7,6 +7,7 @@ import { asChosen, ContactPicker, ERRORS, FeeSelect, feeFields, inOneLine, Pickl
 import type { Job } from "./Jobs";
 import { navigate, useAddress } from "./router";
 import { FromMessage, NamedInMessage, ReadMessage, type Named, type ReadNote } from "./ReadMessage";
+import { SeenBeforeTyped } from "./SeenBefore";
 import { ErrorText, explain, Page, PrivateNumberNote, say, StatusPill, useLoad } from "./ui";
 
 /** What a new job starts with: nothing, a contact, or the people and the address of another job. */
@@ -260,6 +261,7 @@ function NewJobForm({ start, sub, back }: { start: Start; sub?: string; back: { 
           <label>Model{mark("model", now.model)}<input value={now.model} maxLength={100} onChange={(e) => set({ model: e.target.value.toUpperCase() })} /></label>
           <label>Serial number{mark("serialNumber", now.serialNumber)}<input value={now.serialNumber} maxLength={100} onChange={(e) => set({ serialNumber: e.target.value.toUpperCase() })} /></label>
         </div>
+        <SeenBeforeTyped serial={now.serialNumber} />
         <label>
           Problem{mark("reportedFault", now.reportedFault)}
           <textarea required rows={3} maxLength={5000} value={now.reportedFault} onChange={(e) => set({ reportedFault: e.target.value })} />

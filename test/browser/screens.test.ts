@@ -1361,6 +1361,68 @@ describe("finding the way", { timeout: 60_000 }, () => {
     });
   });
 
+  describe("an appliance that was here before", () => {
+    let earlier: { id: string; number: number };
+    let again: { id: string; number: number };
+    let its: { id: string };
+    beforeAll(async () => {
+      const add = (name: string, phone: string) => send(office, "POST", "/contacts", { kind: "person", name, phones: [phone], email: null, addresses: [{ line: "9 Tidal Road", suburb: "Seaview" }] }).then((r) => r.contact);
+      const [before, now] = [await add("Olga Earlier", "084 555 0133"), await add("Neo Newer", "084 555 0144")];
+      const job = (customer: { id: string }, serialNumber: string, reportedFault: string) =>
+        send(office, "POST", "/jobs", { customerId: customer.id, payerId: customer.id, serviceAddress: { line: "9 Tidal Road", suburb: "Seaview" }, feeBeforeVisit: false, warranty: false, appliance: { type: "Oven", brand: "SMEG", model: "OV-DEMO90", serialNumber }, reportedFault });
+      const users: { id: string; name: string }[] = await send(office, "GET", "/users");
+      const who = (name: string) => users.find((u) => u.name === name)!.id;
+      earlier = await job(before, "TR 0077-01", "Olga says it trips the power");
+      const first = await send(office, "POST", `/jobs/${earlier.id}/visits`, { technicianId: who("Themba Technician"), date: TODAY });
+      await send(office, "PUT", `/visits/${first.id}/close-out`, { result: "Finished", workNotes: "Olga Earlier let me in. Fitted a new element and tested it at 180 degrees. Her number is 084 555 0133." });
+      again = await job(now, "tr007701", "It trips the power again");
+      its = await send(office, "POST", `/jobs/${again.id}/visits`, { technicianId: who("Tumi Technician"), date: "2027-02-12" });
+    });
+
+    it("shows the office the earlier job, with who it was for", async () => {
+      await check(office, `/jobs/AR${again.number}`, `AR${again.number}`, "Seen before");
+      await office.getByText("The same serial number is on one other job.").waitFor();
+      await office.getByText("SMEG Oven, OV-DEMO90, Olga Earlier").waitFor();
+      await office.getByRole("link", { name: `AR${earlier.number}`, exact: true }).click();
+      await expect.poll(() => heading(office).textContent()).toBe(`AR${earlier.number}`);
+    });
+
+    it("shows it while a serial number is typed on a new job, and nothing for one that says nothing", async () => {
+      await office.setViewportSize(PHONE);
+      await office.goto("/jobs/new");
+      await office.getByLabel("Serial number").fill("N/A");
+      await office.waitForTimeout(800);
+      expect(await office.getByText("Seen before").count()).toBe(0);
+      await office.getByLabel("Serial number").fill("TR0077-01");
+      await office.getByText("Seen before, on 2 other jobs").click();
+      await office.getByText("Fitted a new element").waitFor();
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/seen-new-job.png`, fullPage: true });
+    });
+
+    it("shows the technician what was done, without the earlier client", async () => {
+      const page = async () => (await technician.locator("#main").textContent()) ?? "";
+      await check(technician, `/jobs/AR${again.number}`, `AR${again.number}`, "Seen before");
+      await technician.getByText("Fitted a new element and tested it at 180 degrees.").waitFor();
+      expect(await page()).not.toMatch(/Olga|Earlier|0133/);
+      expect(await technician.getByRole("link", { name: `AR${earlier.number}` }).count()).toBe(0);
+
+      await technician.setViewportSize(PHONE);
+      await technician.goto(`/visits/${its.id}/finish`);
+      await technician.getByText("Seen before, on one other job").click();
+      await technician.getByText("[…] says it trips the power").waitFor();
+      await technician.getByText("[…] stands for details of the client of that job.").waitFor();
+      expect(await page()).not.toMatch(/Olga|Earlier|0133/);
+      expect(await flaws(technician)).toEqual([]);
+      if (SHOTS) await technician.screenshot({ path: `${SHOTS}/seen-report.png`, fullPage: true });
+      // It follows what is typed.
+      await technician.getByLabel("Serial number").fill("SOMETHING-ELSE-1");
+      await expect.poll(() => technician.getByText("Seen before").count()).toBe(0);
+      technician.once("dialog", (d) => d.accept());
+      await technician.getByRole("button", { name: "Throw away what I typed" }).click();
+    });
+  });
+
   it("comes back to the same screen after signing in again", async () => {
     const page = await signIn(app, "themba@example.co.za");
     await page.goto("/my-jobs");

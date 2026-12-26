@@ -14,6 +14,7 @@ import { Link, navigate, setQuery, useAddress } from "./router";
 import { JobVisits, todayInCapeTown, type Visit } from "./Schedule";
 import { km } from "./Travel";
 import { applianceName, ErrorText, explain, Page, Pill, PrivateNumberNote, say, StatusPill, useLoad } from "./ui";
+import { SeenBefore } from "./SeenBefore";
 import { AssignedTo, JobTodos } from "./Todos";
 import { WarrantySection } from "./Warranty";
 
@@ -233,6 +234,7 @@ function JobPage({ me, job, setJob, reload }: { me: string; job: Job; setJob: (j
               </>
             )}
           </section>
+          <SeenBefore serial={a.serialNumber} jobId={job.id} />
           {FEATURES.warranty && job.warranty && <WarrantySection key={`${job.id}-${job.status}`} jobId={job.id} onChanged={load} />}
           {job.bigin?.serviceReport && (
             <section>

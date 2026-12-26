@@ -533,8 +533,8 @@ export const unlessFromBigin = (through: Through): import("hono").MiddlewareHand
     .first();
   return copied ? c.json({ error: "change_in_bigin" }, 409) : next();
 };
-/** Taking the Job over, and noting a message to the client, which changes nothing about the Job. */
-const ALLOWED_ON_COPIES = ["/work-here", "/messages"];
+/** Taking the Job over, noting a message to the client, and looking for other Jobs, which change nothing about the Job. */
+const ALLOWED_ON_COPIES = ["/work-here", "/messages", "/seen-before"];
 
 /** Jobs a Contact appears on, newest first, with the role(s) they play. For a company, also those of its people, with their names. */
 export async function jobsForContact(db: BusinessDb, contactId: string) {

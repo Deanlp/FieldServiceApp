@@ -51,6 +51,10 @@ _Avoid_: Spare, order line
 **Wrong part**:
 A part that arrived and turned out to be the wrong one. The **Technician** says so in the **Visit report**, or the **Office** on the **Job**, and the part is Needed again. It keeps a short note, and how often this happened.
 
+**Seen before**:
+The other **Jobs** for the same appliance, found by its serial number (ADR 0027). A **Technician** reads them without the client.
+_Avoid_: Appliance history, repeat job
+
 **Quote**:
 The priced proposal for a **Private Job**, which the **Payer** must approve before parts are ordered. Made by hand in Zoho Books (ADR 0009).
 _Avoid_: Estimate, proposal

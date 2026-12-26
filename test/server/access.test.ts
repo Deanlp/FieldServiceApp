@@ -12,7 +12,7 @@ const OPEN = ["GET /health", "GET /setup", "POST /setup", "POST /auth/request-co
 /** For everybody who is signed in. Each only gives what is theirs: see technician-day, photos, todos and messages.test.ts. */
 const SIGNED_IN = [
   "GET /me", "GET /items", "GET /photos/:id",
-  "GET /my/visits", "GET /my/visits/:id", "GET /my/jobs", "GET /my/jobs/:id",
+  "GET /my/visits", "GET /my/visits/:id", "GET /my/jobs", "GET /my/jobs/:id", "POST /my/jobs/:id/seen-before",
   "POST /my/visits/:id/close-out",
   "PUT /my/jobs/:id/photos/:photo", "DELETE /my/jobs/:id/photos/:photo", "GET /my/todos", "POST /my/todos", "PATCH /my/todos/:id", "GET /my/visits/:id/messages/new", "POST /my/visits/:id/messages",
 ];
