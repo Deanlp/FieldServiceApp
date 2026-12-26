@@ -14,6 +14,7 @@ Written for the privacy check (#44) on 25 December 2026. Change it when a table,
 | Client messages | Which message, for whom, at which number, the text, and who opened it in WhatsApp | Office and owner |
 | Messages that were read for a new job | Only how many on the last day, so that it can't run up a bill. Never the text | Nobody, on any screen |
 | The list of what was read from Zoho Books | One file with, for each quote, invoice and purchase order, its number, date, status, what somebody typed as its reference, and its job. No amounts and no names, except a name that somebody typed in the reference. Switched off until the owner says so (ADR 0028) | Owner |
+| Files and a full backup of Bigin | Every photo and file on a record in Bigin, and a list of everything in it: contacts, companies, jobs, visits, tasks, calls, products and notes. It holds what anybody ever typed there. Switched off until the owner says so (ADR 0029) | Owner, for the lists. Photos on a job: the same people as the job. Other files on a job: office and owner |
 | Users | Name, email, phone, role and last sign-in | Owner. The office sees the technicians' names in the planner |
 | Sign-ins | A fingerprint of each session and each code, never the code or session itself, and the number of tries per network address in the current hour | Nobody, on any screen |
 
@@ -26,10 +27,10 @@ Technicians' locations are not asked for or stored.
 | Where | What | Notes |
 |---|---|---|
 | Cloudflare D1 | Everything above except the photos | In Western Europe. Encrypted by Cloudflare |
-| Cloudflare R2 | The photos, and the list of what was read from Zoho Books | In Western Europe. The app makes no public link to a photo. Leave public access to the bucket switched off |
+| Cloudflare R2 | The photos, the list of what was read from Zoho Books, and the files and backup of Bigin | In Western Europe. The app makes no public link to a photo. Leave public access to the bucket switched off |
 | Resend | Staff email addresses and their sign-in codes | No client details are in an email |
 | WhatsApp | The text that somebody opens in WhatsApp, and the number it is for | From then on it is in that person's own WhatsApp, on their own phone. The number and the text are in the link that opens WhatsApp |
-| Bigin | Still the place of record. The app can only read it, once the copy is switched on | |
+| Bigin | Still the place of record. The app can only read it, once the copy or the backup is switched on | |
 | Zoho Books | Quotes, invoices, payments and purchase orders are made there by hand. The app sends nothing to it. Once that part is on, the app reads the lists and keeps only the numbers and what is in the list above | The key for it can only read |
 | Cloudflare Workers AI | Nothing of a client yet: the part that uses it is switched off, and it only gets made-up messages (ADR 0023). Once it is on, the whole pasted text goes there, with the names, numbers and address in it | Its terms, read on 26 December 2026: Cloudflare doesn't train on the text and doesn't keep it after the answer ([data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)). They don't say in which country it is read. The model is `JOB_READER_MODEL` in `wrangler.jsonc`. The app refuses to send a text that seems to hold an ID, card or bank account number |
 | Phones and computers | Nothing from the server is kept. What somebody searches for stays in the open tab, and never in an address | One exception: a visit report that a technician typed stays on that phone until it is saved. See below |

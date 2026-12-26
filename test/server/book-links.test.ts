@@ -50,7 +50,7 @@ async function setup() {
 async function everything() {
   const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").all<{ name: string }>();
   const out: Record<string, unknown> = { files: (await env.PHOTOS.list()).objects.map((o) => [o.key, o.etag]) };
-  for (const { name } of results) out[name] = (await env.DB.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all()).results;
+  for (const { name } of results) out[name] = (await env.DB.prepare(`SELECT * FROM "${name}"`).all()).results;
   return out;
 }
 

@@ -525,7 +525,7 @@ type Through = "job" | "visit" | "part";
  * It goes before the routes, so that a new one is covered without anybody thinking of it.
  */
 export const unlessFromBigin = (through: Through): import("hono").MiddlewareHandler<AppContext> => async (c, next) => {
-  if (c.req.method === "GET" || ALLOWED_ON_COPIES.some((end) => c.req.path.endsWith(end))) return next();
+  if (c.req.method === "GET" || ALLOWED_ON_COPIES.some((end) => c.req.path.endsWith(end)) || LABELS_A_PHOTO(c.req)) return next();
   const column = through === "job" ? "id" : "job_id";
   const copied = await c.var.db
     .prepare(`SELECT 1 FROM job_bigin WHERE here_at IS NULL AND job_id = (SELECT ${column} FROM ${through} WHERE id = ? AND business_id = :business) AND business_id = :business`)
@@ -535,6 +535,8 @@ export const unlessFromBigin = (through: Through): import("hono").MiddlewareHand
 };
 /** Taking the Job over, noting a message to the client, and looking for other Jobs, which change nothing about the Job. */
 const ALLOWED_ON_COPIES = ["/work-here", "/messages", "/seen-before"];
+/** Saying what is on a photo changes nothing in Bigin, and photos from there come without a kind (ADR 0029). */
+const LABELS_A_PHOTO = (req: { method: string; path: string }) => req.method === "PATCH" && /\/photos\/[^/]+$/.test(req.path);
 
 /** Jobs a Contact appears on, newest first, with the role(s) they play. For a company, also those of its people, with their names. */
 export async function jobsForContact(db: BusinessDb, contactId: string) {

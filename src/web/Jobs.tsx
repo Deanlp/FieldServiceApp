@@ -248,6 +248,7 @@ function JobPage({ me, job, setJob, reload }: { me: string; job: Job; setJob: (j
             <h2>Other photos</h2>
             {album && <OtherPhotos album={album} />}
           </section>
+          {job.bigin && <FilesFromBigin jobId={job.id} />}
         </div>
         <div>
           <section>
@@ -317,6 +318,18 @@ function JobPage({ me, job, setJob, reload }: { me: string; job: Job; setJob: (j
         </ol>
       </details>
     </Page>
+  );
+}
+
+/** What was on this job in Bigin and isn't a picture, such as a PDF. */
+function FilesFromBigin({ jobId }: { jobId: string }) {
+  const { data: files } = useLoad<{ id: string; name: string; at: number }[]>(`/jobs/${jobId}/files`, "Couldn't load the files.");
+  if (!files?.length) return null;
+  return (
+    <section>
+      <h2>Files from Bigin</h2>
+      <ul>{files.map((f) => <li key={f.id}><a href={`/api/jobs/${jobId}/files/${f.id}`} download>{f.name}</a>{f.at > 0 && <span className="muted small">, {when(f.at)}</span>}</li>)}</ul>
+    </section>
   );
 }
 

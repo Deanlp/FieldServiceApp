@@ -219,7 +219,7 @@ function Viewer({ album, photos, slot, onClose }: { album: Album; photos: Photo[
             </div>
           </div>
         )}
-        {album.office && album.canAdd && (
+        {album.office && (
           <label>
             What is on it?
             <select value={p.kind ?? ""} onChange={(e) => save("PATCH", { kind: e.target.value })}>

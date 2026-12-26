@@ -26,6 +26,7 @@ These parts are built but left out of the agreed first version. They are switche
 | `contactPush` | Sending contacts to Zoho Books |
 | `booksLinks` | Reading the numbers of quotes, invoices and purchase orders from Zoho Books onto their jobs (ADR 0028) |
 | `biginCopy` | Copying contacts, companies, jobs and visits from Bigin, and the owner's screen for it |
+| `biginBackup` | Copying the photos and files in Bigin, a full backup of it, and the owner's screen for both |
 | `jobReader` | The box on New job that fills in the form from a pasted message |
 
 While a part is off, its screens don't show, its API routes answer 404 and its background work doesn't run. Its tables and its tests stay. To bring one back, set its switch to `true`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy. A test of a part that is off switches it on for itself: `harness({ stats: true })`.
@@ -165,6 +166,25 @@ For `biginCopy`, which copies contacts, companies, jobs and visits from Bigin un
 7. **Start the copy** once the check looks right. Compare a few contacts and jobs with Bigin, change one in Bigin, and see it change here within 30 minutes.
 
 **How it behaves.** An error shows on that screen and the copy tries again at the next quarter of an hour, from the same page. **Read everything again** also picks up records that were left out and have been cleared up since. **Stop the copy** keeps what is here. **Work on this job here**, on a job, ends the copy for that one job.
+
+### Bring the photos across, and save a full backup of Bigin (not yet)
+
+For `biginBackup` (ADR 0029). **Copying anything needs the owner's own yes, after they have seen the size and the cost.** Do it once the copy above has finished, and again just before Bigin is ended.
+
+1. **Make a new key** in the same way as above, with this scope instead. It can read more, and nothing else. Put the new `refresh_token` in `BIGIN_REFRESH_TOKEN`, in place of the first one.
+
+   ```
+   ZohoBigin.modules.contacts.READ,ZohoBigin.modules.accounts.READ,ZohoBigin.modules.pipelines.READ,ZohoBigin.modules.events.READ,ZohoBigin.modules.tasks.READ,ZohoBigin.modules.calls.READ,ZohoBigin.modules.products.READ,ZohoBigin.modules.notes.READ,ZohoBigin.modules.attachments.READ,ZohoBigin.coql.READ,ZohoBigin.bulk.READ
+   ```
+
+2. **Switch `biginBackup` on** in `src/domain/features.ts`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy.
+3. **Count the files.** As the owner, open **Menu → Photos and backup of Bigin → Count the files**. It copies nothing. It shows how many files there are, their size, and what they cost to keep. The first 10 GB in Cloudflare R2 are free, and after that a GB costs $0.015 a month, or $0.0185 from 15 March 2027 ([prices](https://developers.cloudflare.com/r2/pricing/), read on 26 December 2026).
+4. **Copy**, once the owner agrees with that. It goes fastest with the screen open. With the screen closed the schedule does about 80 files an hour. On the free Workers plan, tap **Stop for now** after about 8 000 files in a day: that plan allows 100 000 changed rows in the database a day, and after that nobody can save anything until the next day.
+5. **Look at what failed**, at the bottom of the screen, and open those files in Bigin. **Try the failed files again** once they are put right.
+6. **Check it.** Each list should have the number that Bigin gives. Take 20 records at random from the lists and compare them with Bigin, and open the photos of a few old jobs. Keep a note of it in issue #57.
+7. **Keep a copy of your own**, away from Cloudflare. The lists download from the screen. All files together are in the bucket under `bigin/`, and a tool such as [rclone](https://developers.cloudflare.com/r2/examples/rclone/) downloads them. `Files.csv` says which file belongs to which record. It holds client details, so keep it somewhere safe.
+
+**What isn't in it**, because Bigin doesn't give it this way: emails and messages, the history of stages, recordings of calls, and Bigin's own settings. A file that is deleted in Bigin after it was copied stays here.
 
 ### The AI service that reads messages (switched off)
 
