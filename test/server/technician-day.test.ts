@@ -239,6 +239,7 @@ describe("what never goes to a Technician's phone", () => {
     const visit = await book(job.id, techOne.user.id, "2026-11-02");
     await report(visit, techOne.cookie, { partsNeeded: [order("000222", "Hinge")] });
     await call("POST", `/api/jobs/${job.id}/parts/move`, { from: "Needed", to: "Ordered", supplier: "Secret Supplies", orderNumber: "PO-SECRET" });
+    await call("POST", `/api/jobs/${job.id}/books`, { kind: "Invoice", number: "INV-SECRET" });
     await call("POST", `/api/jobs/${job.id}/parts/move`, { from: "Ordered", to: "Arrived" });
     await book(job.id, techOne.user.id, "2026-11-10");
     // The Office does get the order, so it is there to leak.
@@ -249,7 +250,7 @@ describe("what never goes to a Technician's phone", () => {
       const { status, body } = await call("GET", path, undefined, techOne.cookie);
       expect([path, status]).toEqual([path, 200]);
       const raw = JSON.stringify(body);
-      for (const secret of ["SMEG-000052", "WO-88-SECRET", "PO-SECRET", "Secret Supplies", "765", "example.co.za"]) expect([path, secret, withoutIds(raw).includes(secret)]).toEqual([path, secret, false]);
+      for (const secret of ["SMEG-000052", "WO-88-SECRET", "PO-SECRET", "INV-SECRET", "Secret Supplies", "765", "example.co.za"]) expect([path, secret, withoutIds(raw).includes(secret)]).toEqual([path, secret, false]);
       for (const id of [job.customer.id, job.payer.id]) expect([path, id, raw.includes(id)]).toEqual([path, id, false]);
       for (const key of ["payer", "reference", "price", "rate", "fee", "warranty", "email", "estimate", "invoice", "supplier", "item"]) expect([path, key, withoutIds(raw).toLowerCase().includes(`"${key}`)]).toEqual([path, key, false]);
     }

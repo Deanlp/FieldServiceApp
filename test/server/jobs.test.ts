@@ -329,7 +329,7 @@ describe("changing a Job", () => {
     await post(`/api/jobs/${job.id}/step`, { step: "feePaid" });
     expect((await post(`/api/jobs/${job.id}/transition`, { to: "To check" })).body.gateCode).toBe("#6639");
     expect((await post(`/api/jobs/${job.id}/transition`, { to: "Closed", reason: "Repaired" })).body.gateCode).toBeNull();
-    expect((await post(`/api/jobs/${job.id}/transition`, { to: "To book" })).body.gateCode).toBeNull();
+    expect((await post(`/api/jobs/${job.id}/transition`, { to: "To book", note: "It broke again" })).body.gateCode).toBeNull();
     const { results } = await env.DB.prepare("SELECT note FROM job_event UNION ALL SELECT gate_code FROM job").all();
     expect(JSON.stringify(results)).not.toMatch(/4417|5528|6639/);
   });

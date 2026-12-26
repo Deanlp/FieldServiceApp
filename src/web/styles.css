@@ -123,6 +123,10 @@ legend .from { vertical-align: 1px; margin-left: 6px; }
 .list:empty, .pills:empty, .thumbs:empty { display: none; }
 .list > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 13px 0; border-bottom: 1px solid var(--border); }
 .list > li:has(> .item) { display: block; padding: 0; }
+.list > li.claim { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding: 0 0 13px; }
+.claim > .checkbox { justify-content: center; min-width: 44px; margin-left: -11px; }
+.claim > .item { flex: 1 1 240px; }
+.claim > button { flex: 0 1 auto; }
 .list > li > div:first-child { flex: 1 1 220px; }
 .list > li > form { flex: 1 1 100%; }
 .list > li.inactive > div:first-child, .list > li.done .item > :not(.pills) { color: var(--muted); }

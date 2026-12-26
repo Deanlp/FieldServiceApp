@@ -5,11 +5,13 @@ import { displayPhone, isPhone } from "../domain/phone";
 import { jobRef } from "../domain/job-number";
 import { api } from "./api";
 import { ApplianceForm, ERRORS, PeopleForm, ProblemForm } from "./JobEdit";
+import { BooksSection } from "./Books";
+import { ClaimList } from "./Claim";
 import { SuggestedMessage, type JobMessages } from "./Message";
 import { JobPartsSection } from "./Parts";
 import { OtherPhotos, PhotoSlots, type Album, type Photo } from "./Photos";
 import { Link, navigate, setQuery, useAddress } from "./router";
-import { JobVisits, type Visit } from "./Schedule";
+import { JobVisits, todayInCapeTown, type Visit } from "./Schedule";
 import { km } from "./Travel";
 import { applianceName, ErrorText, explain, Page, Pill, PrivateNumberNote, say, StatusPill, useLoad } from "./ui";
 import { AssignedTo, JobTodos } from "./Todos";
@@ -76,7 +78,7 @@ interface TimelineEntry {
   note: string | null;
 }
 
-interface JobSummary {
+export interface JobSummary {
   id: string;
   number: number;
   status: string;
@@ -88,6 +90,7 @@ interface JobSummary {
   place: string;
   partner: string | null;
   partnerReference: string | null;
+  fromBigin: boolean;
 }
 interface JobPageOfList {
   jobs: JobSummary[];
@@ -270,11 +273,7 @@ function JobPage({ me, job, setJob, reload }: { me: string; job: Job; setJob: (j
             {job.bigin?.note && <p className="notes muted small">{job.bigin.note}</p>}
             {editing !== "appliance" && <p><Link className="big-link" to={`/jobs/new?like=${jobRef(job.number)}`}>Same address, another appliance</Link></p>}
           </section>
-          {/* It fills up with #54. */}
-          <section>
-            <h2>Zoho Books</h2>
-            <p className="muted">Nothing linked yet.</p>
-          </section>
+          <BooksSection jobId={job.id} canChange={!job.fromBigin} onChanged={loadTimeline} />
           <section>
             <h2>Messages</h2>
             {messages.waiting}
@@ -403,7 +402,7 @@ function NextStep({ job, visits, message, error, onSave, onPlan }: { job: Job; v
       : [next, <>{planned ? <button className="secondary" onClick={() => onPlan({ visit: planned.id })}>Change the day</button> : plan}{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
     "To check": job.partsNeeded
       ? ["Read the report. The technician needs parts, so send a quote, or order them if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}<button className="secondary" onClick={() => goTo("parts")}>See the parts</button>{close}</>]
-      : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{joinsClaim(job) ? "Checked, to submit to SMEG" : "Checked, close the job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
+      : ["Read the report and look at the photos.", <>{joinsClaim(job) && job.closingReason ? step("checked", "Checked, to submit to SMEG", true) : <button onClick={() => setForm("checked")}>{joinsClaim(job) ? "Checked, to submit to SMEG" : "Close the job"}</button>}{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
     "Waiting for approval": [next, <>{step("approved", "They said yes", true)}<button className="secondary" onClick={() => setForm("declined")}>They said no…</button></>],
     "Waiting for parts": [next, <><button onClick={() => goTo("parts")}>See the parts</button>{inWorkshop && step("workshopDone", "Appliance is back with the client")}{close}</>],
     "To submit to SMEG": ["Checked, and waiting for the monthly claim.", step("claimed", "In the claim, close it", true)],
@@ -438,6 +437,7 @@ function MoveForm({ job, kind, onCancel, onConfirm }: { job: Job; kind: MoveKind
   const [reason, setReason] = useState<string>(kind === "declined" ? "Client declined" : (job.closingReason ?? "Repaired"));
   const [note, setNote] = useState("");
   const closing = to === "Closed";
+  const reopening = !isOpen(job.status);
   return (
     <form className="stack" onSubmit={(e) => { e.preventDefault(); onConfirm(to, closing ? reason : undefined, note); }}>
       {kind === "hand" && (
@@ -457,9 +457,10 @@ function MoveForm({ job, kind, onCancel, onConfirm }: { job: Job; kind: MoveKind
         </label>
       )}
       {closing && job.labels.includes("In the workshop") && <p className="note">The appliance is still marked as in the workshop. Close this only once it's back with the client.</p>}
+      {closing && kind !== "checked" && joinsClaim(job) && reason === "Repaired" && job.status !== "To submit to SMEG" && <p className="note">This closes the job without the monthly claim. Move it to To submit to SMEG if it still has to go in.</p>}
       <label>
-        Note (optional)
-        <input value={note} onChange={(e) => setNote(e.target.value)} />
+        {reopening ? "Why is it opened again?" : "Note (optional)"}
+        <input required={reopening} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
       <PrivateNumberNote text={note} />
       <div className="row">
@@ -469,6 +470,28 @@ function MoveForm({ job, kind, onCancel, onConfirm }: { job: Job; kind: MoveKind
     </form>
   );
 }
+
+/** The last months, newest first, as "2026-12" and "December 2026". */
+const lastMonths = (count: number): [key: string, name: string][] => {
+  const [year, month] = todayInCapeTown().split("-").map(Number) as [number, number];
+  return Array.from({ length: count }, (_, i) => {
+    const day = new Date(Date.UTC(year, month - 1 - i, 1));
+    return [day.toISOString().slice(0, 7), day.toLocaleDateString("en-ZA", { month: "long", year: "numeric", timeZone: "UTC" })];
+  });
+};
+
+/** One job in a list, which opens it. */
+export const JobItem = ({ job: j }: { job: JobSummary }) => (
+  <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
+    <strong>{jobRef(j.number)} {j.customerName}</strong>
+    <span className="pills">
+      <StatusPill status={j.status} />
+      {j.labels.map((l) => <Pill key={l} tone="warn">{l}</Pill>)}
+    </span>
+    <span>{[applianceName(j.appliance), j.place].filter(Boolean).join(", ")}</span>
+    <span className="muted small">{j.partner && `${[j.partner, j.partnerReference].filter(Boolean).join(" ")}. `}{j.next}</span>
+  </Link>
+);
 
 /** The filters above the list. In the address as ?status=, so that Back and a shared link keep them. */
 const FILTERS: { key: JobStatus | "all" | null; label: string }[] = [
@@ -482,13 +505,15 @@ export function JobList() {
   const { query, find: search } = useAddress();
   const filter = FILTERS.find((f) => f.key === query.get("status")) ?? FILTERS[0]!;
   const page = Math.max(1, Number(query.get("page")) || 1);
+  const month = filter.key === "Closed" ? query.get("closed") : null;
   const wanted = new URLSearchParams({
     ...(filter.key === null ? { open: "true" } : filter.key !== "all" && { status: filter.key }),
+    ...(month && { closed: month }),
     ...(search && { q: search }),
     ...(page > 1 && { page: String(page) }),
   });
-  const { data, waiting, old } = useLoad<JobPageOfList>(`/jobs?${wanted}`, "Couldn't load the jobs.", true);
-  const { data: counts } = useLoad<Record<JobStatus, number>>("/jobs/counts");
+  const { data, reload, waiting, old } = useLoad<JobPageOfList>(`/jobs?${wanted}`, "Couldn't load the jobs.", true);
+  const { data: counts, reload: recount } = useLoad<Record<JobStatus, number>>("/jobs/counts");
   const [typed, setTyped] = useState(search);
 
   // The search follows what is typed, and what is typed follows the search when Back or a tab changes that.
@@ -516,9 +541,18 @@ export function JobList() {
       </label>
       <div className="chips scroll" role="group" aria-label="Show jobs that are">
         {FILTERS.map((f) => (
-          <button key={f.label} aria-pressed={f === filter} onClick={() => setQuery({ status: f.key, page: null })}>{f.label}{count(f.key)}</button>
+          <button key={f.label} aria-pressed={f === filter} onClick={() => setQuery({ status: f.key, page: null, closed: null })}>{f.label}{count(f.key)}</button>
         ))}
       </div>
+      {filter.key === "Closed" && (
+        <label>
+          Closed in
+          <select value={month ?? ""} onChange={(e) => setQuery({ closed: e.target.value || null, page: null })}>
+            <option value="">Any month</option>
+            {lastMonths(24).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select>
+        </label>
+      )}
       {!data ? (
         waiting
       ) : (
@@ -529,21 +563,11 @@ export function JobList() {
               {search && filter.key !== "all" && <button className="link" onClick={() => setQuery({ status: "all", page: null })}>Search all jobs, closed ones too</button>}
             </div>
           )}
-          <ul className="list">
-            {data.jobs.map((j) => (
-              <li key={j.id}>
-                <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
-                  <strong>{jobRef(j.number)} {j.customerName}</strong>
-                  <span className="pills">
-                    <StatusPill status={j.status} />
-                    {j.labels.map((l) => <Pill key={l} tone="warn">{l}</Pill>)}
-                  </span>
-                  <span>{[applianceName(j.appliance), j.place].filter(Boolean).join(", ")}</span>
-                  <span className="muted small">{j.partner && `${[j.partner, j.partnerReference].filter(Boolean).join(" ")}. `}{j.next}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          {filter.key === "To submit to SMEG" ? (
+            <ClaimList jobs={data.jobs} onChanged={async () => { await Promise.all([reload(), recount()]); }} />
+          ) : (
+            <ul className="list">{data.jobs.map((j) => <li key={j.id}><JobItem job={j} /></li>)}</ul>
+          )}
           {(data.page > 1 || data.more) && (
             <nav className="pager" aria-label="Pages">
               <button className="secondary" disabled={data.page === 1} onClick={() => turn(data.page - 1)}>Newer</button>

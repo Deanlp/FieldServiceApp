@@ -142,7 +142,7 @@ describe("moving a Job by hand", () => {
     const job = await newJob();
     await move(job.id, "Closed", { reason: "Cancelled" });
 
-    expect((await move(job.id, "To book")).body).toMatchObject({ status: "To book", closingReason: null, closedOn: null });
+    expect((await move(job.id, "To book", { note: "It broke again" })).body).toMatchObject({ status: "To book", closingReason: null, closedOn: null });
   });
 
   it("is refused to a Technician, steps too", async () => {

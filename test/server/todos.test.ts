@@ -220,7 +220,7 @@ describe("an assigned job", () => {
     const put = await h.callRaw("PUT", `/api/my/jobs/${job.id}/photos/${crypto.randomUUID()}?kind=fault`, JPEG, { "content-type": "image/jpeg" }, one.cookie);
     expect(put.status).toBe(201);
     expect((await assign(null)).body).toEqual({ error: "job_not_open" });
-    await call("POST", `/jobs/${job.id}/transition`, { to: "In progress" });
+    await call("POST", `/jobs/${job.id}/transition`, { to: "In progress", note: "It broke again" });
     expect(await canOpen()).toBe(true);
   });
 
