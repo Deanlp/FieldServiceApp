@@ -16,6 +16,8 @@ export interface Features {
   contactPush: boolean;
   /** Copying contacts and companies from Bigin until the switch (ADR 0015). Stays off until the privacy check (#44) is done and the owner says so. */
   biginCopy: boolean;
+  /** Filling in a new Job from a pasted message (ADR 0023). Stays off until the owner has chosen the AI service that reads it. */
+  jobReader: boolean;
 }
 
 export const FEATURES: Features = {
@@ -25,4 +27,5 @@ export const FEATURES: Features = {
   itemSearch: false,
   contactPush: false,
   biginCopy: false,
+  jobReader: false,
 };

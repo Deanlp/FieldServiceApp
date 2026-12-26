@@ -32,7 +32,7 @@ const toPartner = (p: PartnerRow): Partner => ({
   id: p.id, name: p.name, active: p.active === 1, showsReleaseForm: p.shows_release_form === 1, joinsSmegClaim: p.joins_smeg_claim === 1,
 });
 
-async function loadPartners(db: BusinessDb): Promise<Partner[]> {
+export async function loadPartners(db: BusinessDb): Promise<Partner[]> {
   const { results } = await db.prepare("SELECT * FROM partner WHERE business_id = :business ORDER BY position, name").all<PartnerRow>();
   return results.map(toPartner);
 }

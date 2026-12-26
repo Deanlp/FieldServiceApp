@@ -25,6 +25,7 @@ These parts are built but left out of the agreed first version. They are switche
 | `itemSearch` | Searching the Zoho Books item list for parts, and the nightly copy of that list |
 | `contactPush` | Sending contacts to Zoho Books |
 | `biginCopy` | Copying contacts, companies, jobs and visits from Bigin, and the owner's screen for it |
+| `jobReader` | The box on New job that fills in the form from a pasted message |
 
 While a part is off, its screens don't show, its API routes answer 404 and its background work doesn't run. Its tables and its tests stay. To bring one back, set its switch to `true`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy. A test of a part that is off switches it on for itself: `harness({ stats: true })`.
 
@@ -145,6 +146,12 @@ For `biginCopy`, which copies contacts, companies, jobs and visits from Bigin un
 7. **Start the copy** once the check looks right. Compare a few contacts and jobs with Bigin, change one in Bigin, and see it change here within 30 minutes.
 
 **How it behaves.** An error shows on that screen and the copy tries again at the next quarter of an hour, from the same page. **Read everything again** also picks up records that were left out and have been cleared up since. **Stop the copy** keeps what is here. **Work on this job here**, on a job, ends the copy for that one job.
+
+### Connect the AI service that reads messages (not yet)
+
+For `jobReader`, which fills in a new job from a pasted email, WhatsApp or phone note (ADR 0023). No service is chosen yet, so there is no adapter for one: the tests use a fake. #81 connects it, after the owner has chosen the service and agreed to its terms, because from then on client details go there. Until then the box doesn't show, and the empty form works as it does now.
+
+`test/support/messages.ts` holds made-up messages with the right answers. Run them against the real service before it is switched on, and again whenever the service or its model changes.
 
 ### Connect Geoapify (not needed now)
 

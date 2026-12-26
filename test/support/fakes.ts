@@ -1,5 +1,6 @@
 import { CrmError, DistanceError, LedgerError, type Adapters, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
 import type { BiginModule, BiginRecord } from "../../src/domain/bigin-record";
+import type { NoteQuestion } from "../../src/domain/job-note";
 import { FEATURES, type Features } from "../../src/domain/features";
 import type { Deps } from "../../src/worker/app";
 
@@ -77,6 +78,10 @@ export function fakeAdapters(features: Partial<Features> = {}) {
     const f = crmFailures.shift();
     if (f) throw f;
   };
+  // The AI service that reads messages: it gives the answers a test sets, in order, and records what it was asked.
+  const questions: NoteQuestion[] = [];
+  const reader = { answers: [] as unknown[] };
+
   const maybeFail = () => {
     const f = failures.shift();
     if (f) throw f;
@@ -147,6 +152,15 @@ export function fakeAdapters(features: Partial<Features> = {}) {
         };
       },
     },
+    jobReader: {
+      ready: true,
+      async read(question) {
+        questions.push(question);
+        const answer = reader.answers.shift();
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    },
     distance: {
       async roundTrip(base, address) {
         distanceLookups.push({ base, address });
@@ -158,5 +172,5 @@ export function fakeAdapters(features: Partial<Features> = {}) {
   };
 
   const deps: Deps = { ...adapters, clock, features: { ...FEATURES, ...features } };
-  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls }, zoho: ledger, bigin, maps });
+  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls, questions }, reader, zoho: ledger, bigin, maps });
 }

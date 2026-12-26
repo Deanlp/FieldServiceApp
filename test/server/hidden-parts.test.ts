@@ -4,7 +4,7 @@ import { FEATURES, type Features } from "../../src/domain/features";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false };
+const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false, jobReader: false };
 
 async function setup(features: Partial<Features> = {}) {
   const h = harness({ ...OFF, ...features });
@@ -37,6 +37,7 @@ const ROUTES: Record<keyof Features, (ids: Ids) => [method: string, path: string
   itemSearch: () => [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"]],
   contactPush: ({ contact }) => [["POST", `/contacts/${contact}/sync/zoho-books`]],
   biginCopy: () => [["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/step"], ["POST", "/bigin-copy/start"], ["POST", "/bigin-copy/stop"]],
+  jobReader: () => [["POST", "/job-reader/read", { text: "The oven is cold" }]],
 };
 const parts = Object.keys(ROUTES) as (keyof Features)[];
 
