@@ -4,7 +4,7 @@ import { APP_NAME } from "../domain/app-name";
 import { FEATURES } from "../domain/features";
 import { api, ApiError, roleName, SESSION_ENDED, type User } from "./api";
 import { BiginCopy } from "./BiginCopy";
-import { ContactForm, ContactSearch, ContactView } from "./Contacts";
+import { ContactForm, ContactView, MergeContact, People } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
 import { NewJob, NewJobFor } from "./NewJob";
 import { MessageView } from "./Message";
@@ -40,9 +40,9 @@ const OFFICE: Screens = {
   "/planner": () => <Planner />,
   "/parts": () => <WaitingForParts />,
   "/to-dos": (_, user) => <TodosView me={user.id} />,
-  "/people": () => <ContactSearch />,
+  "/people": () => <People />,
   "/people/new": () => <ContactForm />,
-  "/people/:contact": ({ contact }) => <ContactView key={contact} id={contact!} />,
+  "/people/:contact": ({ contact }, user) => <ContactView key={contact} id={contact!} owner={user.isOwner} />,
   "/people/:contact/new-job": ({ contact }) => <NewJobFor key={contact} contactId={contact!} />,
   ...(FEATURES.warranty && { "/warranty": () => <Page title="SMEG warranty"><WarrantyOverview onOpenJob={openJob} /></Page> }),
   ...(FEATURES.stats && { "/stats": () => <Page title="Stats"><StatsView /></Page> }),
@@ -50,6 +50,7 @@ const OFFICE: Screens = {
 const OWNER: Screens = {
   ...OFFICE,
   "/settings": () => <Settings />,
+  "/people/:contact/merge": ({ contact }) => <MergeContact key={contact} id={contact!} />,
   ...(FEATURES.biginCopy && { "/bigin-copy": () => <BiginCopy /> }),
   "/users": (_, user) => <Users me={user} />,
 };

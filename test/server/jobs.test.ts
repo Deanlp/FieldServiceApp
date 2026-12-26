@@ -390,7 +390,7 @@ describe("a Contact's Jobs", () => {
     const res = await get(`/api/contacts/${agent.id}/jobs`);
 
     expect(res.body).toEqual([
-      { id: job.body.id, number: 90001, status: "To book", createdAt: job.body.createdAt, applianceType: "Oven", reportedFault: "Lower oven burner cutting out", roles: ["Payer"] },
+      { id: job.body.id, address: "14 Kettle Lane, Milkwood", person: null, number: 90001, status: "To book", createdAt: job.body.createdAt, applianceType: "Oven", reportedFault: "Lower oven burner cutting out", roles: ["Payer"] },
     ]);
     expect((await get(`/api/contacts/${tenant.id}/jobs`)).body[0].roles).toEqual(["Customer"]);
   });

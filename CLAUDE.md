@@ -36,6 +36,7 @@ Defaults: South African English, ZAR, POPIA applies to all customer and technici
 - Colours are set once, at the top of `src/web/styles.css`. Read data with `useLoad`, confirm with `say("Saved")`, and word errors with `explain`, all in `src/web/ui.tsx`.
 - On screen, write in sentence case with the words of the agreed screens: "New job", "Billing contact", "Planner", "People".
 - Bigin is only read (ADR 0015). Never add a call that writes to it, and never edit a contact that has a row in `contact_bigin`, except in `src/worker/bigin-copy.ts`.
+- A contact or company changes only in `src/worker/contacts.ts`, and every change there gets a line in `contact_event` (ADR 0024). A new field goes in `changesInWords`, and in the merge.
 - A job that is still copied from Bigin is read-only (ADR 0016). `unlessFromBigin` in `src/worker/app.ts` guards every route under `/jobs/:id`, `/visits/:id`, `/my/visits/:id` and `/parts-orders/:id`. A route that changes a job from another address needs that guard too. A visit from Bigin may be with somebody who has no login here.
 - `app_user` holds one row that isn't a person, "Bigin copy". Leave out `is_system` rows wherever people are listed or counted.
 - A phone number may be one that isn't valid, kept as typed. Check with `isPhone` before calling, messaging or matching, and show it with `PhoneLine`. A valid number can be from another country: only `isSaPhone` says that it is South African.

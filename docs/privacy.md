@@ -6,7 +6,7 @@ Written for the privacy check (#44) on 25 December 2026. Change it when a table,
 
 | What | Details | Who can see it |
 |---|---|---|
-| Contacts and companies | Name, phone numbers, email, addresses, the company a person belongs to, and notes copied from Bigin | Office and owner. A technician sees only the person at the address and the billing contact of their own jobs, by name and phone number, and no email |
+| Contacts and companies | Name, phone numbers, email, addresses, the company a person belongs to, notes, and a history of what somebody changed, with what it was before and who did it | Office and owner. A technician sees only the person at the address and the billing contact of their own jobs, by name and phone number, and no email |
 | Jobs | Address, gate code, partner and order numbers, the appliance with its serial number and purchase date, the problem, and a history of every change with who made it | Office and owner. A technician sees the jobs they have a visit on, the open jobs that are assigned to them, and a job they have a to-do for until it is ticked off, with the partner's name and, while the job is open, the gate code. Never the fee, a price, or a partner, quote, invoice or order number |
 | Visits | Day, technician, the report with its result, the parts, and who had the visit before it was moved to somebody else or taken off | Office and owner. A technician sees all the visits of a job they can see |
 | To-dos | What to do, for whom, by which day and for which job, who made it, and who ticked it off and when | Office and owner. A technician sees their own |
@@ -54,7 +54,7 @@ Technicians' locations are not asked for or stored.
 | A pasted message for a new job | Not kept by the app. It is gone when somebody leaves the form or saves the job |
 | An unsent report on a phone | Until it is saved, thrown away or signed out |
 | An unsent photo | Until it is sent, or the app is closed |
-| Everything else | Until the owner decides on a period. The app has no button yet to delete or make nameless a contact or a job. A photo can only be taken away by who added it, until the report of the visit is in or the job is closed |
+| Everything else | Until the owner decides on a period. A contact without jobs can be deleted. The app has no button yet to delete a job, or a contact that is on one. A photo can only be taken away by who added it, until the report of the visit is in or the job is closed |
 
 ## Putting the database back to an earlier point
 
@@ -83,7 +83,7 @@ Under the Protection of Personal Information Act (POPIA):
 2. **Telling clients.** Where clients can read what is kept about them, why, and who gets it, such as partners and suppliers.
 3. **Outside South Africa.** The data is kept in Western Europe. Confirm that the terms with Cloudflare and Resend cover this, and keep a copy of their data processing agreements.
 4. **How long.** How long to keep jobs, contacts, messages and photos. The app then needs a way to remove them after that.
-5. **A client who asks.** Who answers when a client wants to see, correct or remove their details. The history of a job also holds what a field was before a change.
+5. **A client who asks.** Who answers when a client wants to see, correct or remove their details. The history of a job, and of a contact, also holds what a field was before a change. A contact without jobs can be deleted, with its history.
 6. **Staff phones.** Staff use their own phones and their own WhatsApp, so chats with clients stay there. Agree on a screen lock, telling the owner at once about a lost phone, and what happens to those chats when somebody leaves.
 7. **When something goes wrong.** Who decides, and who tells the Information Regulator and the clients.
 8. **Access to Cloudflare, GitHub, Resend and the mailbox.** Whoever can open these can reach the data, or the sign-in codes. Confirm who has access, and that two-step sign-in is on.

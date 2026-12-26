@@ -106,8 +106,12 @@ export interface ContactJob {
   createdAt: number;
   applianceType: string;
   reportedFault: string;
+  address: string;
   roles: string[];
+  /** On the page of a company: which of its contacts it is about. */
+  person: string | null;
 }
+const roleOf = (roles: string[]) => (roles.length > 1 ? "Address and billing" : roles[0] === "Customer" ? "At the address" : "Billing");
 
 /** Its finished repair waits for the monthly SMEG claim. */
 const joinsClaim = (job: Job) => job.warranty && job.partner?.joinsSmegClaim === true;
@@ -564,8 +568,9 @@ export function ContactJobs({ contactId }: { contactId: string }) {
         <li key={j.id}>
           <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
             <strong>{jobRef(j.number)} {j.applianceType}</strong>
-            <span className="pills"><StatusPill status={j.status} /></span>
-            <span className="muted small">{j.reportedFault}{j.roles.includes("Customer") ? "" : " (billing contact)"}</span>
+            <span className="pills"><Pill>{roleOf(j.roles)}</Pill> <StatusPill status={j.status} /></span>
+            <span className="muted small">{[j.person, j.address].filter(Boolean).join(", ")}</span>
+            <span className="muted small">{j.reportedFault}</span>
           </Link>
         </li>
       ))}

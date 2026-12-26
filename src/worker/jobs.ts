@@ -533,15 +533,18 @@ export const unlessFromBigin = (through: Through): import("hono").MiddlewareHand
 /** Taking the Job over, and noting a message to the client, which changes nothing about the Job. */
 const ALLOWED_ON_COPIES = ["/work-here", "/messages"];
 
-/** Jobs a Contact appears on, newest first, with the role(s) they play. */
+/** Jobs a Contact appears on, newest first, with the role(s) they play. For a company, also those of its people, with their names. */
 export async function jobsForContact(db: BusinessDb, contactId: string) {
   const { results } = await db
     .prepare(
-      `SELECT id, number, status, created_at, appliance_type, reported_fault, customer_id, payer_id FROM job
-       WHERE business_id = :business AND (customer_id = ?1 OR payer_id = ?1) ORDER BY number DESC LIMIT 100`,
+      `WITH ours AS (SELECT ?1 AS id UNION SELECT contact_id FROM contact_company WHERE company_id = ?1 AND business_id = :business)
+       SELECT j.id, j.number, j.status, j.created_at, j.appliance_type, j.reported_fault, j.service_line, j.service_suburb,
+         j.customer_id IN ours AS at_address, j.payer_id IN ours AS billing,
+         (SELECT name FROM contact WHERE id = CASE WHEN j.customer_id IN ours THEN j.customer_id ELSE j.payer_id END AND id != ?1) AS person
+       FROM job j WHERE j.business_id = :business AND (j.customer_id IN ours OR j.payer_id IN ours) ORDER BY j.number DESC LIMIT 100`,
     )
     .bind(contactId)
-    .all<{ id: string; number: number; status: string; created_at: number; appliance_type: string; reported_fault: string; customer_id: string; payer_id: string }>();
+    .all<{ id: string; number: number; status: string; created_at: number; appliance_type: string; reported_fault: string; service_line: string; service_suburb: string; at_address: number; billing: number; person: string | null }>();
   return results.map((j) => ({
     id: j.id,
     number: j.number,
@@ -549,9 +552,9 @@ export async function jobsForContact(db: BusinessDb, contactId: string) {
     createdAt: j.created_at,
     applianceType: j.appliance_type,
     reportedFault: j.reported_fault,
-    roles: [j.customer_id === contactId && "Customer", j.payer_id === contactId && "Payer"].filter(
-      (x): x is string => Boolean(x),
-    ),
+    address: joinAddress(j.service_line, j.service_suburb),
+    roles: [j.at_address === 1 && "Customer", j.billing === 1 && "Payer"].filter((x): x is string => Boolean(x)),
+    person: j.person,
   }));
 }
 
