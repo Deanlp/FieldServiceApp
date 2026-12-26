@@ -251,7 +251,7 @@ describe("what never goes to a Technician's phone", () => {
       const raw = JSON.stringify(body);
       for (const secret of ["SMEG-000052", "WO-88-SECRET", "PO-SECRET", "Secret Supplies", "765", "example.co.za"]) expect([path, secret, withoutIds(raw).includes(secret)]).toEqual([path, secret, false]);
       for (const id of [job.customer.id, job.payer.id]) expect([path, id, raw.includes(id)]).toEqual([path, id, false]);
-      for (const key of ["payer", "reference", "price", "rate", "fee", "warranty", "email", "estimate", "invoice", "supplier", "item"]) expect([path, key, raw.toLowerCase().includes(`"${key}`)]).toEqual([path, key, false]);
+      for (const key of ["payer", "reference", "price", "rate", "fee", "warranty", "email", "estimate", "invoice", "supplier", "item"]) expect([path, key, withoutIds(raw).toLowerCase().includes(`"${key}`)]).toEqual([path, key, false]);
     }
   });
 

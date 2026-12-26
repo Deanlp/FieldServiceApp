@@ -261,7 +261,7 @@ describe("the item list", () => {
 
     const { results } = await env.DB.prepare("SELECT description, item_id FROM part ORDER BY rowid").all();
     expect(results).toEqual([{ description: "Thermocouple 450mm", item_id: "i1" }, { description: "Typed-in part", item_id: null }, { description: "No longer listed", item_id: null }]);
-    for (const res of [await call("GET", `/api/jobs/${job.id}/parts`), await call("GET", `/api/my/visits/${visit.id}`, undefined, techCookie)]) expect(JSON.stringify(res.body)).not.toMatch(/285.5|rice|rate/);
+    for (const res of [await call("GET", `/api/jobs/${job.id}/parts`), await call("GET", `/api/my/visits/${visit.id}`, undefined, techCookie)]) expect(JSON.stringify(res.body)).not.toMatch(/285\.5|rice|rate/);
   });
 });
 
