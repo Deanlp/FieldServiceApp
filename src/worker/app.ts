@@ -18,6 +18,7 @@ import { jobPartRoutes, partRoutes } from "./parts";
 import { picklistRoutes } from "./picklists";
 import { myRoutes } from "./my";
 import { jobPhotoRoutes, myPhotoRoutes, photoRoutes } from "./photos";
+import { mySeenBeforeRoutes, seenBeforeRoutes } from "./seen-before";
 import { setSecurityHeaders } from "./security-headers";
 import { statsRoutes } from "./stats";
 import { partnerRoutes, settingsRoutes } from "./settings";
@@ -93,6 +94,7 @@ export function createApp(deps: Deps) {
   app.route("/my", myMessageRoutes());
   app.route("/my", myPhotoRoutes());
   app.route("/my", myTodoRoutes());
+  app.route("/my", mySeenBeforeRoutes());
   // Before the routers mounted at "/", whose Office-only guards would otherwise catch /items.
   app.route("/items", itemRoutes());
   app.route("/photos", photoRoutes());
@@ -115,6 +117,7 @@ export function createApp(deps: Deps) {
   app.route("/jobs", jobBookRoutes());
   // Before the routes for one Job, which would take its name for a number.
   app.route("/jobs", claimRoutes());
+  app.route("/jobs", seenBeforeRoutes());
   app.route("/jobs", jobRoutes());
   app.route("/", visitRoutes());
   app.route("/", partRoutes());

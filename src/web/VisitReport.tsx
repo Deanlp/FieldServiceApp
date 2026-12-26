@@ -9,6 +9,7 @@ import { ItemSearch } from "./ItemSearch";
 import { Link, navigate, useAddress } from "./router";
 import { dayLabel, todayInCapeTown } from "./Schedule";
 import { OtherPhotos, PhotoSlots, type Album, type Photo } from "./Photos";
+import { SeenBeforeTyped } from "./SeenBefore";
 import { InBigin } from "./TechDay";
 import { applianceName, ErrorText, explain, Page, PrivateNumberNote, say, useLoad } from "./ui";
 import { draftOf, draftsOf, forget, keep, NOTHING_YET, partsOf, REPORT_SENT, sendDraft, toReport, useDrafts, useTryingAgain, type Draft, type Filled, type ReportSent, type Sent } from "./unsent";
@@ -55,7 +56,7 @@ function missing(f: Filled, visit: VisitToReport | null): string | null {
 }
 
 /** The report itself, the same for the technician and the office. */
-function ReportFields({ value: f, visit, onChange }: { value: Filled; visit: VisitToReport | null; onChange: (changes: Partial<Filled>) => void }) {
+function ReportFields({ value: f, visit, mine, onChange }: { value: Filled; visit: VisitToReport | null; mine?: boolean; onChange: (changes: Partial<Filled>) => void }) {
   const addPart = () => f.part.trim() && onChange({ parts: partsOf(f), part: "", number: "" });
   return (
     <>
@@ -69,6 +70,7 @@ function ReportFields({ value: f, visit, onChange }: { value: Filled; visit: Vis
           <input autoCapitalize="characters" autoComplete="off" maxLength={100} value={f.serialNumber ?? visit?.appliance.serialNumber ?? ""} onChange={(e) => onChange({ serialNumber: e.target.value })} />
         </label>
       </div>
+      {visit && <SeenBeforeTyped mine={mine} serial={f.serialNumber ?? visit.appliance.serialNumber} jobId={visit.jobId} />}
       <fieldset>
         <legend>Is the job finished?</legend>
         {[true, false].map((yes) => (
@@ -224,7 +226,7 @@ function WriteReport({ id, me, visit, draft, reload }: { id: string; me: string;
     <>
       {album && <PhotoSlots album={album} />}
       <fieldset className="stack" disabled={busy}>
-        <ReportFields value={now} visit={visit} onChange={change} />
+        <ReportFields mine value={now} visit={visit} onChange={change} />
       </fieldset>
       {album && <div className="stack"><h2>Other photos</h2><OtherPhotos album={album} /></div>}
       {notKept && <p className="note">This phone doesn't keep what you type here. Don't close the app before the report is saved.</p>}

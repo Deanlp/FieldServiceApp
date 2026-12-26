@@ -139,6 +139,7 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "DELETE /todos/:id": (id) => ["office", `/todos/${id.todo}`],
   "PATCH /my/todos/:id": (id) => ["technician", `/my/todos/${id.todo}`, { done: true }],
   "GET /my/jobs/:id": (id) => ["technician", `/my/jobs/${id.job}`],
+  "POST /my/jobs/:id/seen-before": (id) => ["technician", `/my/jobs/${id.job}/seen-before`, { serialNumber: "000123" }],
   "GET /my/visits/:id": (id) => ["technician", `/my/visits/${id.planned}`],
   "GET /my/visits/:id/messages/new": (id) => ["technician", `/my/visits/${id.planned}/messages/new`],
   "POST /my/visits/:id/messages": (id) => ["technician", `/my/visits/${id.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: "Hi" }],
@@ -177,7 +178,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
 /** Checked in a test of their own below, or with nothing of a business in them. */
 const OTHERWISE = [
   "GET /health", "GET /me", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
-  "POST /contacts", "POST /jobs", "POST /jobs/alike", "POST /todos", "POST /my/todos", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
+  "POST /contacts", "POST /jobs", "POST /jobs/alike", "POST /jobs/seen-before", "POST /todos", "POST /my/todos", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
   "GET /jobs/counts", "GET /jobs/claim.xlsx", "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}", "GET /job-reader", "POST /job-reader/read",
 ];
 
@@ -267,6 +268,18 @@ describe("two businesses in one app", () => {
     const { h, first, second } = await setup();
     expect([first.jobNumber, second.jobNumber]).toEqual([90001, 90001]);
     for (const me of [first, second]) expect((await h.call("GET", "/api/jobs/AR90001", undefined, me.owner)).body.id).toBe(me.ids.job);
+  });
+
+  it("never see each other's jobs for the same serial number", async () => {
+    const { h, first, second } = await setup();
+    await env.DB.prepare("UPDATE job SET serial_number = '0000604', model = business_id").run();
+    for (const me of [first, second]) {
+      for (const [path, cookie] of [["/api/jobs/seen-before", me.owner], [`/api/my/jobs/${me.ids.job}/seen-before`, me.techCookie]] as const) {
+        const { body } = await h.call("POST", path, { serialNumber: "0000604", jobId: me.ids.job }, cookie);
+        const business = me === first ? FIRST_BUSINESS : OTHER;
+        expect(body.map((j: { appliance: { model: string } }) => j.appliance.model)).toEqual([business, business]);
+      }
+    }
   });
 
   it("can't link a new record to one of the other's", async () => {

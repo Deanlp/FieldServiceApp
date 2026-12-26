@@ -5,6 +5,7 @@ import { PhoneLine } from "./Contacts";
 import { OtherPhotos, PhotoSlots, type Album, type Photo } from "./Photos";
 import { Link, setQuery, useAddress } from "./router";
 import { MyTodos } from "./Todos";
+import { SeenBefore } from "./SeenBefore";
 import { dayLabel, neededText, ResultPill, todayInCapeTown } from "./Schedule";
 import { applianceName, Page, Pill, StatusPill, useLoad } from "./ui";
 import { useDrafts } from "./unsent";
@@ -210,6 +211,7 @@ export function TechJob({ job, me }: { job: string; me: string }) {
             <p className="notes">{j.reportedFault}</p>
             {j.faultCategory && <p className="muted small">Fault category: {j.faultCategory}</p>}
           </section>
+          <SeenBefore mine serial={a.serialNumber} jobId={j.id} />
           <section>
             <h2>Visits</h2>
             <ul className="list">
