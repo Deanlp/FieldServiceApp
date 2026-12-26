@@ -508,6 +508,87 @@ describe("finding the way", { timeout: 60_000 }, () => {
       await office.getByRole("link", { name: "Marguerite van der Voorbeeld-Placeholder" }).waitFor();
     });
 
+    it("has no box to paste into while no service is connected", async () => {
+      await office.goto("/jobs/new");
+      await office.getByRole("button", { name: "Save the job" }).waitFor();
+      await office.waitForLoadState("networkidle");
+      expect(await office.getByLabel("Email, WhatsApp or phone note").count()).toBe(0);
+    });
+
+    it("fills in the form from a pasted message, marks what it filled in, and saves only when a person does", async () => {
+      // The part is off in the app as it ships, so this stands in for the server's two answers.
+      const nobody = { name: null, phone: null, street: null, suburb: null, gateCode: null, billingName: null, billingPhone: null, partnerId: null, partnerReference: null, applianceType: null, brand: null, model: null, serialNumber: null, problem: null, fee: null, customers: [], payers: [] };
+      let answer: object | null = null;
+      await office.route("**/api/job-reader", (r) => r.fulfill({ json: { on: true } }));
+      await office.route("**/api/job-reader/read", (r) => (answer ? r.fulfill({ json: { ...nobody, ...answer } }) : r.fulfill({ status: 502, json: { error: "reader_failed" } })));
+      const paste = async (text: string, next: object | null) => {
+        answer = next;
+        await office.getByLabel("Email, WhatsApp or phone note").fill(text);
+        await office.getByRole("button", { name: "Fill in the job" }).click();
+      };
+      const field = (name: string) => office.getByLabel(name).first();
+      try {
+        await office.goto("/jobs/new");
+        await office.getByLabel("Email, WhatsApp or phone note").waitFor();
+        expect(await flaws(office)).toEqual([]);
+        await field("Gate code").fill("#77");
+
+        await paste("The oven at Nandi's", null);
+        await office.getByText("Couldn't read the message. Try again, or fill in the form yourself.").waitFor();
+        expect(await field("Gate code").inputValue()).toBe("#77");
+
+        // A tenant who is new, and an agent who pays.
+        await paste("The fridge at 18 Acorn Street, Milkwood is not cold.", { name: "Zanele Pretend", phone: "071 555 0123", street: "18 Acorn Street", suburb: "Milkwood", billingName: "Milkwood Property Managers", applianceType: "Fridge / freezer", brand: "Defy", problem: "Not cold", fee: "client" });
+        await office.getByText("Check every field before you save.").waitFor();
+        expect(await field("Street address").inputValue()).toBe("18 Acorn Street");
+        expect(await field("Problem").inputValue()).toBe("Not cold");
+        expect(await office.getByRole("combobox", { name: /^Appliance/ }).inputValue()).toBe("Fridge / freezer");
+        expect(await office.getByLabel("Billing contact is the same person").isChecked()).toBe(false);
+        expect(await field("Model").inputValue()).toBe("");
+        expect(await field("Gate code").inputValue()).toBe("#77"); // a person typed it, and the message says nothing of it
+        const marks = () => office.locator("form .from").count();
+        expect(await marks()).toBe(5); // the address, the appliance, the make, the problem and the fee
+        await field("Problem").fill("Not cold, and noisy");
+        expect(await marks()).toBe(4);
+        await office.setViewportSize({ width: 1280, height: 900 });
+        expect(await flaws(office)).toEqual([]);
+        await shot("read-wide");
+        await office.setViewportSize(PHONE);
+        expect(await flaws(office)).toEqual([]);
+        await shot("read-phone");
+
+        // Nobody has the number, so the person is added with what the message says.
+        await office.getByText("No contact has this number yet.").waitFor();
+        await office.getByRole("button", { name: "New contact from the message" }).first().click();
+        await expect.poll(() => heading(office).textContent()).toBe("New contact at the address");
+        expect(await office.getByLabel("Name").inputValue()).toBe("Zanele Pretend");
+        expect(await office.getByLabel("Phone").inputValue()).toBe("071 555 0123");
+        expect(await office.getByLabel("Street address").inputValue()).toBe("18 Acorn Street");
+        await office.getByRole("button", { name: "Save", exact: true }).click();
+        await expect.poll(() => field("Problem").inputValue()).toBe("Not cold, and noisy");
+        expect(await field("Street address").inputValue()).toBe("18 Acorn Street");
+        expect(await office.getByText("No contact has this number yet.").count()).toBe(0);
+
+        // Another message takes away what the first one filled in, and finds somebody by the number.
+        const known = await (await office.request.get(`${new URL(office.url()).origin}/api/contacts/${contact.id}`)).json();
+        await paste("Nandi called about the hob", { name: "Nandi", phone: "082 123 4567", applianceType: "Hob", problem: "Doesn't light", customers: [known] });
+        await office.getByText("Found by the phone number. The message says Nandi.").waitFor();
+        expect(await field("Suburb").inputValue()).toBe("Milkwood");
+        expect(await field("Street address").inputValue()).toContain("14 Kettle Lane");
+        expect(await office.getByRole("combobox", { name: /^Make/ }).inputValue()).toBe("");
+        expect(await office.getByLabel("Billing contact is the same person").isChecked()).toBe(true);
+        expect(await flaws(office)).toEqual([]);
+        await shot("read-known");
+        await office.getByRole("button", { name: "Save the job" }).click();
+        await expect.poll(() => heading(office).textContent()).toMatch(/^AR900\d\d$/);
+        await office.getByText("Doesn't light").first().waitFor();
+        await office.getByRole("link", { name: "Nandi Example" }).first().waitFor();
+      } finally {
+        await office.unroute("**/api/job-reader");
+        await office.unroute("**/api/job-reader/read");
+      }
+    });
+
     it("the warranty goes with the partner, also when the job is changed later", async () => {
       await office.goto(`/jobs/AR${paid.number}`);
       await office.getByRole("button", { name: "Edit the people" }).click();

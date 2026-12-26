@@ -1,4 +1,4 @@
-import { CrmError, DistanceError, LedgerError, type Adapters, type Crm, type Ledger } from "./index";
+import { CrmError, DistanceError, LedgerError, ReaderError, type Adapters, type Crm, type Ledger } from "./index";
 
 const notConfigured = (name: string) => () => {
   throw new Error(`${name} adapter is not configured yet`);
@@ -25,6 +25,12 @@ export function unconfiguredAdapters(): Adapters {
     mailer: { ready: false, send: notConfigured("Mailer") },
     ledger: unconnectedLedger,
     crm: unconnectedCrm,
+    jobReader: {
+      ready: false,
+      read: async () => {
+        throw new ReaderError("No AI service is connected yet.", false);
+      },
+    },
     distance: {
       roundTrip: () => {
         throw new DistanceError("Travel km can't be worked out yet: the maps service isn't connected. See the README section on connecting Geoapify.", false);

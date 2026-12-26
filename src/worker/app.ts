@@ -6,6 +6,7 @@ import { biginCopyRoutes } from "./bigin-copy";
 import { hasOutsideAccounts, type BusinessDb } from "./business";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
+import { jobReaderRoutes } from "./job-reader";
 import { jobRoutes, unlessFromBigin, type JobTransitionListener } from "./jobs";
 import { itemRoutes } from "./ledger";
 import { logProblem } from "./log";
@@ -40,10 +41,11 @@ const FEATURE_ROUTES: Record<keyof Features, string[]> = {
   itemSearch: ["/items/*"],
   contactPush: ["/contacts/:id/sync/*"],
   biginCopy: ["/bigin-copy/*"],
+  jobReader: ["/job-reader/read"],
 };
 
 /** Parts that use the business's own account somewhere else. */
-const OUTSIDE = new Set<string>(["contactPush", "itemSearch", "biginCopy"] satisfies (keyof Features)[]);
+const OUTSIDE = new Set<string>(["contactPush", "itemSearch", "biginCopy", "jobReader"] satisfies (keyof Features)[]);
 
 const notFound: MiddlewareHandler<AppContext> = async (c) => c.json({ error: "not_found" }, 404);
 const withOutsideAccounts: MiddlewareHandler<AppContext> = async (c, next) => (hasOutsideAccounts(c.var.db) ? next() : c.json({ error: "not_found" }, 404));
@@ -96,6 +98,7 @@ export function createApp(deps: Deps) {
   app.route("/todos", todoRoutes());
   app.route("/staff", staffRoutes());
   app.route("/bigin-copy", biginCopyRoutes());
+  app.route("/job-reader", jobReaderRoutes());
   app.route("/partners", partnerRoutes());
   app.route("/settings/base-address", baseAddressRoutes());
   app.route("/settings", settingsRoutes());

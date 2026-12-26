@@ -12,10 +12,11 @@ Written for the privacy check (#44) on 25 December 2026. Change it when a table,
 | To-dos | What to do, for whom, by which day and for which job, who made it, and who ticked it off and when | Office and owner. A technician sees their own |
 | Photos | The picture, what is on it, and who added it and when. A signed release form can hold a name and a signature. A photo is drawn again on the phone before it is sent, which leaves out the place and the phone that are hidden in the original | The same people as the job, after signing in. There is no public link |
 | Client messages | Which message, for whom, at which number, the text, and who opened it in WhatsApp | Office and owner |
+| Messages that were read for a new job | Only how many on the last day, so that it can't run up a bill. Never the text | Nobody, on any screen |
 | Users | Name, email, phone, role and last sign-in | Owner. The office sees the technicians' names in the planner |
 | Sign-ins | A fingerprint of each session and each code, never the code or session itself, and the number of tries per network address in the current hour | Nobody, on any screen |
 
-Not stored, and there is no field for it: ID numbers, card numbers, bank details, passwords and payments. The app warns when somebody types a number that looks like one of these into a problem, a note, a visit report or a message.
+Not stored, and there is no field for it: ID numbers, card numbers, bank details, passwords and payments. The app warns when somebody types a number that looks like one of these into a problem, a note, a visit report, a message or the box for a pasted message.
 
 Technicians' locations are not asked for or stored.
 
@@ -28,6 +29,7 @@ Technicians' locations are not asked for or stored.
 | Resend | Staff email addresses and their sign-in codes | No client details are in an email |
 | WhatsApp | The text that somebody opens in WhatsApp, and the number it is for | From then on it is in that person's own WhatsApp, on their own phone. The number and the text are in the link that opens WhatsApp |
 | Bigin | Still the place of record. The app can only read it, once the copy is switched on | |
+| An AI service that reads a pasted message | Nothing yet: none is connected, and the part is switched off (ADR 0023) | Once one is, the whole pasted text goes there, with the names, numbers and address in it. #81 names the service and its model here, where it works, and what its terms say about training and keeping. The app refuses to send a text that seems to hold an ID, card or bank account number |
 | Phones and computers | Nothing from the server is kept. What somebody searches for stays in the open tab, and never in an address | One exception: a visit report that a technician typed stays on that phone until it is saved. See below |
 
 **An unsent report on a phone** holds what the technician typed: the result, the report in their words, the parts, and a changed model or serial number. The app adds only the ids of the visit and the person, and no name, phone number or address. The phone's own screen lock protects it. It goes when the report is saved, when the technician throws it away, or when they sign out, after a warning. Somebody else who signs in on that phone doesn't see it. "Sign out all devices" doesn't remove it, and it can't be sent until that person signs in again.
@@ -49,6 +51,7 @@ Technicians' locations are not asked for or stored.
 |---|---|
 | Sign-in codes, sessions and counts of tries | Deleted in the night after they run out |
 | Gate codes | Wiped when the job closes |
+| A pasted message for a new job | Not kept by the app. It is gone when somebody leaves the form or saves the job |
 | An unsent report on a phone | Until it is saved, thrown away or signed out |
 | An unsent photo | Until it is sent, or the app is closed |
 | Everything else | Until the owner decides on a period. The app has no button yet to delete or make nameless a contact or a job. A photo can only be taken away by who added it, until the report of the visit is in or the job is closed |

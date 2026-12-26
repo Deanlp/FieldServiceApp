@@ -23,7 +23,7 @@ export interface Contact {
   fromBigin: boolean;
 }
 /** What a person fills in on the form. */
-type Details = Pick<Contact, "kind" | "name" | "phones" | "email" | "addresses">;
+export type Details = Pick<Contact, "kind" | "name" | "phones" | "email" | "addresses">;
 export interface SyncStatus {
   status: "pending" | "ok" | "failed";
   externalId: string | null;
@@ -269,7 +269,8 @@ export function ContactForm({
   onCancel,
   onSaved,
 }: {
-  initial?: Contact;
+  /** What to start with. Without an id it is somebody new. */
+  initial?: Details & { id?: string };
   title?: string;
   find?: string;
   onCancel?: () => void;

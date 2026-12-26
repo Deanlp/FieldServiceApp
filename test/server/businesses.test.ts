@@ -7,7 +7,7 @@ import { harness } from "../support/auth";
 
 /** Two businesses in one database: neither may ever see or change anything of the other (#33, ADR 0010). */
 
-const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true };
+const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, jobReader: true };
 const OTHER = "other-business";
 const here = { lat: -34.5, lng: 18.5, accuracyMeters: 12 };
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -168,7 +168,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
 const OTHERWISE = [
   "GET /health", "GET /me", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
   "POST /contacts", "POST /jobs", "POST /jobs/alike", "POST /todos", "POST /my/todos", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
-  "GET /jobs/counts", "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
+  "GET /jobs/counts", "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}", "GET /job-reader", "POST /job-reader/read",
 ];
 
 describe("two businesses in one app", () => {
@@ -238,6 +238,19 @@ describe("two businesses in one app", () => {
     const save = async (cookie: string) => (await h.call("POST", "/api/contacts", { kind: "person", name: "New", phones: ["082 123 4567"], email: "same@home.example" }, cookie)).body.warnings;
     expect((await save(first.owner)).map((w: any) => w.contactName)).toEqual(["First Person", "First Person"]);
     expect((await save(second.owner)).map((w: any) => w.contactName)).toEqual(["Second Person", "Second Person"]);
+  });
+
+  it("a pasted message only finds the first one's own contacts, and the other has no reading service", async () => {
+    const { h, first, second } = await setup();
+    const read = async (cookie: string) => {
+      h.deps.reader.answers = [{ phone: "082 123 4567" }];
+      return await h.call("POST", "/api/job-reader/read", { text: "Ring 082 123 4567" }, cookie);
+    };
+    const { body } = await read(first.owner);
+    expect(body.customers.length).toBeGreaterThan(0);
+    for (const c of body.customers) expect(c.name).toBe("First Person");
+    expect((await read(second.owner)).status).toBe(404);
+    expect((await h.call("GET", "/api/job-reader", undefined, second.owner)).body).toEqual({ on: false });
   });
 
   it("each count their own job numbers, and open their own job by its number", async () => {
@@ -310,7 +323,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "job", "job_assigned", "job_bigin", "ledger_item", "part_order", "partner", "photo", "picklist_item", "todo", "visit", "visit_before", "visit_bigin", "visit_part"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "client_message", "contact", "contact_bigin", "contact_company", "job", "job_assigned", "job_bigin", "job_reader_use", "ledger_item", "part_order", "partner", "photo", "picklist_item", "todo", "visit", "visit_before", "visit_bigin", "visit_part"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);

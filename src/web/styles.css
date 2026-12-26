@@ -114,6 +114,9 @@ legend { font-weight: 600; font-size: 15px; margin-bottom: 5px; padding: 0; }
 .tag.warn { background: var(--warn-bg); color: var(--warn); }
 .tag.good { background: var(--good-bg); color: var(--good); }
 .tag.main { background: var(--tint); color: var(--brand); }
+/* Under the field, so that the fields in one row stay level */
+label > .from { order: 1; align-self: flex-start; }
+legend .from { vertical-align: 1px; margin-left: 6px; }
 
 /* Lists: one line between rows, and the whole row opens the next screen */
 .list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
@@ -250,3 +253,11 @@ table.stats th { font-size: 13px; color: var(--muted); border-top: 0; }
 table.stats .num { text-align: right; white-space: nowrap; width: 4.5rem; }
 table.stats .bar { display: block; height: 6px; margin-top: 4px; border-radius: 3px; background: var(--brand); }
 .sync-line + .sync-line { border-top: 1px solid var(--border); padding-top: 10px; }
+
+/* A new job with the box to paste a message into. On a wide screen the message stays in view beside the form. */
+.with-paste { display: grid; gap: 20px; }
+.paste > button { justify-self: start; align-self: flex-start; }
+@media (min-width: 1100px) {
+  .with-paste { grid-template-columns: 1fr 1.5fr; gap: 32px; align-items: start; }
+  .paste { position: sticky; top: 20px; }
+}

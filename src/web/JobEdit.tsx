@@ -27,13 +27,13 @@ export const ERRORS: Record<string, string> = {
 };
 
 export function PicklistSelect({
-  label, list, value, onChange, lists, onListsChange, required,
+  label, list, value, onChange, lists, onListsChange, required, mark,
 }: {
-  label: string; list: ListKey; value: string; onChange: (v: string) => void; lists: Picklists; onListsChange: () => Promise<void>; required?: boolean;
+  label: string; list: ListKey; value: string; onChange: (v: string) => void; lists: Picklists; onListsChange: () => Promise<void>; required?: boolean; mark?: ReactNode;
 }) {
   return (
     <label>
-      {label}
+      {label}{mark}
       <select
         required={required}
         value={value}
@@ -129,10 +129,10 @@ export function ContactPicker({ label, find, chosen, other, onChange, onAdd }: {
 export type Fee = "client" | "partner" | "warranty";
 export const feeFields = (fee: Fee) => ({ warranty: fee === "warranty", feeBeforeVisit: fee === "client" });
 
-export function FeeSelect({ value, onChange, partner }: { value: Fee | ""; onChange: (fee: Fee) => void; partner?: Pick<Partner, "joinsSmegClaim"> }) {
+export function FeeSelect({ value, onChange, partner, mark }: { value: Fee | ""; onChange: (fee: Fee) => void; partner?: Pick<Partner, "joinsSmegClaim">; mark?: ReactNode }) {
   return (
     <label>
-      Assessment fee
+      Assessment fee{mark}
       <select required value={value} onChange={(e) => onChange(e.target.value as Fee)}>
         {value === "" && <option value="">Choose…</option>}
         <option value="client">Client pays before the visit</option>

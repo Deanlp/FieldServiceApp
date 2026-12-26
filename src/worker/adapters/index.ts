@@ -1,3 +1,4 @@
+import type { NoteQuestion } from "../../domain/job-note";
 import type { BiginModule, BiginRecord } from "../../domain/bigin-record";
 /**
  * Outside systems the app talks to. Each sits behind an interface so tests can
@@ -105,9 +106,21 @@ export interface Distance {
   roundTrip(base: string, address: string): Promise<RoundTrip>;
 }
 
+/** The AI service couldn't read a message. Its message never holds any of the text. */
+export class ReaderError extends OutsideSystemError {}
+
+/** The AI service that reads a pasted message for a new Job (ADR 0023). */
+export interface JobReader {
+  /** Whether the app is connected to one. */
+  ready: boolean;
+  /** Asks it, and gives back the answer as it is: `checkAnswer` in src/domain/job-note.ts decides what of it counts. */
+  read(question: NoteQuestion): Promise<unknown>;
+}
+
 export interface Adapters {
   mailer: Mailer;
   ledger: Ledger;
   crm: Crm;
   distance: Distance;
+  jobReader: JobReader;
 }
