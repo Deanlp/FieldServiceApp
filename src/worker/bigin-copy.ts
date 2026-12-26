@@ -7,6 +7,7 @@ import { requireOwner } from "./auth";
 import { inGroups, json, planDeletedJobs, planDeletedVisits, planJobs, planVisits, settleDoing, type Note, type Plan, type Reason } from "./bigin-jobs";
 import type { BusinessDb } from "./business";
 import { phoneRow } from "./contacts";
+import { SWITCHED } from "./job-numbers";
 import { sha256Hex } from "./crypto";
 import { logProblem } from "./log";
 
@@ -33,7 +34,7 @@ const MAX_DELETED_PAGES = 10;
 const QUERIES: Record<Step, number> = { Accounts: 18, Contacts: 18, Pipelines: 15, Events: 12, "Deleted visits": 9, "Deleted jobs": 9 };
 const EMPTY_PAGE_QUERIES = 3;
 /** The smallest Cloudflare plan allows 50 queries in a scheduled run, and finding out what to do takes a few. A usual pass fits in two runs. */
-const QUERIES_PER_RUN = 43;
+const QUERIES_PER_RUN = 45;
 /** Read a little more than what changed since the last pass, because Bigin's clock and ours may differ. */
 const OVERLAP_MS = 10 * 60_000;
 /** A page that takes longer than this has died, so that another may do it. */
@@ -143,7 +144,7 @@ const fromTheStart = (db: BusinessDb, run: Run) => [
   db
     .prepare(
       `UPDATE bigin_run SET module = 'Accounts', page_token = NULL, page_token_expires_at = NULL, busy_until = NULL,
-         companies = 0, people = 0, jobs = 0, visits = 0, added = 0, changed = 0, linked = 0, same = 0, skipped = 0, removed = 0 WHERE id = ? AND business_id = :business`,
+         companies = 0, people = 0, jobs = 0, visits = 0, added = 0, changed = 0, linked = 0, same = 0, skipped = 0, removed = 0, highest = 0 WHERE id = ? AND business_id = :business`,
     )
     .bind(run.id),
   ...(run.trial ? [clearNotes(db, true), clearSeen(db)] : []),
@@ -188,14 +189,25 @@ async function savePage(db: BusinessDb, run: Run, page: Read, now: number): Prom
     db
       .prepare(
         `UPDATE bigin_run SET module = ?, page_token = ?, page_token_expires_at = ?, busy_until = NULL, last_error = ?, last_error_at = ?, finished_at = ?,
-           ${readAs ? `${readAs} = ${readAs} + ?, ` : ""}added = added + ?, changed = changed + ?, linked = linked + ?, same = same + ?, skipped = skipped + ?, removed = removed + ?
+           ${readAs ? `${readAs} = ${readAs} + ?, ` : ""}added = added + ?, changed = changed + ?, linked = linked + ?, same = same + ?, skipped = skipped + ?, removed = removed + ?, highest = MAX(highest, ?)
          WHERE id = ? AND business_id = :business`,
       )
       .bind(
         next ?? step, page.next?.token ?? null, page.next?.expiresAt ?? null, page.problem?.message.slice(0, 300) ?? null, page.problem ? now : null, next ? null : now,
-        ...(readAs ? [plan?.read.length ?? 0] : []), count.added, count.changed, count.linked, count.same, count.skipped, count.removed, run.id,
+        ...(readAs ? [plan?.read.length ?? 0] : []), count.added, count.changed, count.linked, count.same, count.skipped, count.removed, plan?.highest ?? 0, run.id,
       ),
   );
+  if (ends && !trial) {
+    // The switch needs to know when everything was last read, and the highest job number in Bigin.
+    writes.push(
+      db
+        .prepare(
+          `INSERT INTO bigin_switch (business_id, read_all_at, highest) SELECT business_id, iif(since IS NULL, started_at, NULL), highest FROM bigin_run WHERE id = ? AND business_id = :business
+           ON CONFLICT (business_id) DO UPDATE SET read_all_at = COALESCE(excluded.read_all_at, read_all_at), highest = iif(excluded.read_all_at IS NULL, MAX(highest, excluded.highest), excluded.highest)`,
+        )
+        .bind(run.id),
+    );
+  }
   if (ends) {
     writes.push(db.prepare("DELETE FROM bigin_run WHERE business_id = :business AND trial = ? AND id != ?").bind(run.trial, run.id));
     // Of what a check read, only numbers and emails that more than one record has are still needed.
@@ -218,7 +230,7 @@ async function planContacts(db: BusinessDb, trial: boolean, module: ContactModul
 
   const ids = json(records.map((r) => r.biginId));
   const [links, byPhone, byEmail, seen] = (await db.batch([
-    db.prepare("SELECT bigin_id, contact_id, hash FROM contact_bigin WHERE business_id = :business AND module = ? AND bigin_id IN (SELECT value FROM json_each(?))").bind(module, ids),
+    db.prepare("SELECT bigin_id, contact_id, hash, here_at FROM contact_bigin WHERE business_id = :business AND module = ? AND bigin_id IN (SELECT value FROM json_each(?))").bind(module, ids),
     db
       .prepare(
         `SELECT p.e164 AS key, c.id, c.name FROM contact_phone p JOIN contact c ON c.id = p.contact_id
@@ -232,7 +244,7 @@ async function planContacts(db: BusinessDb, trial: boolean, module: ContactModul
       )
       .bind(json(records.flatMap((r) => r.email ?? [])), kind),
     db.prepare("SELECT bigin_id FROM bigin_seen WHERE business_id = :business AND module = ? AND key IN (SELECT 'id:' || value FROM json_each(?))").bind(module, ids),
-  ])) as [D1Result<{ bigin_id: string; contact_id: string; hash: string }>, D1Result<Free>, D1Result<Free>, D1Result<{ bigin_id: string }>];
+  ])) as [D1Result<{ bigin_id: string; contact_id: string; hash: string; here_at: number | null }>, D1Result<Free>, D1Result<Free>, D1Result<{ bigin_id: string }>];
 
   const linkOf = new Map(links.results.map((l) => [l.bigin_id, l]));
   const free = [...byPhone.results, ...byEmail.results];
@@ -247,6 +259,11 @@ async function planContacts(db: BusinessDb, trial: boolean, module: ContactModul
     if (done.has(r.biginId)) continue;
     done.add(r.biginId);
     read.push(r);
+    const link = linkOf.get(r.biginId);
+    if (link?.here_at) {
+      count.same++;
+      continue;
+    }
     const note = (reason: Reason, detail: string) => notes.push({ biginId: r.biginId, name: r.name, reason, detail });
     if (!r.name) {
       r.name = r.email ?? r.phones[0] ?? "No name";
@@ -256,7 +273,6 @@ async function planContacts(db: BusinessDb, trial: boolean, module: ContactModul
     if (wrong.length > 0) note("check_number", wrong.join(", "));
 
     const hash = await sha256Hex(JSON.stringify(r));
-    const link = linkOf.get(r.biginId);
     if (link) {
       if (link.hash === hash) count.same++;
       else {
@@ -352,6 +368,20 @@ function saveContacts(db: BusinessDb, module: ContactModule, contacts: Planned[]
   });
 }
 
+/** Whether a pass is going on. */
+export const copyIsBusy = async (db: BusinessDb) => (await openRun(db)) !== null;
+/** Turns the copy on, or keeps it on, and reads everything in Bigin once more. Only while no pass is going on. */
+export const readEverything = (db: BusinessDb, now: number) => [
+  ...clearCheck(db),
+  db.prepare("INSERT INTO app_setting (business_id, key, value) VALUES (:business, ?, ?) ON CONFLICT (business_id, key) DO NOTHING").bind(ON, String(now)),
+  newRun(db, false, null, now),
+];
+export const turnCopyOff = (db: BusinessDb) => db.prepare("DELETE FROM app_setting WHERE key = ? AND business_id = :business").bind(ON);
+export const copyIsOn = isOn;
+/** The last copy that went to the end. */
+export const lastCopy = (db: BusinessDb) => lastRun(db, false);
+const isSwitched = async (db: BusinessDb) => (await db.prepare(`SELECT ${SWITCHED} AS yes`).first<{ yes: number }>())!.yes === 1;
+
 /** On the schedule: goes on with a check or a copy that isn't finished, and starts the next pass while the copy is on. */
 export async function continueCopy(db: BusinessDb, crm: Crm, clock: Clock) {
   if (!crm.ready) return;
@@ -436,7 +466,8 @@ export function biginCopyRoutes() {
   r.use(requireOwner);
 
   const view = async (db: BusinessDb, crm: Crm) => {
-    const [on, open, check, copy, contacts, work] = await Promise.all([
+    const [switched, on, open, check, copy, contacts, work] = await Promise.all([
+      isSwitched(db),
       isOn(db), openRun(db), lastRun(db, true), lastRun(db, false),
       db
         .prepare("SELECT COUNT(*) FILTER (WHERE module = 'Accounts') AS companies, COUNT(*) FILTER (WHERE module = 'Contacts') AS people FROM contact_bigin WHERE business_id = :business")
@@ -445,7 +476,7 @@ export function biginCopyRoutes() {
     ]);
     const last = on ? copy : check;
     return {
-      connected: crm.ready, on, copied: { ...contacts!, ...work! },
+      connected: crm.ready, switched, on, copied: { ...contacts!, ...work! },
       running: open && shownRun(open),
       last: last && shownRun(last),
       report: last ? await report(db, !on) : null,
@@ -460,6 +491,8 @@ export function biginCopyRoutes() {
     const action = c.req.param("action");
     const refuse = (error: string) => c.json({ error }, 409);
     if (action !== "stop" && !deps.crm.ready) return refuse("bigin_not_connected");
+    // After the switch nothing is copied any more (ADR 0030).
+    if ((action === "check" || action === "start") && (await isSwitched(db))) return refuse("already_switched");
     const [on, open] = await Promise.all([isOn(db), openRun(db)]);
 
     if (action === "check") {
@@ -472,14 +505,10 @@ export function biginCopyRoutes() {
       if (open) return refuse("still_running");
       // Started again while it is on, it reads everything once more: that also picks up what a person has cleared up.
       if (!on && !(await lastRun(db, true))) return refuse("check_first");
-      await db.batch([
-        ...clearCheck(db),
-        db.prepare("INSERT INTO app_setting (business_id, key, value) VALUES (:business, ?, ?) ON CONFLICT (business_id, key) DO NOTHING").bind(ON, String(now)),
-        newRun(db, false, null, now),
-      ]);
+      await db.batch(readEverything(db, now));
     } else {
       await db.batch([
-        db.prepare("DELETE FROM app_setting WHERE key = ? AND business_id = :business").bind(ON),
+        turnCopyOff(db),
         db.prepare("DELETE FROM bigin_run WHERE business_id = :business AND finished_at IS NULL"),
         ...clearCheck(db),
       ]);

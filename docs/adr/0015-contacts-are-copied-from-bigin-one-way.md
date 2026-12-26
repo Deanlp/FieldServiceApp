@@ -8,7 +8,7 @@ Agreed on 25 December 2026 (#38). Builds on ADR 0006: until the switch (#58), Bi
 - **A page at a time.** A pass reads companies, then people, newest change first, and then jobs and visits (ADR 0016). Each page's changes and the place to go on from are saved together, so a pass that stops goes on from the same page. While the owner's screen is open it asks for one page after the other. Otherwise the schedule does a few pages every 15 minutes, as many as stay inside the limits of Cloudflare's smallest plan.
 - **After the first pass** each run asks only for what changed since ten minutes before the last one began.
 - **Who is who.** Bigin's own id is kept with the contact (`contact_bigin`). Without one, a contact that was already here is joined when exactly one has the same number or email. With two, the Bigin record is left out and listed for a person. Two Bigin records are never joined to each other: the screen lists the numbers and emails that they share.
-- **A copied contact is read-only here**, and says "Change this in Bigin".
+- **A copied contact is read-only here** until the switch (ADR 0030), and says "Change this in Bigin".
 
 ## What is copied
 

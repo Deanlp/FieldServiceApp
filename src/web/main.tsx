@@ -20,6 +20,7 @@ import { SignIn } from "./SignIn";
 import { StatsView } from "./Stats";
 import { MyDay, MyJobs, TechJob } from "./TechDay";
 import { explain, Loading, Page, Problem, Toast } from "./ui";
+import { Switch, SwitchJobs } from "./Switch";
 import { TodosView } from "./Todos";
 import { draftsOf, forget } from "./unsent";
 import { throwAway, unsentPhotos } from "./unsent-photos";
@@ -47,6 +48,7 @@ const OFFICE: Screens = {
   "/people/:contact": ({ contact }, user) => <ContactView key={contact} id={contact!} owner={user.isOwner} />,
   "/people/:contact/new-job": ({ contact }) => <NewJobFor key={contact} contactId={contact!} />,
   ...(FEATURES.warranty && { "/warranty": () => <Page title="SMEG warranty"><WarrantyOverview onOpenJob={openJob} /></Page> }),
+  ...(FEATURES.biginSwitch && { "/switch/jobs": () => <SwitchJobs /> }),
   ...(FEATURES.stats && { "/stats": () => <Page title="Stats"><StatsView /></Page> }),
 };
 const OWNER: Screens = {
@@ -55,6 +57,7 @@ const OWNER: Screens = {
   "/people/:contact/merge": ({ contact }) => <MergeContact key={contact} id={contact!} />,
   ...(FEATURES.biginCopy && { "/bigin-copy": () => <BiginCopy /> }),
   ...(FEATURES.biginBackup && { "/bigin-backup": () => <BiginBackup /> }),
+  ...(FEATURES.biginSwitch && { "/switch": () => <Switch /> }),
   ...(FEATURES.booksLinks && { "/zoho-books": () => <BookLinks /> }),
   "/users": (_, user) => <Users me={user} />,
 };
@@ -91,6 +94,7 @@ const TECHNICIAN_TABS: Tab[] = [
 const EXTRAS = [
   FEATURES.warranty && { to: "/warranty", label: "SMEG warranty" },
   FEATURES.stats && { to: "/stats", label: "Stats" },
+  FEATURES.biginSwitch && { to: "/switch/jobs", label: "Open jobs before the switch" },
 ].filter((x) => x !== false);
 
 const screensOf = (user: User) => (user.isOwner ? OWNER : user.role === "office" ? OFFICE : TECHNICIAN);
@@ -146,6 +150,7 @@ function Menu({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           {user.isOwner && <Link to="/settings" onClick={close}>Settings</Link>}
           {user.isOwner && FEATURES.biginCopy && <Link to="/bigin-copy" onClick={close}>Copy from Bigin</Link>}
           {user.isOwner && FEATURES.biginBackup && <Link to="/bigin-backup" onClick={close}>Photos and backup of Bigin</Link>}
+          {user.isOwner && FEATURES.biginSwitch && <Link to="/switch" onClick={close}>Switch from Bigin</Link>}
           {user.isOwner && FEATURES.booksLinks && <Link to="/zoho-books" onClick={close}>Numbers from Zoho Books</Link>}
           {user.isOwner && <Link to="/users" onClick={close}>Users</Link>}
           <button className="link" onClick={onSignOut}>Sign out</button>

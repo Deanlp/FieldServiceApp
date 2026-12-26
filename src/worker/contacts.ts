@@ -110,7 +110,7 @@ export async function loadContacts(db: BusinessDb, ids: string[]): Promise<Conta
   >(
     db,
     ids,
-    `SELECT c.id, c.kind, c.name, c.email, c.notes, o.id AS company_id, o.name AS company_name, b.contact_id IS NOT NULL AS from_bigin FROM contact c
+    `SELECT c.id, c.kind, c.name, c.email, c.notes, o.id AS company_id, o.name AS company_name, (b.contact_id IS NOT NULL AND b.here_at IS NULL) AS from_bigin FROM contact c
      LEFT JOIN contact_company l ON l.contact_id = c.id LEFT JOIN contact o ON o.id = l.company_id LEFT JOIN contact_bigin b ON b.contact_id = c.id
      WHERE c.id IN (:ids) AND c.business_id = :business`,
     "SELECT contact_id, COALESCE(e164, as_typed) AS phone FROM contact_phone WHERE contact_id IN (:ids) ORDER BY position",

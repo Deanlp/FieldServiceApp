@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { applyEvent, isOpen, JOB_STATUSES, jobLabels, waitsForFee, type ClosingReason, type JobEvent, type JobState, type JobStatus } from "../domain/job-lifecycle";
-import { FIRST_OWN_NUMBER, parseJobRef } from "../domain/job-number";
+import { parseJobRef } from "../domain/job-number";
+import { NEXT_NUMBER } from "./job-numbers";
 import { nextLine } from "../domain/next-line";
 import { searchDigits } from "../domain/phone";
 import { allHere } from "../domain/part-status";
@@ -348,7 +349,7 @@ export function jobRoutes() {
     };
     await db.batch([
       db
-        .prepare(`INSERT INTO job (business_id, number, ${Object.keys(row).join(", ")}) VALUES (:business, (SELECT COALESCE(MAX(number), ${FIRST_OWN_NUMBER - 1}) + 1 FROM job WHERE number >= ${FIRST_OWN_NUMBER} AND business_id = :business), ${Object.keys(row).map(() => "?").join(", ")})`)
+        .prepare(`INSERT INTO job (business_id, number, ${Object.keys(row).join(", ")}) VALUES (:business, ${NEXT_NUMBER}, ${Object.keys(row).map(() => "?").join(", ")})`)
         .bind(...Object.values(row)),
       db.prepare("INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status) VALUES (?, ?, ?, ?, NULL, 'To book')").bind(
         crypto.randomUUID(), id, now, c.var.user.id,

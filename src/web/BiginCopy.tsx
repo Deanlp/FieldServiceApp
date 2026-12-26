@@ -32,6 +32,8 @@ type Word = { word: string; count: number };
 type Shared = { value: string; people: { name: string; contactId: string | null }[]; more: number };
 interface View {
   connected: boolean;
+  /** The business works in the app now, so nothing is copied any more. */
+  switched: boolean;
   on: boolean;
   copied: { companies: number; people: number; jobs: number; visits: number };
   running: Run | null;
@@ -48,6 +50,7 @@ const ERRORS: Record<string, string> = {
   check_first: "Do a check first.",
   still_running: "It's still busy. Wait until it has finished.",
   copy_is_on: "The copy is already on.",
+  already_switched: "You work in the app now, so nothing is copied from Bigin any more.",
 };
 const when = (ms: number) => new Date(ms).toLocaleString("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Johannesburg" });
 const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
@@ -96,6 +99,7 @@ export function BiginCopy() {
   return (
     <Page title="Copy from Bigin" back={back} sub="Bigin stays as it is: the app only reads it">
       {!view.connected && <p className="note">The app isn't connected to Bigin yet.</p>}
+      {view.switched && <p className="note good">{ERRORS.already_switched}</p>}
       <ErrorText>{error}</ErrorText>
 
       {running ? (
@@ -110,10 +114,10 @@ export function BiginCopy() {
       )}
 
       {on && <p>The copy is on: {all(view.copied)} are here, and changes in Bigin follow within 30 minutes.</p>}
-      {!on && !running && last && <p>If this looks right, start the copy. It adds these people, jobs and visits here and keeps them up to date from Bigin.</p>}
-      {!on && !running && !last && <p>Do a check first. It reads Bigin and shows what a copy would do, and adds nothing.</p>}
+      {!on && !view.switched && !running && last && <p>If this looks right, start the copy. It adds these people, jobs and visits here and keeps them up to date from Bigin.</p>}
+      {!on && !view.switched && !running && !last && <p>Do a check first. It reads Bigin and shows what a copy would do, and adds nothing.</p>}
 
-      {view.connected && (
+      {view.connected && !view.switched && (
         <div className="row">
           {on ? (
             <>
