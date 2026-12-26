@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { PartStatus } from "../domain/bigin-job";
 import { applyEvent, isOpen, JOB_STATUSES, jobLabels, waitsForFee, type ClosingReason, type JobEvent, type JobState, type JobStatus } from "../domain/job-lifecycle";
-import { parseJobRef } from "../domain/job-number";
+import { FIRST_OWN_NUMBER, parseJobRef } from "../domain/job-number";
 import { nextLine } from "../domain/next-line";
 import { searchDigits } from "../domain/phone";
 import type { AppContext } from "./app";
@@ -238,11 +238,13 @@ async function readDetails(db: BusinessDb, b: Record<string, any>, now: Job | nu
     const c = await contact(b.payerId, "payer_not_found");
     set("payer_id", c.id, "Billing contact", c.name);
   }
+  let partner: { id: string; name: string; joinsSmegClaim: boolean | number } | null = now?.partner ?? null;
   if ("payerReference" in b) set("payer_reference", short(b.payerReference), "Billing contact's number");
   if ("partnerId" in b) {
     const id = text(b.partnerId);
     // A partner that was switched off since stays on the Jobs it has.
-    const partner = id === null ? null : id === now?.partner?.id ? now.partner : ((await db.prepare("SELECT id, name FROM partner WHERE id = ? AND active = 1 AND business_id = :business").bind(id).first<{ id: string; name: string }>()) ?? fail("partner_not_available")!);
+    partner = id === null ? null : id === now?.partner?.id ? now.partner
+      : ((await db.prepare("SELECT id, name, joins_smeg_claim AS joinsSmegClaim FROM partner WHERE id = ? AND active = 1 AND business_id = :business").bind(id).first<{ id: string; name: string; joinsSmegClaim: number }>()) ?? fail("partner_not_available")!);
     set("partner_id", partner?.id ?? null, "Partner", partner?.name ?? null);
   }
   if ("partnerReference" in b) set("partner_reference", short(b.partnerReference), "Partner number");
@@ -267,8 +269,10 @@ async function readDetails(db: BusinessDb, b: Record<string, any>, now: Job | nu
 
   if (typeof b.warranty === "boolean") set("warranty", b.warranty ? 1 : 0, "Warranty job", yesNo(b.warranty));
   if (typeof b.feeBeforeVisit === "boolean") set("fee_before_visit", b.feeBeforeVisit ? 1 : 0, "Client pays before the visit", yesNo(b.feeBeforeVisit));
-  // The partner's rule decides whether it joins the monthly claim, so without one it would never be claimed.
-  if ((columns.warranty ?? (now?.warranty ? 1 : 0)) === 1 && (columns.partner_id === undefined ? !now?.partner : columns.partner_id === null)) fail("warranty_partner_required");
+  // A Warranty Job waits for the monthly claim, so it needs a partner that joins it. One whose partner stopped joining since stays as it is.
+  const newWarranty = columns.warranty === 1 && !now?.warranty;
+  const newPartner = columns.partner_id !== undefined && columns.partner_id !== (now?.partner?.id ?? null);
+  if ((columns.warranty ?? (now?.warranty ? 1 : 0)) === 1 && (!partner || ((newWarranty || newPartner) && !partner.joinsSmegClaim))) fail("warranty_partner_required");
   return { columns, words };
 }
 
@@ -352,13 +356,33 @@ export function jobRoutes() {
     };
     await db.batch([
       db
-        .prepare(`INSERT INTO job (business_id, number, ${Object.keys(row).join(", ")}) VALUES (:business, (SELECT COALESCE(MAX(number), 1000) + 1 FROM job WHERE business_id = :business), ${Object.keys(row).map(() => "?").join(", ")})`)
+        .prepare(`INSERT INTO job (business_id, number, ${Object.keys(row).join(", ")}) VALUES (:business, (SELECT COALESCE(MAX(number), ${FIRST_OWN_NUMBER - 1}) + 1 FROM job WHERE number >= ${FIRST_OWN_NUMBER} AND business_id = :business), ${Object.keys(row).map(() => "?").join(", ")})`)
         .bind(...Object.values(row)),
       db.prepare("INSERT INTO job_event (id, job_id, at, by_user, from_status, to_status) VALUES (?, ?, ?, ?, NULL, 'To book')").bind(
         crypto.randomUUID(), id, now, c.var.user.id,
       ),
     ]);
     return c.json(await loadJob(c, id), 201);
+  });
+
+  /**
+   * Jobs that the one being filled in may already be: one with the same partner number, or an open one for the same person or phone number
+   * and the same kind of appliance. It is asked before saving, and only warns. It is a POST so that nothing typed is in an address.
+   */
+  r.post("/alike", async (c) => {
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
+    const { results } = await c.var.db
+      .prepare(
+        `SELECT j.number, j.status, j.appliance_type AS appliance, cu.name AS customerName, (j.partner_id IS ?1 AND lower(j.partner_reference) = lower(?2)) IS 1 AS same_number
+         FROM job j JOIN contact cu ON cu.id = j.customer_id
+         WHERE j.business_id = :business AND ((j.partner_id = ?1 AND lower(j.partner_reference) = lower(?2))
+           OR (j.status IN (${JOB_STATUSES.filter(isOpen).map((s) => `'${s}'`).join(",")}) AND j.appliance_type = ?4 AND (j.customer_id = ?3 OR EXISTS (
+             SELECT 1 FROM contact_phone theirs JOIN contact_phone ours ON ours.national = theirs.national WHERE theirs.contact_id = j.customer_id AND ours.contact_id = ?3 AND ours.national != ''))))
+         ORDER BY same_number DESC, j.number DESC LIMIT 5`,
+      )
+      .bind(text(b.partnerId), text(b.partnerReference), text(b.customerId), text(b.appliance?.type))
+      .all<{ number: number; status: string; appliance: string; customerName: string; same_number: number }>();
+    return c.json(results.map(({ same_number, ...job }) => ({ ...job, samePartnerNumber: same_number === 1 })));
   });
 
   /** A page of Jobs, newest first: `status` (one or more) or `open`, words to search for in `q`, and `page`. */

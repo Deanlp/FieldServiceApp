@@ -33,19 +33,22 @@ export interface SyncStatus {
   syncedAt: number | null;
 }
 type OpenContact = Contact & { people: Contact[]; sync?: { zohoBooks: SyncStatus | null } };
-interface Warning {
+export interface Warning {
   field: "phone" | "email";
   value: string;
   contactId: string;
   contactName: string;
 }
 
+/** Whether what somebody searched for is a phone number, or part of one. */
+export const looksLikePhone = (q: string) => /^[+\d\s()\-.]{3,}$/.test(q.trim());
+
 /** A number to call, or one that somebody has to look at first. */
 export const PhoneLine = ({ phone }: { phone: string }) =>
   isPhone(phone) ? <a href={`tel:${phone}`} className="big-link">{displayPhone(phone)}</a> : <p>{phone} <Pill tone="warn">Check this number</Pill></p>;
 
-/** Find a contact, at /people. With `forJob`, at /jobs/new: who is the new job for? */
-export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
+/** Find a contact, at /people. */
+export function ContactSearch() {
   const [q, setQ] = useState(useAddress().find);
   const [results, setResults] = useState<Contact[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -68,20 +71,15 @@ export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
     return () => clearTimeout(t);
   }, [q]);
 
-  const looksLikePhone = /^[+\d\s()\-.]{3,}$/.test(q.trim());
+  const number = looksLikePhone(q);
   const add = (
-    <Link className={`button${results.length || !forJob ? " secondary" : ""}`} to={`/people/new${forJob ? "?job=yes" : ""}`} find={looksLikePhone ? q.trim() : undefined}>
-      New contact{looksLikePhone && results.length === 0 ? ` for ${q.trim()}` : ""}
+    <Link className="button secondary" to="/people/new" find={number ? q.trim() : undefined}>
+      New contact{number && results.length === 0 ? ` for ${q.trim()}` : ""}
     </Link>
   );
 
   return (
-    <Page
-      title={forJob ? "New job" : "People"}
-      sub={forJob && "First find the person at the address, or add them"}
-      back={forJob ? { to: "/jobs", label: "Jobs" } : undefined}
-      action={!forJob && add}
-    >
+    <Page title="People" action={add}>
       <label className="form">
         Find a contact
         <input type="search" placeholder="Phone number, name or email" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -91,7 +89,7 @@ export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
         <ul className="list">
           {results.map((c) => (
             <li key={c.id}>
-              <Link className="item" to={`/people/${c.id}${forJob ? "/new-job" : ""}`}>
+              <Link className="item" to={`/people/${c.id}`}>
                 <strong>{c.name}</strong>
                 <span>{c.phones.map(displayPhone).join(", ")}</span>
                 {(c.company || c.addresses[0]?.suburb) && <span className="muted small">{c.company?.name ?? c.addresses[0]!.suburb}</span>}
@@ -101,7 +99,6 @@ export function ContactSearch({ forJob = false }: { forJob?: boolean }) {
         </ul>
       )}
       {q.trim().length >= 2 && results.length === 0 && !error && <p className="muted">No matching contact.</p>}
-      {forJob && <p>{add}</p>}
     </Page>
   );
 }
@@ -264,19 +261,23 @@ const ERRORS: Record<string, string> = {
 
 const EMPTY: Details = { kind: "person", name: "", phones: [], email: null, addresses: [{ line: "", suburb: "" }] };
 
-/** Edits a contact, or adds one at /people/new. With ?job=yes it goes on to that contact's new job. */
+/** Edits a contact, or adds one, at /people/new or while a new job is filled in. `find` is the number or name that was searched for. */
 export function ContactForm({
   initial: given,
+  title,
+  find,
   onCancel,
   onSaved,
 }: {
   initial?: Contact;
+  title?: string;
+  find?: string;
   onCancel?: () => void;
   onSaved?: (c: Contact, warnings: Warning[]) => void;
 }) {
-  const { query, find: phone } = useAddress();
-  const forJob = query.get("job") === "yes";
-  const initial: Details & { id?: string } = given ?? { ...EMPTY, phones: phone ? [phone] : [] };
+  const { find: searched } = useAddress();
+  const known = find ?? searched;
+  const initial: Details & { id?: string } = given ?? { ...EMPTY, ...(looksLikePhone(known) ? { phones: [known] } : { name: known }) };
   const [kind, setKind] = useState(initial.kind);
   const [name, setName] = useState(initial.name);
   const [phones, setPhones] = useState(initial.phones.length ? initial.phones.map(displayPhone) : [""]);
@@ -305,7 +306,7 @@ export function ContactForm({
         : await api<{ contact: Contact; warnings: Warning[] }>("POST", "/contacts", body);
       say(`${res.contact.name} is saved`);
       if (onSaved) onSaved(res.contact, res.warnings);
-      else navigate(`/people/${res.contact.id}${forJob && !res.warnings.length ? "/new-job" : ""}`, { replace: true, note: { duplicates: res.warnings } });
+      else navigate(`/people/${res.contact.id}`, { replace: true, note: { duplicates: res.warnings } });
     } catch (err) {
       setError(explain(err, "Couldn't save the contact.", ERRORS));
       setOddNumber(err instanceof ApiError && err.code === "invalid_phone");
@@ -315,7 +316,7 @@ export function ContactForm({
   }
 
   return (
-    <Page title={initial.id ? "Edit contact" : "New contact"} back={initial.id ? undefined : forJob ? { to: "/jobs/new", label: "New job" } : { to: "/people", label: "People" }}>
+    <Page title={title ?? (initial.id ? "Edit contact" : "New contact")} back={onCancel ? undefined : { to: "/people", label: "People" }}>
     <form onSubmit={save} className="stack form">
       <div className="chips" role="group" aria-label="Kind of contact">
         <button type="button" aria-pressed={kind === "person"} onClick={() => setKind("person")}>Person</button>
@@ -347,7 +348,7 @@ export function ContactForm({
       <ErrorText>{error}</ErrorText>
       {error && oddNumber && <button type="button" className="secondary" disabled={busy} onClick={() => save()}>Save it as it is</button>}
       <div className="row">
-        <button type="button" className="secondary" onClick={onCancel ?? (() => navigate(forJob ? "/jobs/new" : "/people", { replace: true }))}>Cancel</button>
+        <button type="button" className="secondary" onClick={onCancel ?? (() => navigate("/people", { replace: true }))}>Cancel</button>
         <button disabled={busy}>{busy ? "Saving…" : "Save"}</button>
       </div>
     </form>

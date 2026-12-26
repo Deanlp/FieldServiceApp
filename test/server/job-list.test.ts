@@ -29,33 +29,33 @@ describe("searching the Jobs", () => {
     const agent = await t.contact("Peter Sample", "+27 83 555 0122");
     const company = await t.contact("Milkwood Rentals", "021 555 0000", { kind: "organisation" });
     await env.DB.prepare("INSERT INTO contact_company (contact_id, business_id, company_id) VALUES (?, 'happy-appliances', ?)").bind(agent.id, company.id).run();
-    await t.job(nandi.id, { partnerId: "smeg", partnerReference: "000104", appliance: { type: "Oven", brand: "SMEG", model: "OV-DEMO60", serialNumber: "SN-DEMO_0604" } }); // 1001
-    await t.job(nandi.id, { payerId: agent.id, payerReference: "WO-88", serviceAddress: { line: "2 Lantern Road", suburb: "Seaview" }, appliance: { type: "Dishwasher" } }); // 1002
-    await t.job(agent.id, { serviceAddress: { line: "9 Harbour Steps", suburb: "Fynbos Park" } }); // 1003
+    await t.job(nandi.id, { partnerId: "smeg", partnerReference: "000104", appliance: { type: "Oven", brand: "SMEG", model: "OV-DEMO60", serialNumber: "SN-DEMO_0604" } }); // 90001
+    await t.job(nandi.id, { payerId: agent.id, payerReference: "WO-88", serviceAddress: { line: "2 Lantern Road", suburb: "Seaview" }, appliance: { type: "Dishwasher" } }); // 90002
+    await t.job(agent.id, { serviceAddress: { line: "9 Harbour Steps", suburb: "Fynbos Park" } }); // 90003
     return t;
   }
 
   it.each<[string, string, number[]]>([
-    ["name", "nandi", [1002, 1001]],
-    ["billing contact", "Peter Sample", [1003, 1002]],
-    ["company of the billing contact", "rentals", [1003, 1002]],
-    ["AR number", "ar1002", [1002]],
-    ["number without AR", "1003", [1003]],
-    ["partner number", "000104", [1001]],
-    ["partner", "smeg", [1001]],
-    ["billing contact's own number", "wo-88", [1002]],
-    ["suburb", "FYNBOS", [1003]],
-    ["street", "lantern road", [1002]],
-    ["phone, with spaces", "082 555 0101", [1002, 1001]],
-    ["phone, the end of it", "0122", [1003, 1002]],
-    ["phone, the international way", "+27 82 555 0101", [1002, 1001]],
-    ["serial number", "demo_0604", [1001]],
-    ["appliance", "dishwasher", [1002]],
-    ["two words from different places", "nandi seaview", [1002]],
+    ["name", "nandi", [90002, 90001]],
+    ["billing contact", "Peter Sample", [90003, 90002]],
+    ["company of the billing contact", "rentals", [90003, 90002]],
+    ["AR number", "ar90002", [90002]],
+    ["number without AR", "90003", [90003]],
+    ["partner number", "000104", [90001]],
+    ["partner", "smeg", [90001]],
+    ["billing contact's own number", "wo-88", [90002]],
+    ["suburb", "FYNBOS", [90003]],
+    ["street", "lantern road", [90002]],
+    ["phone, with spaces", "082 555 0101", [90002, 90001]],
+    ["phone, the end of it", "0122", [90003, 90002]],
+    ["phone, the international way", "+27 82 555 0101", [90002, 90001]],
+    ["serial number", "demo_0604", [90001]],
+    ["appliance", "dishwasher", [90002]],
+    ["two words from different places", "nandi seaview", [90002]],
     ["words that never go together", "nandi fynbos", []],
     ["a character that means something in SQL", "100%", []],
     ["a quote", "o'brien", []],
-    ["only spaces", "   ", [1003, 1002, 1001]],
+    ["only spaces", "   ", [90003, 90002, 90001]],
   ])("finds them by %s", async (_, q, found) => {
     expect(await (await filled()).find(q)).toEqual(found);
   });
@@ -67,10 +67,10 @@ describe("searching the Jobs", () => {
 
   it("goes together with the status", async () => {
     const { call, find, list } = await filled();
-    await call("POST", `/jobs/${(await list("?q=1001")).jobs[0]!.id}/transition`, { to: "Closed", reason: "Repaired" });
-    expect(await find("nandi", "&open=true")).toEqual([1002]);
-    expect(await find("nandi", "&status=Closed")).toEqual([1001]);
-    expect(await find("nandi")).toEqual([1002, 1001]);
+    await call("POST", `/jobs/${(await list("?q=90001")).jobs[0]!.id}/transition`, { to: "Closed", reason: "Repaired" });
+    expect(await find("nandi", "&open=true")).toEqual([90002]);
+    expect(await find("nandi", "&status=Closed")).toEqual([90001]);
+    expect(await find("nandi")).toEqual([90002, 90001]);
   });
 });
 
@@ -86,8 +86,8 @@ describe("the Job list", () => {
     await call("POST", `/jobs/${paid.id}/step`, { step: "feePaid" });
     await call("POST", `/jobs/${closed.id}/transition`, { to: "Closed", reason: "Repaired" });
 
-    expect(await numbers("?status=To%20book")).toEqual([1003, 1001, 1004, 1002]);
-    expect(await numbers("?open=true")).toEqual([1004, 1003, 1002, 1001]);
+    expect(await numbers("?status=To%20book")).toEqual([90003, 90001, 90004, 90002]);
+    expect(await numbers("?open=true")).toEqual([90004, 90003, 90002, 90001]);
     expect((await list("?status=To%20book")).jobs.map((j) => j.next)).toEqual(["Book the first visit", "Book the first visit", "Waiting for the assessment fee", "Waiting for the assessment fee"]);
     expect(await call("GET", "/jobs/counts")).toEqual({
       "To book": 4, "In progress": 0, "To check": 0, "Waiting for approval": 0, "Waiting for parts": 0, "To submit to SMEG": 0, Closed: 1,

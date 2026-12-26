@@ -29,7 +29,7 @@ describe("creating a Job", () => {
 
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
-      number: 1001,
+      number: 90001,
       status: "To book",
       labels: ["Waiting for fee"],
       feeBeforeVisit: true,
@@ -56,7 +56,48 @@ describe("creating a Job", () => {
     const first = await post("/api/jobs", quickJob(customer.id));
     const second = await post("/api/jobs", quickJob(customer.id));
 
-    expect([first.body.number, second.body.number]).toEqual([1001, 1002]);
+    expect([first.body.number, second.body.number]).toEqual([90001, 90002]);
+  });
+
+  it("gives everybody who saves at the same moment a number of their own", async () => {
+    const { post, contact } = await office();
+    const customer = await contact({ name: "Nandi Example" });
+    const saved = await Promise.all(Array.from({ length: 8 }, () => post("/api/jobs", quickJob(customer.id))));
+    expect(saved.map((r) => r.status)).toEqual(Array(8).fill(201));
+    expect(saved.map((r) => r.body.number).sort()).toEqual([90001, 90002, 90003, 90004, 90005, 90006, 90007, 90008]);
+  });
+
+  it("stays clear of the numbers that Bigin still gives out", async () => {
+    const { post, contact } = await office();
+    const customer = await contact({ name: "Nandi Example" });
+    const copied = (await post("/api/jobs", quickJob(customer.id))).body;
+    await env.DB.prepare("UPDATE job SET number = 5001 WHERE id = ?").bind(copied.id).run();
+    expect((await post("/api/jobs", quickJob(customer.id))).body.number).toBe(90001);
+    expect((await post("/api/jobs", quickJob(customer.id))).body.number).toBe(90002);
+  });
+
+  it("bills a landlord while the tenant is at the address, and leaves both contacts as they are", async () => {
+    const { post, get, contact } = await office();
+    const tenant = await contact({ name: "Tenant", addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }] });
+    const landlord = await contact({ name: "Landlord", phones: ["083 555 0122"], addresses: [{ line: "2 Lantern Road", suburb: "Seaview" }] });
+    const res = await post("/api/jobs", { ...quickJob(tenant.id), payerId: landlord.id, serviceAddress: { line: "14 Kettle Lane, cottage", suburb: "Milkwood" }, gateCode: "#4321" });
+    expect(res.body).toMatchObject({ customer: { name: "Tenant" }, payer: { name: "Landlord", phone: "+27835550122" }, serviceAddress: { line: "14 Kettle Lane, cottage" }, gateCode: "#4321" });
+    expect((await get(`/api/contacts/${tenant.id}`)).body.addresses).toEqual([{ line: "14 Kettle Lane", suburb: "Milkwood" }]);
+    expect((await get(`/api/contacts/${landlord.id}`)).body.addresses).toEqual([{ line: "2 Lantern Road", suburb: "Seaview" }]);
+  });
+
+  it("always starts in To book, and waits for the fee only when the client pays it", async () => {
+    const { post, contact } = await office();
+    const customer = await contact({ name: "Nandi Example" });
+    const make = async (more: object) => (await post("/api/jobs", { ...quickJob(customer.id), ...more, status: "Closed" })).body;
+    const client = { warranty: false, feeBeforeVisit: true };
+    const partner = { warranty: false, feeBeforeVisit: false };
+    const warranty = { warranty: true, feeBeforeVisit: false };
+    expect(await make(client)).toMatchObject({ status: "To book", labels: ["Waiting for fee"] });
+    expect(await make({ ...client, partnerId: "smeg" })).toMatchObject({ status: "To book", labels: ["Waiting for fee"] }); // out of warranty
+    expect(await make({ ...partner, partnerId: "azoza" })).toMatchObject({ status: "To book", labels: [], warranty: false });
+    expect(await make({ ...warranty, partnerId: "smeg" })).toMatchObject({ status: "To book", labels: [], warranty: true });
+    expect(await make({ ...warranty, partnerId: "azoza" })).toEqual({ error: "warranty_partner_required" });
   });
 
   it("records a different Payer, a Partner and both references for a warranty job", async () => {
@@ -115,9 +156,9 @@ describe("creating a Job", () => {
     const customer = await contact({ name: "Nandi Example" });
     const { body: job } = await post("/api/jobs", quickJob(customer.id));
 
-    expect((await get("/api/jobs/AR1001")).body).toEqual((await get(`/api/jobs/${job.id}`)).body);
-    expect((await get("/api/jobs/ar1001")).body.id).toBe(job.id);
-    for (const other of ["AR1002", "1001", "AR", "AR1001x"]) expect((await get(`/api/jobs/${other}`)).status).toBe(404);
+    expect((await get("/api/jobs/AR90001")).body).toEqual((await get(`/api/jobs/${job.id}`)).body);
+    expect((await get("/api/jobs/ar90001")).body.id).toBe(job.id);
+    for (const other of ["AR90002", "90001", "AR", "AR90001x"]) expect((await get(`/api/jobs/${other}`)).status).toBe(404);
   });
 
   it("opens a Job by id", async () => {
@@ -132,7 +173,54 @@ describe("creating a Job", () => {
   });
 });
 
+describe("a Job that may be there already", () => {
+  const alike = async (post: Awaited<ReturnType<typeof office>>["post"], body: object) => (await post("/api/jobs/alike", body)).body as { number: number; samePartnerNumber: boolean }[];
+
+  it("has the same partner number, open or closed", async () => {
+    const { post, contact } = await office();
+    const [nandi, peter] = [await contact({ name: "Nandi Example" }), await contact({ name: "Peter Sample", phones: ["083 555 0122"] })];
+    const { body: job } = await post("/api/jobs", { ...quickJob(nandi.id), partnerId: "azoza", partnerReference: "Az-000205" });
+    await post(`/api/jobs/${job.id}/transition`, { to: "Closed", reason: "Repaired" });
+    const asked = { customerId: peter.id, partnerId: "azoza", partnerReference: " az-000205 ", appliance: { type: "Dishwasher" } };
+    expect(await alike(post, asked)).toEqual([{ number: job.number, status: "Closed", appliance: "Oven", customerName: "Nandi Example", samePartnerNumber: true }]);
+    expect(await alike(post, { ...asked, partnerId: "smeg" })).toEqual([]);
+    expect(await alike(post, { ...asked, partnerReference: "000206" })).toEqual([]);
+    expect(await alike(post, { ...asked, partnerId: "", partnerReference: "" })).toEqual([]);
+    expect(await alike(post, {})).toEqual([]);
+  });
+
+  it("is open, for the same person or phone number and the same kind of appliance", async () => {
+    const { post, contact } = await office();
+    const nandi = await contact({ name: "Nandi Example", phones: ["082 123 4567", "021 555 0199"] });
+    const again = await contact({ name: "N. Example", phones: ["+27 21 555 0199"] });
+    const other = await contact({ name: "Peter Sample", phones: ["083 555 0122"] });
+    const { body: job } = await post("/api/jobs", { ...quickJob(nandi.id), payerId: other.id });
+    const oven = (customerId: string, type = "Oven") => alike(post, { customerId, appliance: { type } });
+    for (const id of [nandi.id, again.id]) expect(await oven(id)).toMatchObject([{ number: job.number, samePartnerNumber: false }]);
+    expect(await oven(nandi.id, "Dishwasher")).toEqual([]);
+    expect(await oven(other.id)).toEqual([]); // whoever gets the bill has many of them
+    await post(`/api/jobs/${job.id}/transition`, { to: "Closed", reason: "Repaired" });
+    expect(await oven(nandi.id)).toEqual([]);
+  });
+
+  it("isn't found by a contact without a number, and only warns", async () => {
+    const { post, contact } = await office();
+    const [a, b] = [await contact({ name: "Nandi Example", phones: [] }), await contact({ name: "Peter Sample", phones: [] })];
+    await post("/api/jobs", quickJob(a.id));
+    expect(await alike(post, { customerId: b.id, appliance: { type: "Oven" } })).toEqual([]);
+    expect((await post("/api/jobs", quickJob(a.id))).status).toBe(201);
+  });
+});
+
 describe("changing a Job", () => {
+  it("takes a warranty only with a partner that joins the monthly claim", async () => {
+    const { patch } = await made();
+    expect((await patch({ partnerId: "azoza", warranty: true })).body.error).toBe("warranty_partner_required");
+    expect((await patch({ partnerId: "smeg", warranty: true, feeBeforeVisit: false })).body).toMatchObject({ warranty: true, partner: { id: "smeg" } });
+    for (const partnerId of ["azoza", null]) expect((await patch({ partnerId })).body.error).toBe("warranty_partner_required");
+    expect((await patch({ partnerId: "azoza", warranty: false })).body).toMatchObject({ warranty: false, partner: { id: "azoza" } });
+  });
+
   async function made() {
     const o = await office();
     const tenant = await o.contact({ name: "Nandi Example", addresses: [{ line: "14 Kettle Lane", suburb: "Milkwood" }] });
@@ -197,7 +285,7 @@ describe("changing a Job", () => {
     expect((await patch({ appliance: { model: "ov-1" } })).body).toEqual({ ...job, appliance: { ...job.appliance, model: "OV-1" } });
     expect((await patch({ appliance: { model: "OV-1" }, partnerReference: "000052" })).status).toBe(200);
     expect((await patch({})).status).toBe(200);
-    expect((await patch({ status: "Closed", number: 5, fromBigin: true })).body).toMatchObject({ status: "To book", number: 1001 });
+    expect((await patch({ status: "Closed", number: 5, fromBigin: true })).body).toMatchObject({ status: "To book", number: 90001 });
     expect(await history()).toHaveLength(1);
     expect((await patch({ partnerReference: "" })).body.partnerReference).toBeNull();
   });
@@ -302,7 +390,7 @@ describe("a Contact's Jobs", () => {
     const res = await get(`/api/contacts/${agent.id}/jobs`);
 
     expect(res.body).toEqual([
-      { id: job.body.id, number: 1001, status: "To book", createdAt: job.body.createdAt, applianceType: "Oven", reportedFault: "Lower oven burner cutting out", roles: ["Payer"] },
+      { id: job.body.id, number: 90001, status: "To book", createdAt: job.body.createdAt, applianceType: "Oven", reportedFault: "Lower oven burner cutting out", roles: ["Payer"] },
     ]);
     expect((await get(`/api/contacts/${tenant.id}/jobs`)).body[0].roles).toEqual(["Customer"]);
   });

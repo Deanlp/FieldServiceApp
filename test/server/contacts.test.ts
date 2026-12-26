@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { harness } from "../support/auth";
 
@@ -126,6 +127,15 @@ describe("finding a contact", () => {
 
     expect((await search("example")).map((c: { name: string }) => c.name)).toEqual(["Nandi Example"]);
     expect((await search("NANDI@")).map((c: { name: string }) => c.name)).toEqual(["Nandi Example"]);
+  });
+
+  it("finds the people of a company by its name, after the company itself", async () => {
+    const { create, search } = await office();
+    const company = (await create({ kind: "organisation", name: "Seaview Rentals" })).body.contact;
+    const agent = (await create({ ...person, name: "Aisha Testcase" })).body.contact;
+    await create({ ...person, name: "Somebody Else" });
+    await env.DB.prepare("INSERT INTO contact_company (contact_id, business_id, company_id) VALUES (?, 'happy-appliances', ?)").bind(agent.id, company.id).run();
+    expect((await search("seaview")).map((c: { name: string }) => c.name)).toEqual(["Seaview Rentals", "Aisha Testcase"]);
   });
 
   it("returns nothing for a search shorter than 2 characters", async () => {

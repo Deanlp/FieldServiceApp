@@ -109,7 +109,8 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["a message that needs something filled in", () => "/jobs/AR501/message?kind=parts-ordered", () => "Message", "Fill in [date] first."],
     ["a company", () => "/people/company", () => "Milkwood Rentals", "Peter Sample"],
     ["a new contact", () => "/people/new", () => "New contact"],
-    ["the job form", () => `/people/${contact.id}/new-job`, () => "New job", "For Nandi Example"],
+    ["a new job for a contact", () => `/people/${contact.id}/new-job`, () => "New job", "Nandi Example"],
+    ["a new job for another appliance", () => `/jobs/new?like=AR${paid.number}`, () => "New job", "Marguerite van der Voorbeeld-Placeholder"],
     ["Settings", () => "/settings", () => "Settings", "Partners"],
     ["Users", () => "/users", () => "Users", "Themba Technician"],
   ])("the owner's: %s", (_, address, title, ready) => check(office, address(), title(), ready));
@@ -155,7 +156,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
       [`/jobs/AR${paid.number}`, ["Edit the people"]],
       [`/jobs/AR${paid.number}`, ["Edit the appliance"]],
       [`/people/${contact.id}`, ["Edit"]],
-      [`/people/${contact.id}/new-job`, ["+ Make, model, serial number, billing contact", "Warranty job"]],
+      [`/people/${contact.id}/new-job`, ["+ Purchase date, fault category, billing contact's own number"]],
       ["/settings", ["Change the wording", "Edit"]],
       ["/users", ["Edit"]],
     ];
@@ -405,7 +406,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.getByText("Nandi Example").first().waitFor();
     await tabTo("New job");
     await office.keyboard.press("Enter");
-    await tabTo("Find a contact");
+    await tabTo("Contact at the address");
     await type("084 555 0133");
     await office.getByText("New contact for 084 555 0133").waitFor();
     await tabTo("New contact for");
@@ -415,7 +416,9 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await tabTo("Suburb");
     await type("Seaview");
     await office.keyboard.press("Enter");
-    await office.getByText("For Aisha Testcase").waitFor();
+    await office.getByText("Aisha Testcase's own address stays as it is.").waitFor();
+    expect(await office.getByLabel("Suburb").inputValue()).toBe("Seaview");
+    expect(at(office)).toBe("/jobs/new");
     await office.getByRole("option", { name: "Oven" }).first().waitFor({ state: "attached" });
     await tabTo("Appliance");
     await type("Oven");
@@ -426,6 +429,96 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await expect.poll(() => heading(office).textContent()).toMatch(/^AR\d+$/);
     await office.getByText(/AR\d+ is saved/).waitFor();
     expect(at(office)).toMatch(/^\/jobs\/AR\d+$/);
+  });
+
+  describe("a new job", () => {
+    const shot = async (name: string) => { if (SHOTS) await office.screenshot({ path: `${SHOTS}/newjob-${name}.png`, fullPage: true }); };
+    const pick = async (find: string, q: string, name: RegExp) => {
+      await office.getByLabel(find, { exact: true }).fill(q);
+      await office.getByRole("button", { name }).click();
+    };
+
+    it("bills somebody new, keeps what was filled in, and warns about a job that is there already", async () => {
+      await office.setViewportSize(PHONE);
+      await office.goto("/jobs");
+      await office.getByRole("link", { name: "New job" }).click();
+      await office.getByRole("button", { name: "Save the job" }).waitFor();
+      expect(await flaws(office)).toEqual([]);
+      await shot("empty");
+      await pick("Contact at the address", "nandi", /^Nandi Example/);
+      await expect.poll(() => office.getByLabel("Suburb").inputValue()).toBe("Milkwood");
+      await office.getByLabel("Street address").fill("14 Kettle Lane, the cottage");
+      await office.getByLabel("Gate code, if there is one").fill("#0000");
+      await office.getByRole("combobox", { name: "Partner", exact: true }).selectOption({ label: "SMEG" });
+      await office.getByLabel("Partner number").fill("000104");
+      expect(await office.getByLabel("Assessment fee").inputValue()).toBe(""); // somebody has to choose
+      await office.getByLabel("Assessment fee").selectOption({ label: "None, SMEG warranty" });
+      await office.getByRole("combobox", { name: "Appliance" }).selectOption("Oven");
+      await office.getByLabel("Problem").fill("The light stays on");
+
+      // A billing contact who isn't there yet. Back leaves only that step.
+      await office.getByLabel("Billing contact is the same person").uncheck();
+      await office.getByLabel("Billing contact", { exact: true }).fill("Lindiwe Landlord");
+      await office.getByRole("button", { name: "New contact for Lindiwe Landlord" }).click();
+      await expect.poll(() => heading(office).textContent()).toBe("New billing contact");
+      expect(await flaws(office)).toEqual([]);
+      await office.goBack();
+      await expect.poll(() => office.getByLabel("Problem").inputValue()).toBe("The light stays on");
+      await office.getByLabel("Billing contact", { exact: true }).fill("Lindiwe Landlord");
+      await office.getByRole("button", { name: "New contact for Lindiwe Landlord" }).click();
+      expect(await office.getByLabel("Name").inputValue()).toBe("Lindiwe Landlord");
+      await office.getByLabel("Phone").fill("083 555 0122"); // it is Marguerite's
+      await office.getByRole("button", { name: "Save", exact: true }).click();
+      await office.getByText(/also belongs to (Marguerite|Peter)/).waitFor();
+      expect(await office.getByLabel("Street address").inputValue()).toBe("14 Kettle Lane, the cottage");
+      expect(at(office)).toBe("/jobs/new");
+      expect(await flaws(office)).toEqual([]);
+
+      await office.getByRole("button", { name: "Save the job" }).click();
+      await office.getByText("This may be a job you already have").waitFor();
+      await office.getByText("It has the same partner number.").waitFor();
+      expect(await flaws(office)).toEqual([]);
+      await shot("warned");
+      await office.getByLabel("Partner number").fill("000199"); // the same person still has an open job for an oven
+      await office.getByRole("button", { name: "Save the job" }).click();
+      await office.getByText("It's still open.").first().waitFor();
+      await office.getByRole("button", { name: "Save it anyway" }).click();
+      await expect.poll(() => heading(office).textContent()).toMatch(/^AR900\d\d$/);
+      await office.getByText("14 Kettle Lane, the cottage, Milkwood").first().waitFor();
+      await office.getByRole("link", { name: "Lindiwe Landlord" }).waitFor();
+      await office.getByText("None, SMEG warranty").waitFor();
+      await office.goto(`/people/${contact.id}`);
+      await office.getByText("14 Kettle Lane, Unit 4 of the Long Name Gardens, Milkwood").first().waitFor();
+      expect(await office.locator("dl").getByText("the cottage").count()).toBe(0);
+    });
+
+    it("for another appliance starts with the people and the address of the first", async () => {
+      await office.goto(`/jobs/AR${paid.number}`);
+      await office.getByRole("link", { name: "Same address, another appliance" }).click();
+      await office.getByText(`Another appliance at the address of AR${paid.number}`).waitFor();
+      expect(await office.getByLabel("Street address").inputValue()).toBe("14 Kettle Lane, Unit 4 of the Long Name Gardens");
+      expect(await office.getByLabel("Gate code, if there is one").inputValue()).toBe("#4321");
+      expect(await office.getByLabel("Billing contact is the same person").isChecked()).toBe(false);
+      expect(await office.getByLabel("Assessment fee").inputValue()).toBe("client");
+      await office.getByRole("combobox", { name: "Appliance" }).selectOption("Dishwasher");
+      await office.getByLabel("Problem").fill("Leaves the plates wet");
+      await office.getByRole("button", { name: "Save the job" }).click();
+      await expect.poll(() => heading(office).textContent()).toMatch(/^AR900\d\d$/);
+      expect(at(office)).not.toBe(`/jobs/AR${paid.number}`);
+      await office.getByRole("link", { name: "Marguerite van der Voorbeeld-Placeholder" }).waitFor();
+    });
+
+    it("the warranty goes with the partner, also when the job is changed later", async () => {
+      await office.goto(`/jobs/AR${paid.number}`);
+      await office.getByRole("button", { name: "Edit the people" }).click();
+      await office.getByRole("combobox", { name: "Partner", exact: true }).selectOption({ label: "Azoza" });
+      expect(await office.getByLabel("Assessment fee").inputValue()).toBe("");
+      expect(await office.getByRole("option", { name: "None, SMEG warranty" }).isDisabled()).toBe(true);
+      await office.getByRole("combobox", { name: "Partner", exact: true }).selectOption({ label: "SMEG" });
+      await office.getByLabel("Assessment fee").selectOption({ label: "None, SMEG warranty" });
+      expect(await flaws(office)).toEqual([]);
+      await office.getByRole("button", { name: "Cancel", exact: true }).click();
+    });
   });
 
   it("shows a contact from Bigin with its company, and leaves changing it to Bigin", async () => {

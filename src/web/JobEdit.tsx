@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { displayPhone } from "../domain/phone";
 import { api } from "./api";
 import type { Address, Contact } from "./Contacts";
 import type { Job, Partner } from "./Jobs";
@@ -10,7 +11,7 @@ const LIST_ROUTE: Record<ListKey, string> = { applianceType: "appliance-type", b
 
 export const ERRORS: Record<string, string> = {
   partner_not_available: "That partner has been switched off. Choose another one.",
-  warranty_partner_required: "Choose the partner that pays for the warranty.",
+  warranty_partner_required: "SMEG warranty needs a partner that joins the monthly claim.",
   appliance_type_required: "Choose the appliance type.",
   reported_fault_required: "Describe the reported fault.",
   service_address_required: "Enter the street address or suburb.",
@@ -72,36 +73,73 @@ export function useLists() {
   return { lists, partners, reload, problem };
 }
 
-type Chosen = { id: string; name: string };
+/** Somebody who was picked for a job, with enough to see that it is the right one. */
+export interface Chosen {
+  id: string;
+  name: string;
+  phone: string | null;
+  company: string | null;
+  /** Left out when they come from a job, which has an address of its own. */
+  addresses?: Address[];
+}
+export const asChosen = (c: Contact): Chosen => ({ id: c.id, name: c.name, phone: c.phones[0] ?? null, company: c.company?.name ?? null, addresses: c.addresses });
+export const inOneLine = (a: Address) => [a.line, a.suburb].filter(Boolean).join(", ");
+const about = (c: Chosen) => [c.phone && displayPhone(c.phone), c.company ?? c.addresses?.[0]?.suburb].filter(Boolean).join(", ");
 
-/** One of the two contacts of a job, and a search for another one. `other` is the person it usually is. */
-export function ContactPicker<T extends Chosen>({ label, find, chosen, other, onChange }: { label: string; find: string; chosen: Chosen; other?: T; onChange: (c: T | Contact) => void }) {
+/** One of the two contacts of a job, and a search for another one. `other` is the person it usually is. With `onAdd`, somebody new can be added. */
+export function ContactPicker({ label, find, chosen, other, onChange, onAdd }: { label: string; find: string; chosen: Chosen | null; other?: Chosen; onChange: (c: Chosen) => void; onAdd?: (find: string) => void }) {
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<Contact[]>([]);
+  const [found, setFound] = useState<{ q: string; contacts: Contact[] } | null>(null);
   useEffect(() => {
-    if (q.trim().length < 2) return setResults([]);
-    const t = setTimeout(() => api<Contact[]>("GET", `/contacts?q=${encodeURIComponent(q)}`).then(setResults, () => setResults([])), 150);
-    return () => clearTimeout(t);
+    if (q.trim().length < 2) return setFound(null);
+    let left = false;
+    const show = (contacts: Contact[]) => { if (!left) setFound({ q, contacts }); };
+    const t = setTimeout(() => api<Contact[]>("GET", `/contacts?q=${encodeURIComponent(q)}`).then(show, () => show([])), 150);
+    return () => { left = true; clearTimeout(t); };
   }, [q]);
+  const none = found !== null && found.q === q && found.contacts.length === 0;
 
   return (
     <div className="stack">
-      <p>
-        <strong>{label}:</strong> {chosen.name}{" "}
-        {other && other.id !== chosen.id && <button type="button" className="link inline" onClick={() => onChange(other)}>Use {other.name}</button>}
-      </p>
+      {chosen && (
+        <p>
+          <strong>{label}:</strong> {chosen.name}{" "}
+          {other && other.id !== chosen.id && <button type="button" className="link inline" onClick={() => onChange(other)}>Use {other.name}</button>}
+          {about(chosen) && <><br /><span className="muted small">{about(chosen)}</span></>}
+        </p>
+      )}
       <label>
         {find}
         <input type="search" value={q} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} onChange={(e) => setQ(e.target.value)} placeholder="Phone number, name or email" />
       </label>
-      {results.length > 0 && (
+      {found && found.contacts.length > 0 && (
         <ul className="list">
-          {results.map((c) => (
-            <li key={c.id}><button type="button" className="link" onClick={() => { onChange(c); setQ(""); }}>{c.name}</button></li>
+          {found.contacts.map((c) => (
+            <li key={c.id}><button type="button" className="link" onClick={() => { onChange(asChosen(c)); setQ(""); }}>{c.name}<br /><span className="muted small">{about(asChosen(c))}</span></button></li>
           ))}
         </ul>
       )}
+      {none && <p className="muted" role="status">No matching contact.</p>}
+      {onAdd && (!chosen || q.trim()) && <button type="button" className="secondary" onClick={() => onAdd(q.trim())}>New contact{none ? ` for ${q.trim()}` : ""}</button>}
     </div>
+  );
+}
+
+/** Who pays before the visit. A Warranty Job is one that joins the monthly claim, so its partner has to join it. */
+export type Fee = "client" | "partner" | "warranty";
+export const feeFields = (fee: Fee) => ({ warranty: fee === "warranty", feeBeforeVisit: fee === "client" });
+
+export function FeeSelect({ value, onChange, partner }: { value: Fee | ""; onChange: (fee: Fee) => void; partner?: Pick<Partner, "joinsSmegClaim"> }) {
+  return (
+    <label>
+      Assessment fee
+      <select required value={value} onChange={(e) => onChange(e.target.value as Fee)}>
+        {value === "" && <option value="">Choose…</option>}
+        <option value="client">Client pays before the visit</option>
+        <option value="partner">None, partner job</option>
+        <option value="warranty" disabled={!partner?.joinsSmegClaim && value !== "warranty"}>None, SMEG warranty</option>
+      </select>
+    </label>
   );
 }
 
@@ -174,13 +212,11 @@ export function ApplianceForm(props: EditProps) {
   );
 }
 
-const inOneLine = (a: Address) => [a.line, a.suburb].filter(Boolean).join(", ");
-
 /** Who is at the address and where that is, who gets the bill, and which partner sent the job. */
 export function PeopleForm(props: EditProps) {
   const { job } = props;
   const { partners, problem } = useLists();
-  const [customer, setCustomer] = useState<Chosen & { addresses?: Address[] }>(job.customer);
+  const [customer, setCustomer] = useState<Chosen>(job.customer);
   const [payer, setPayer] = useState<Chosen>(job.payer);
   const before = {
     customerId: job.customer.id, payerId: job.payer.id, serviceAddress: job.serviceAddress, gateCode: job.gateCode ?? "", payerReference: job.payerReference ?? "",
@@ -188,12 +224,15 @@ export function PeopleForm(props: EditProps) {
   };
   const [now, setNow] = useState(before);
   const set = (change: Partial<typeof now>) => setNow({ ...now, ...change });
+  const wasFee: Fee = job.warranty ? "warranty" : job.feeBeforeVisit ? "client" : "partner";
+  const [fee, setFee] = useState<Fee | "">(wasFee);
+  const paid = fee === "" || fee === wasFee ? {} : feeFields(fee);
   const address = now.serviceAddress;
   // Somebody else at the address often means another address. It is offered, and never changed by itself.
   const theirs = customer.id === job.customer.id ? undefined : customer.addresses?.find((a) => inOneLine(a) !== inOneLine(address));
   const choices = job.partner && !partners.some((p) => p.id === job.partner!.id) ? [...partners, job.partner] : partners;
   return (
-    <EditForm {...props} problem={problem} before={before} after={{ ...now, customerId: customer.id, payerId: payer.id }}>
+    <EditForm {...props} problem={problem} before={before} after={{ ...now, ...paid, customerId: customer.id, payerId: payer.id }}>
       <ContactPicker label="At the address" find="Someone else? Find them" chosen={customer} other={job.customer} onChange={setCustomer} />
       <label>Street address<input value={address.line} maxLength={200} onChange={(e) => set({ serviceAddress: { ...address, line: e.target.value } })} /></label>
       <label>Suburb<input value={address.suburb} maxLength={100} onChange={(e) => set({ serviceAddress: { ...address, suburb: e.target.value } })} /></label>
@@ -203,20 +242,19 @@ export function PeopleForm(props: EditProps) {
       <label>Billing contact's own number, such as a work order<input value={now.payerReference} maxLength={100} onChange={(e) => set({ payerReference: e.target.value })} /></label>
       <label>
         Partner
-        <select required={now.warranty} value={now.partnerId} onChange={(e) => set({ partnerId: e.target.value })}>
+        <select
+          value={now.partnerId}
+          onChange={(e) => {
+            set({ partnerId: e.target.value });
+            if (fee === "warranty" && !choices.find((p) => p.id === e.target.value)?.joinsSmegClaim) setFee("");
+          }}
+        >
           <option value="">None, came direct</option>
           {choices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </label>
       <label>Partner number<input value={now.partnerReference} maxLength={100} onChange={(e) => set({ partnerReference: e.target.value })} /></label>
-      <label className="checkbox">
-        <input type="checkbox" checked={now.warranty} onChange={(e) => set({ warranty: e.target.checked })} />
-        Warranty job
-      </label>
-      <label className="checkbox">
-        <input type="checkbox" checked={now.feeBeforeVisit} onChange={(e) => set({ feeBeforeVisit: e.target.checked })} />
-        The client pays the assessment fee before the visit
-      </label>
+      <FeeSelect value={fee} onChange={setFee} partner={choices.find((p) => p.id === now.partnerId)} />
     </EditForm>
   );
 }
