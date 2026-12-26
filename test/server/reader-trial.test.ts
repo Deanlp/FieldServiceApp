@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { NoteQuestion } from "../../src/domain/job-note";
 import { MESSAGES } from "../../src/domain/sample-messages";
+import { TRIAL } from "../../src/worker/reader-trial";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
@@ -30,7 +31,7 @@ describe("trying the AI service on made-up messages", () => {
     expect(new Set(asked.map((a) => a.question.text))).toEqual(new Set(MESSAGES.map((m) => m.text)));
     const all = await rows();
     expect(all).toHaveLength(2 * MESSAGES.length);
-    expect(all[0]).toMatchObject({ trial: 1, model: "one", message: MESSAGES[0]!.name, answer: '{"name":"Thabo Fictional"}', problem: null, tokens_in: 900, tokens_out: 100, tries: 1 });
+    expect(all[0]).toMatchObject({ trial: TRIAL, model: "one", message: MESSAGES[0]!.name, answer: '{"name":"Thabo Fictional"}', problem: null, tokens_in: 900, tokens_out: 100, tries: 1 });
   });
 
   it("asks a model that fails once more, and then leaves it", async () => {

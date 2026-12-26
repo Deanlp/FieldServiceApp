@@ -5,7 +5,7 @@ import { geoapifyDistance } from "./adapters/geoapify";
 import { consoleMailer, resendMailer } from "./adapters/mailer";
 import { unconfiguredAdapters } from "./adapters/unconfigured";
 import { zohoBooksLedger } from "./adapters/zoho-books";
-import { askWorkersAi, READER_MODELS, workersAiReader } from "./adapters/workers-ai";
+import { askWorkersAi, workersAiReader } from "./adapters/workers-ai";
 import { d1TokenStore } from "./adapters/zoho-oauth";
 import { createApp, type Deps } from "./app";
 import type { Env } from "./env";
@@ -48,7 +48,7 @@ function depsFor(env: Env): Deps {
   return { ...base, mailer, ledger: ledgerFor(env, base.ledger), crm: crmFor(env, base.crm),
     distance: env.GEOAPIFY_API_KEY ? geoapifyDistance({ apiKey: env.GEOAPIFY_API_KEY }) : base.distance,
     jobReader: ai && model ? workersAiReader(ai, model) : base.jobReader,
-    readerTrial: ai && { models: READER_MODELS, ask: (m, question) => askWorkersAi(ai, m, question) },
+    readerTrial: ai && model ? { models: [model], ask: (m, question) => askWorkersAi(ai, m, question) } : undefined,
     clock: { now: () => Date.now() }, features: FEATURES };
 }
 
