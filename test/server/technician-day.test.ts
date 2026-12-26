@@ -218,12 +218,17 @@ describe("the gate code", () => {
     const job = await newJob({ gateCode: "#4321" });
     const visit = await book(job.id, techOne.user.id, "2026-11-02");
     for (const path of ["/api/my/jobs", `/api/my/visits/${visit.id}`, `/api/my/visits/${visit.id}/messages/new`]) {
-      expect(JSON.stringify((await call("GET", path, undefined, techOne.cookie)).body)).not.toContain("4321");
+      expect(withoutIds(JSON.stringify((await call("GET", path, undefined, techOne.cookie)).body))).not.toContain("4321");
     }
     await report(visit, techOne.cookie);
     expect((await call("GET", "/api/my/visits?date=2026-11-02", undefined, techOne.cookie)).body[0].gateCode).toBeNull();
   });
 });
+
+/** Record ids are random, so any short number can be in one by chance (#83). */
+function withoutIds(raw: string): string {
+  return raw.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "id");
+}
 
 describe("what never goes to a Technician's phone", () => {
   it("prices, the fee, email addresses, suppliers, and partner, quote, invoice and order numbers", async () => {
@@ -245,7 +250,8 @@ describe("what never goes to a Technician's phone", () => {
       const { status, body } = await call("GET", path, undefined, techOne.cookie);
       expect([path, status]).toEqual([path, 200]);
       const raw = JSON.stringify(body);
-      for (const secret of ["SMEG-000052", "WO-88-SECRET", "PO-SECRET", "Secret Supplies", "987", "765", "example.co.za", job.customer.id, job.payer.id]) expect([path, secret, raw.includes(secret)]).toEqual([path, secret, false]);
+      for (const secret of ["SMEG-000052", "WO-88-SECRET", "PO-SECRET", "Secret Supplies", "987", "765", "example.co.za"]) expect([path, secret, withoutIds(raw).includes(secret)]).toEqual([path, secret, false]);
+      for (const id of [job.customer.id, job.payer.id]) expect([path, id, raw.includes(id)]).toEqual([path, id, false]);
       for (const key of ["payer", "reference", "price", "rate", "fee", "warranty", "email", "estimate", "invoice", "supplier", "item"]) expect([path, key, raw.toLowerCase().includes(`"${key}`)]).toEqual([path, key, false]);
     }
   });
