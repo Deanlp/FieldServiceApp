@@ -63,7 +63,7 @@ export interface Job {
   createdAt: number;
   /** Copied from Bigin and still changed there. */
   fromBigin: boolean;
-  bigin: { stage: string; serviceReport: string | null; note: string | null; parts: string | null } | null;
+  bigin: { stage: string; serviceReport: string | null; note: string | null } | null;
 }
 
 interface TimelineEntry {
@@ -238,7 +238,7 @@ function JobPage({ me, job, setJob, reload }: { me: string; job: Job; setJob: (j
             </section>
           )}
           <JobVisits jobId={job.id} job={jobRef(job.number)} visits={visits} planning={planning} setPlanning={setPlanning} open={open} feeDue={job.labels.includes("Waiting for fee")} onChanged={load} />
-          <JobPartsSection jobId={job.id} status={job.status} fromBigin={job.fromBigin} bigin={job.bigin?.parts ?? null} onChanged={load} />
+          <JobPartsSection jobId={job.id} job={jobRef(job.number)} status={job.status} fromBigin={job.fromBigin} onChanged={load} />
           <section>
             <h2>Other photos</h2>
             {album && <OtherPhotos album={album} />}
@@ -402,7 +402,7 @@ function NextStep({ job, visits, message, error, onSave, onPlan }: { job: Job; v
       ? [next, <>{step("workshopDone", "Repaired, book the return", true)}{step("quoteSent", "Quote is sent")}{close}</>]
       : [next, <>{planned ? <button className="secondary" onClick={() => onPlan({ visit: planned.id })}>Change the day</button> : plan}{step("takenToWorkshop", "Taken to the workshop")}{close}</>],
     "To check": job.partsNeeded
-      ? ["Read the report. The technician needs parts, so send a quote, or order them if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}{close}</>]
+      ? ["Read the report. The technician needs parts, so send a quote, or order them if nobody has to agree first.", <>{step("quoteSent", "Quote is sent", true)}<button className="secondary" onClick={() => goTo("parts")}>See the parts</button>{close}</>]
       : ["Read the report and look at the photos.", <><button onClick={() => setForm("checked")}>{joinsClaim(job) ? "Checked, to submit to SMEG" : "Checked, close the job"}</button>{step("quoteSent", "Quote is sent")}{!inWorkshop && step("takenToWorkshop", "Taken to the workshop")}</>],
     "Waiting for approval": [next, <>{step("approved", "They said yes", true)}<button className="secondary" onClick={() => setForm("declined")}>They said no…</button></>],
     "Waiting for parts": [next, <><button onClick={() => goTo("parts")}>See the parts</button>{inWorkshop && step("workshopDone", "Appliance is back with the client")}{close}</>],

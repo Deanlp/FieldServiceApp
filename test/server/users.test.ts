@@ -44,7 +44,7 @@ describe("what each role may do", () => {
       ["contacts", "/contacts?q=nandi", officeUp],
       ["one contact", `/contacts/${customer.id}`, officeUp],
       ["planner", `/schedule?from=${DAY}&to=${DAY}`, officeUp],
-      ["parts", "/parts/awaiting", officeUp],
+      ["parts", "/parts", officeUp],
       ["partners to choose from", "/partners", officeUp],
       ["users", "/users", ownerOnly],
       ["partners, fees and message wording", "/settings", ownerOnly],

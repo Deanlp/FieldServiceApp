@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { FEATURES } from "../domain/features";
 import { VISIT_RESULTS, type VisitResult } from "../domain/job-lifecycle";
 import { jobRef } from "../domain/job-number";
+import type { PartStatus } from "../domain/part-status";
 import { partText } from "../domain/part-text";
 import { api, ApiError } from "./api";
 import { ItemSearch } from "./ItemSearch";
@@ -25,8 +26,8 @@ interface VisitToReport {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null };
   result: VisitResult | null;
   workNotes: string | null;
-  partsNeeded: { partNumber: string; description: string; quantity: number; ordered: boolean }[];
-  arrived: { id: string; partNumber: string; description: string; wrong: boolean; ordered: boolean }[];
+  partsNeeded: { partNumber: string; description: string; quantity: number; status: PartStatus; settled: boolean }[];
+  arrived: { id: string; partNumber: string; description: string; wrong: boolean; settled: boolean }[];
   /** All of the job, also from an earlier visit. */
   photos: Photo[];
   showsReleaseForm: boolean;
@@ -48,8 +49,8 @@ const ERRORS: Record<string, string> = {
 function missing(f: Filled, visit: VisitToReport | null): string | null {
   if (f.finished === null) return ERRORS.result_required!;
   if (!f.workNotes.trim()) return ERRORS.work_notes_required!;
-  const ordered = visit?.partsNeeded.some((p) => p.ordered) || visit?.arrived.some((o) => o.ordered);
-  if (!f.finished && f.why === "Parts needed" && partsOf(f).length + f.wrong.length === 0 && !ordered) return ERRORS.parts_required!;
+  const settled = visit?.partsNeeded.some((p) => p.settled) || visit?.arrived.some((o) => o.settled);
+  if (!f.finished && f.why === "Parts needed" && partsOf(f).length + f.wrong.length === 0 && !settled) return ERRORS.parts_required!;
   return null;
 }
 
@@ -97,15 +98,15 @@ function ReportFields({ value: f, visit, onChange }: { value: Filled; visit: Vis
             <label key={o.id} className="checkbox">
               <input
                 type="checkbox"
-                checked={o.ordered || f.wrong.includes(o.id)}
-                disabled={o.ordered}
+                checked={o.settled || f.wrong.includes(o.id)}
+                disabled={o.settled}
                 onChange={(e) => onChange({ wrong: e.target.checked ? [...f.wrong, o.id] : f.wrong.filter((id) => id !== o.id) })}
               />
               {o.description} was the wrong part
             </label>
           ))}
           <ul className="list">
-            {visit?.partsNeeded.filter((p) => p.ordered).map((p, i) => <li key={`ordered-${i}`}><div>{partText(p)}<div className="muted small">Ordered</div></div></li>)}
+            {visit?.partsNeeded.filter((p) => p.settled).map((p, i) => <li key={`settled-${i}`}><div>{partText(p)}<div className="muted small">{p.status}</div></div></li>)}
             {f.parts.map((p, i) => (
               <li key={i}>
                 <div><strong>{p.description}</strong> <span className="muted">{p.partNumber || "no number yet"}</span></div>
@@ -304,7 +305,7 @@ function CorrectReport({ visit, onSaved }: { visit: VisitToReport; onSaved: () =
     finished: visit.result === null ? null : visit.result === "Finished",
     why: visit.result === null || visit.result === "Finished" ? "Parts needed" : visit.result,
     workNotes: visit.workNotes ?? "",
-    parts: visit.partsNeeded.filter((p) => !p.ordered),
+    parts: visit.partsNeeded.filter((p) => !p.settled),
     wrong: visit.arrived.filter((o) => o.wrong).map((o) => o.id),
   });
   const [busy, setBusy] = useState(false);

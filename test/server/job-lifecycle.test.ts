@@ -52,10 +52,10 @@ describe("a Job from start to finish", () => {
     await report([{ partNumber: "000111", description: "Element", quantity: 1 }]); await note();
     await step(job.id, "quoteSent"); await note();
     await step(job.id, "approved"); await note();
-    const { needed } = (await h.call("GET", `/api/jobs/${job.id}/parts-orders`, undefined, h.owner)).body;
-    const { orders } = (await h.call("POST", `/api/jobs/${job.id}/parts-orders`, { supplier: "Made-up Spares", parts: [{ partNumber: "000111", description: "Element", quantity: 1, visitPartId: needed[0].id }] }, h.owner)).body;
-    await note();
-    await h.call("PATCH", `/api/parts-orders/${orders[0].id}`, { arrived: true }, h.owner); await note();
+    for (const [from, to] of [["Approved", "Ordered"], ["Ordered", "Arrived"]]) {
+      await h.call("POST", `/api/jobs/${job.id}/parts/move`, { from, to }, h.owner);
+      await note();
+    }
     await book(job.id); await note();
     await report(); await note();
     expect((await step(job.id, "checked")).body).toMatchObject({ status: "Closed", labels: [], closingReason: "Repaired", closedOn: DAY });

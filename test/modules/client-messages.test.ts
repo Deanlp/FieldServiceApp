@@ -9,7 +9,7 @@ const agent = { id: "a", name: "Mrs Placeholder", isCompany: false };
 const job: MessageJob = {
   number: 9010, status: "To book", applianceType: "Washing machine", partner: "Milkwood Stores", clientPays: true, atAddress: nandi, billing: agent,
   planned: [{ date: "2027-01-12", technician: "Tumi" }], visited: true, report: "Fitted a new drum seal and tested it.",
-  partsNeeded: false, parts: [{ arrived: false, expected: "2027-01-20" }], reason: null,
+  partsNeeded: false, toOrder: false, parts: [{ arrived: false, expected: "2027-01-20" }], reason: null,
 };
 const settings: MessageSettings = {
   messageName: "Demo Repairs", fee: "R123", coverPeriod: "10 days",
@@ -147,6 +147,7 @@ describe("the message that is suggested", () => {
     ["parts-delayed", "a part is late", { status: "Waiting for parts", parts: [due, late] }],
     [null, "nothing is ordered yet", { status: "Waiting for parts", partsNeeded: true }],
     [null, "one part is here and another isn't ordered yet", { status: "Waiting for parts", partsNeeded: true, parts: [here] }],
+    [null, "one part is here and another is only quoted", { status: "Waiting for parts", toOrder: true, parts: [here] }],
     ["parts-arrived", "every part is here", { status: "Waiting for parts", parts: [here] }],
     ["finished", "it waits for the claim", { status: "To submit to SMEG", reason: "Repaired" }],
     ["finished", "it is closed", { status: "Closed", reason: "Repaired" }],

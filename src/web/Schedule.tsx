@@ -4,7 +4,6 @@ import type { VisitResult } from "../domain/job-lifecycle";
 import { jobRef } from "../domain/job-number";
 import { partText } from "../domain/part-text";
 import { api } from "./api";
-import { rands } from "./ItemSearch";
 import { Link, setQuery, useAddress } from "./router";
 import { TravelLine, type VisitTravel } from "./Travel";
 import { applianceName, ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
@@ -19,7 +18,7 @@ export interface Visit {
   closeOut?: {
     result: VisitResult | null;
     workNotes: string | null;
-    partsUsed: { partNumber: string; description: string; quantity: number; unitPrice?: number | null }[];
+    partsUsed: { partNumber: string; description: string; quantity: number }[];
     partsNeeded: { partNumber: string; description: string; quantity: number; wrong?: true }[];
   };
 }
@@ -194,7 +193,7 @@ export function JobVisits({ jobId, job, visits: { data, reload: load, waiting },
                 {FEATURES.travelKm && <TravelLine visitId={v.id} travel={v.travel} onChanged={kmChanged} />}
                 {v.closeOut?.workNotes && <p className="notes">{v.closeOut.workNotes}</p>}
                 {v.closeOut && v.closeOut.partsUsed.length > 0 && (
-                  <div className="small">Fitted: {v.closeOut.partsUsed.map((p) => `${partText(p)}${p.unitPrice != null ? ` @ ${rands(p.unitPrice)}` : ""}`).join("; ")}</div>
+                  <div className="small">Fitted: {v.closeOut.partsUsed.map(partText).join("; ")}</div>
                 )}
                 {v.closeOut && v.closeOut.partsNeeded.length > 0 && (
                   <div className="small"><strong>Parts needed:</strong> {neededText(v.closeOut.partsNeeded)}</div>

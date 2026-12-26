@@ -51,7 +51,7 @@ describe("every route", () => {
     const office = routes.filter(isOfficeRoute);
     expect(office.length).toBeGreaterThan(30);
     // One example of each, so that a list that is wrong can't make the whole test empty.
-    for (const r of ["GET /jobs", "GET /contacts/:id", "GET /schedule", "PATCH /parts-orders/:id", "GET /jobs/:id/timeline", "GET /todos", "GET /staff"]) expect(office).toContain(r);
+    for (const r of ["GET /jobs", "GET /contacts/:id", "GET /schedule", "PATCH /parts/:id", "GET /jobs/:id/timeline", "GET /todos", "GET /staff"]) expect(office).toContain(r);
 
     for (const route of routes.filter((r) => !OPEN.includes(r))) {
       const refused = async (who: string) => {

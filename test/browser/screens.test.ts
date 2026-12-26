@@ -43,9 +43,10 @@ beforeAll(async () => {
   const done = await job({ reportedFault: "Trips the power" });
   visit = await send(office, "POST", `/jobs/${paid.id}/visits`, { technicianId: tech.id, date: TODAY });
   await send(office, "POST", `/jobs/${waiting.id}/visits`, { technicianId: tech.id, date: TODAY });
-  const { orders } = await send(office, "POST", `/jobs/${paid.id}/parts-orders`, { supplier: "Demo Supplies", parts: [{ partNumber: "DEMO-1102", description: "Door seal", quantity: 1 }] });
-  await send(office, "PATCH", `/parts-orders/${orders[0].id}`, { arrived: true });
-  await send(office, "POST", `/jobs/${ordered.id}/parts-orders`, { supplier: "Demo Supplies", orderDate: "2026-01-05", expectedDate: "2026-01-09", parts: [{ partNumber: "DEMO-1101", description: "Bearing kit", quantity: 1 }] });
+  await send(office, "POST", `/jobs/${paid.id}/parts`, { partNumber: "DEMO-1102", description: "Door seal" });
+  await send(office, "POST", `/jobs/${paid.id}/parts/move`, { from: "Needed", to: "Arrived" });
+  await send(office, "POST", `/jobs/${ordered.id}/parts`, { partNumber: "DEMO-1101", description: "Bearing kit" });
+  await send(office, "POST", `/jobs/${ordered.id}/parts/move`, { from: "Needed", to: "Ordered", supplier: "Demo Supplies", orderNumber: "PO-000", expectedDate: "2026-01-09" });
   // To-dos for two people, and a job that is only assigned.
   errand = await job({ reportedFault: "The knob is loose" });
   await send(office, "PUT", `/jobs/${errand.id}/assigned`, { who: tech.id });
@@ -98,7 +99,8 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["a job that waits for the fee", () => `/jobs/AR${fee.number}`, () => `AR${fee.number}`, "Fee is paid"],
     ["the planner", () => "/planner", () => "Planner", "Tumi Technician, today"],
     ["the planner on another day", () => "/planner?day=2027-02-10", () => "Planner", "Nothing planned."],
-    ["Parts", () => "/parts", () => "Parts", "Overdue"],
+    ["Parts", () => "/parts", () => "Parts", "was due"],
+    ["Parts in one step", () => "/parts?status=Arrived", () => "Parts", "Door seal"],
     ["To-dos", () => "/to-dos", () => "To-dos", "Phone the agent about the keys"],
     ["People", () => "/people", () => "People", "Nandi Example"],
     ["the companies", () => "/people?show=companies", () => "People", "Milkwood Rentals"],
@@ -155,7 +157,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
 
   it("the forms that open inside a screen", async () => {
     const forms: [string, string[]][] = [
-      [`/jobs/AR${paid.number}`, ["Move by hand", "Move", "Order parts", "Edit the problem"]],
+      [`/jobs/AR${paid.number}`, ["Move by hand", "Move", "Add a part", "Edit the problem"]],
       [`/jobs/AR${paid.number}`, ["Edit the people"]],
       [`/jobs/AR${paid.number}`, ["Edit the appliance"]],
       [`/people/${contact.id}`, ["Edit"]],
@@ -620,10 +622,10 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.goto("/jobs/AR502");
     await office.getByText("This job comes from Bigin").waitFor();
     await office.getByText("Old Hand, done").waitFor();
-    for (const name of ["Move by hand", "Take off", "Order parts", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) expect([name, await office.getByRole("button", { name, exact: true }).count()]).toEqual([name, 0]);
+    for (const name of ["Move by hand", "Take off", "Add a part", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) expect([name, await office.getByRole("button", { name, exact: true }).count()]).toEqual([name, 0]);
     office.once("dialog", (d) => d.accept());
     await office.getByRole("button", { name: "Work on this job here" }).click();
-    for (const name of ["Move by hand", "Take off", "Order parts", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) await office.getByRole("button", { name, exact: true }).waitFor();
+    for (const name of ["Move by hand", "Take off", "Add a part", "Edit the problem", "Edit the people", "Edit the appliance", "Move"]) await office.getByRole("button", { name, exact: true }).waitFor();
     expect(await office.getByText("This job comes from Bigin").count()).toBe(0);
     // The visit gets a technician of ours, and only a day.
     await office.getByRole("button", { name: "Move", exact: true }).click();
@@ -754,7 +756,7 @@ describe("finding the way", { timeout: 60_000 }, () => {
 
   it("says so when there is no connection, and tries again", async () => {
     await office.goto("/parts");
-    await office.getByText("Overdue").waitFor();
+    await office.getByText("was due").waitFor();
     await office.context().setOffline(true);
     await office.getByRole("link", { name: "Jobs", exact: true }).click();
     await office.getByText("Couldn't load the jobs. There is no connection.").waitFor();
@@ -762,6 +764,80 @@ describe("finding the way", { timeout: 60_000 }, () => {
     await office.context().setOffline(false);
     await office.getByRole("button", { name: "Try again" }).click();
     await office.getByText("Nandi Example").first().waitFor();
+  });
+
+  describe("the parts of a job", () => {
+    let job: { id: string; number: number };
+    const part = (page: Page, name: string) => page.locator("li.part").filter({ hasText: name });
+    beforeAll(async () => {
+      job = await send(office, "POST", "/jobs", {
+        customerId: contact.id, serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" }, warranty: false, feeBeforeVisit: false, appliance: { type: "Oven" }, reportedFault: "Trips when it is hot",
+      });
+      await office.setViewportSize(PHONE);
+      await office.emulateMedia({ colorScheme: "light" });
+    });
+
+    it("are listed on the job, and moved along together on the Parts screen", async () => {
+      await office.goto(`/jobs/AR${job.number}`);
+      for (const [name, number] of [["Fan motor", "DEMO-1103"], ["Thermostat", ""]] as const) {
+        await office.getByRole("button", { name: "Add a part" }).click();
+        await office.getByLabel("Part", { exact: true }).fill(name);
+        await office.getByLabel("Part number, if you know it").fill(number);
+        await office.getByRole("button", { name: "Add the part" }).click();
+        await part(office, name).waitFor();
+      }
+
+      await office.goto("/parts");
+      await office.getByRole("button", { name: /^Needed/ }).click();
+      await expect.poll(() => at(office)).toBe("/parts?status=Needed");
+      await part(office, "Fan motor").getByRole("button", { name: "Mark all 2 of this job" }).click();
+      await office.getByText("No parts in this step.").waitFor();
+      await office.getByRole("button", { name: /^Quoted/ }).click();
+      await part(office, "Thermostat").getByRole("button", { name: "Already ordered" }).click();
+      await office.getByLabel("The other part of this job is on the same order").waitFor();
+      await office.getByLabel("Supplier").fill("Demo Supplies");
+      await office.getByLabel("Expected").fill("2099-01-09");
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/parts-order.png`, fullPage: true });
+      await office.getByRole("button", { name: "Mark as ordered" }).click();
+      await office.getByText("No parts in this step.").waitFor();
+    });
+
+    it("say when all of them are here, and lead to the message for the client", async () => {
+      await office.goto("/parts?status=Ordered");
+      await part(office, "Fan motor").getByRole("button", { name: "Mark as arrived" }).click();
+      await expect.poll(() => part(office, "Fan motor").count()).toBe(0);
+      expect(await office.getByRole("link", { name: "Write the message" }).count()).toBe(0); // the other one is still on its way
+      await part(office, "Thermostat").getByRole("button", { name: "Mark as arrived" }).click();
+      await office.getByText(`All parts for AR${job.number} are here.`).waitFor();
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/parts-all-here.png`, fullPage: true });
+      await office.getByRole("link", { name: "Write the message" }).click();
+      await office.getByText("good news, the parts for your oven are here").waitFor();
+    });
+
+    it("go back to needed when it's the wrong one, with what was wrong", async () => {
+      await office.goto(`/jobs/AR${job.number}`);
+      await office.getByText("All parts for this job are here.").waitFor();
+      await part(office, "Thermostat").getByRole("button", { name: "It's the wrong part" }).click();
+      await office.getByLabel("What was wrong with it?").fill("For the older model");
+      expect(await flaws(office)).toEqual([]);
+      await office.getByRole("button", { name: "It's the wrong part" }).last().click();
+      await office.getByText("The wrong part came before: For the older model").waitFor();
+      expect(await office.getByText("All parts for this job are here.").count()).toBe(0);
+      expect(await flaws(office)).toEqual([]);
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/parts-wrong.png`, fullPage: true });
+
+      // A mistake goes a step back, or off the list.
+      await part(office, "Fan motor").getByRole("button", { name: "Change" }).click();
+      if (SHOTS) await office.screenshot({ path: `${SHOTS}/parts-change.png`, fullPage: true });
+      await office.getByRole("button", { name: "Back to ordered" }).click();
+      await part(office, "Fan motor").getByRole("button", { name: "Mark as arrived" }).waitFor();
+      await part(office, "Thermostat").getByRole("button", { name: "Change" }).click();
+      office.once("dialog", (d) => d.accept());
+      await office.getByRole("button", { name: "Remove this part" }).click();
+      await expect.poll(() => part(office, "Thermostat").count()).toBe(0);
+    });
   });
 
   describe("a visit report", () => {

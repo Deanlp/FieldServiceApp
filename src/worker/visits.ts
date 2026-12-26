@@ -105,7 +105,7 @@ export function jobVisitRoutes() {
     const { results } = await c.var.db.prepare(`${VISIT_SELECT} WHERE v.job_id = ? AND v.business_id = :business ORDER BY v.date, v.position, v.created_at`).bind(c.req.param("jobId")).all<VisitRow>();
     if (results.length === 0 && !(await jobStatus(c.var.db, c.req.param("jobId")))) return c.json({ error: "not_found" }, 404);
     const ids = results.map((v) => v.id);
-    const closeOuts = await closeOutsFor(c.var.db, ids, { withPrices: true });
+    const closeOuts = await closeOutsFor(c.var.db, ids);
     return c.json(results.map((v) => ({ ...toVisit(v), closeOut: closeOuts.get(v.id) })));
   });
 

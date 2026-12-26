@@ -1,276 +1,292 @@
 import { Hono } from "hono";
 import { isOpen } from "../domain/job-lifecycle";
+import { allAt, isPartStatus, mayMove, OPEN_STATUSES, type PartStatus } from "../domain/part-status";
 import { partText } from "../domain/part-text";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { selectByIds } from "./by-ids";
 import { InvalidPart, parseParts } from "./close-out";
-import { applyJobEvent, NOT_WRONG, recordJobNote, type Ctx } from "./jobs";
+import { applyJobEvent, jobNote, text, type Ctx } from "./jobs";
 import { capeTownDate } from "./my";
+import { movedTo } from "./part-moves";
 import { describeDay } from "./visits";
 
-export interface PartOrder {
+/** One part on a Job, as the Office sees it (ADR 0025). */
+export interface JobPart {
   id: string;
-  jobId: string;
-  supplier: string;
-  supplierRef: string | null;
+  status: PartStatus;
   partNumber: string;
   description: string;
   quantity: number;
-  orderDate: string;
+  supplier: string | null;
+  /** Of the purchase order in Zoho Books. */
+  orderNumber: string | null;
   expectedDate: string | null;
-  arrivedAt: number | null;
-  /** The Technician said that it was the wrong part. It is needed again. */
-  wrong?: true;
+  /** Ordered, and it should have been here by now. */
+  late: boolean;
+  /** When it came to where it is now. */
+  since: number | null;
+  /** How often the one that arrived was the wrong part, and what was wrong with the last one. */
+  wrong: number;
+  wrongNote: string | null;
 }
 
-type OrderRow = {
-  id: string; job_id: string; supplier: string; supplier_ref: string | null; part_number: string; description: string;
-  quantity: number; order_date: string; expected_date: string | null; arrived_at: number | null; wrong?: number;
+type PartRow = {
+  id: string; job_id: string; status: PartStatus; part_number: string; description: string; quantity: number; supplier: string | null; order_number: string | null;
+  expected_date: string | null; since: number | null; wrong: number; wrong_note: string | null;
 };
-const toOrder = (r: OrderRow): PartOrder => ({
-  id: r.id, jobId: r.job_id, supplier: r.supplier, supplierRef: r.supplier_ref, partNumber: r.part_number, description: r.description,
-  quantity: r.quantity, orderDate: r.order_date, expectedDate: r.expected_date, arrivedAt: r.arrived_at, ...(r.wrong === 1 && { wrong: true as const }),
+/** For a query on `part p`. */
+const COLUMNS = `p.id, p.job_id, p.status, p.part_number, p.description, p.quantity, p.supplier, p.order_number, p.expected_date,
+  (SELECT at FROM part_event WHERE part_id = p.id ORDER BY rowid DESC LIMIT 1) AS since,
+  (SELECT COUNT(*) FROM part_event WHERE part_id = p.id AND wrong = 1) AS wrong,
+  (SELECT note FROM part_event WHERE part_id = p.id AND wrong = 1 ORDER BY rowid DESC LIMIT 1) AS wrong_note`;
+/** How far along, for ORDER BY. */
+const PLACE = `CASE p.status ${OPEN_STATUSES.map((s, i) => `WHEN '${s}' THEN ${i}`).join(" ")} ELSE ${OPEN_STATUSES.length} END`;
+
+const toPart = (r: PartRow, today: string): JobPart => ({
+  id: r.id, status: r.status, partNumber: r.part_number, description: r.description, quantity: r.quantity, supplier: r.supplier, orderNumber: r.order_number, expectedDate: r.expected_date,
+  late: r.status === "Ordered" && r.expected_date !== null && r.expected_date < today, since: r.since, wrong: r.wrong, wrongNote: r.wrong_note,
 });
 
 class Invalid extends Error {}
 
-function validDate(v: unknown, error = "invalid_date"): string {
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Invalid(error);
+/** A day, or null for none. */
+function date(v: unknown): string | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Invalid("invalid_expected_date");
   const d = new Date(`${v}T00:00:00Z`);
-  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new Invalid(error);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new Invalid("invalid_expected_date");
   return v;
 }
-const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
-
-const ORDER_COLUMNS = "id, job_id, supplier, supplier_ref, part_number, description, quantity, order_date, expected_date, arrived_at";
-
-type NeededPart = { id: string; partNumber: string; description: string; quantity: number };
-
-/** What is ordered and what is still needed, for each Job. */
-async function partsForJobs(db: BusinessDb, jobIds: string[]): Promise<Map<string, { orders: PartOrder[]; needed: NeededPart[] }>> {
-  const out = new Map(jobIds.map((id) => [id, { orders: [] as PartOrder[], needed: [] as NeededPart[] }]));
-  const [orders, needed] = await selectByIds<[OrderRow[], { id: string; job_id: string; part_number: string; description: string; quantity: number }[]]>(
-    db,
-    jobIds,
-    `SELECT ${ORDER_COLUMNS}, NOT ${NOT_WRONG} AS wrong FROM part_order WHERE job_id IN (:ids) AND business_id = :business ORDER BY created_at, rowid`,
-    `SELECT vp.id, v.job_id, vp.part_number, vp.description, vp.quantity FROM visit_part vp JOIN visit v ON v.id = vp.visit_id
-     WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'needed' AND vp.part_order_id IS NULL ORDER BY v.date, v.position, vp.position`,
-  );
-  for (const o of orders) out.get(o.job_id)!.orders.push(toOrder(o));
-  for (const n of needed) out.get(n.job_id)!.needed.push({ id: n.id, partNumber: n.part_number, description: n.description, quantity: n.quantity });
-  return out;
+/** What the Office types about an order or a wrong part. */
+function short(v: unknown, max: number): string | null {
+  const s = text(v);
+  if (s !== null && s.length > max) throw new Invalid("too_long");
+  return s;
 }
 
-/** How far a part is, in the words a Technician sees. No supplier, reference or price: those are the Office's. */
+/** How far a part is, in the words a Technician sees. No supplier, order number or price: those are the Office's. */
 export interface PartOnTheWay {
   partNumber: string;
   description: string;
   quantity: number;
-  state: "To order" | "Ordered" | "Here" | "Fitted" | "Wrong part";
+  state: "To order" | "Ordered" | "Here" | "Fitted";
   expectedDate: string | null;
 }
+const STATE: Record<PartStatus, PartOnTheWay["state"]> = { Needed: "To order", Quoted: "To order", Approved: "To order", Ordered: "Ordered", Arrived: "Here", Fitted: "Fitted" };
 
 /** The parts of each Job for the Technician. A part that is "Here" has to come along to the next Visit. */
 export async function partsForTechnician(db: BusinessDb, jobIds: string[]): Promise<Map<string, PartOnTheWay[]>> {
-  const parts = await partsForJobs(db, jobIds);
-  const [used] = await selectByIds<[{ order_id: string }[]]>(
+  const out = new Map<string, PartOnTheWay[]>(jobIds.map((id) => [id, []]));
+  const [parts] = await selectByIds<[Pick<PartRow, "job_id" | "status" | "part_number" | "description" | "quantity" | "expected_date">[]]>(
     db,
     jobIds,
-    "SELECT vp.part_order_id AS order_id FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id IN (:ids) AND v.business_id = :business AND vp.kind = 'used' AND vp.part_order_id IS NOT NULL",
+    "SELECT job_id, status, part_number, description, quantity, expected_date FROM part WHERE job_id IN (:ids) AND business_id = :business ORDER BY rowid",
   );
-  const fitted = new Set(used.map((p) => p.order_id));
-  const state = (o: PartOrder): PartOnTheWay["state"] => (o.wrong ? "Wrong part" : o.arrivedAt === null ? "Ordered" : fitted.has(o.id) ? "Fitted" : "Here");
-  return new Map(
-    [...parts].map(([jobId, { orders, needed }]) => [
-      jobId,
-      [
-        ...orders.map((o) => ({
-          partNumber: o.partNumber, description: o.description, quantity: o.quantity, expectedDate: o.arrivedAt === null ? o.expectedDate : null,
-          state: state(o),
-        })),
-        ...needed.map((n) => ({ partNumber: n.partNumber, description: n.description, quantity: n.quantity, expectedDate: null, state: "To order" as const })),
-      ],
-    ]),
-  );
+  for (const p of parts) {
+    out.get(p.job_id)!.push({ partNumber: p.part_number, description: p.description, quantity: p.quantity, state: STATE[p.status], expectedDate: p.status === "Ordered" ? p.expected_date : null });
+  }
+  return out;
 }
 
-const neededParts = async (db: BusinessDb, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.needed;
-const ordersFor = async (db: BusinessDb, jobId: string) => (await partsForJobs(db, [jobId])).get(jobId)!.orders;
-
-/** A wrong part doesn't count: it is needed again, or a new one is ordered. */
-const allIn = (orders: PartOrder[]) => orders.some((o) => !o.wrong) && orders.every((o) => o.wrong || o.arrivedAt !== null);
-
-/** Once every part is here and nothing still has to be ordered, the Job can be booked again. */
-async function moveWhenPartsAreIn(c: Ctx, jobId: string) {
-  const { orders, needed } = (await partsForJobs(c.var.db, [jobId])).get(jobId)!;
-  if (allIn(orders) && needed.length === 0) await applyJobEvent(c, jobId, { type: "partsArrived" });
+/** The Job stands where the part that is furthest behind stands. So it goes along once its last part got as far as `moved`, or when a part is taken off. */
+async function jobFollows(c: Ctx, jobId: string, moved?: PartStatus) {
+  const { results } = await c.var.db.prepare("SELECT status FROM part WHERE job_id = ? AND status != 'Fitted' AND business_id = :business").bind(jobId).all<{ status: PartStatus }>();
+  const statuses = results.map((p) => p.status);
+  const to = moved ?? OPEN_STATUSES.find((s) => statuses.includes(s));
+  if (!to || !allAt(statuses, to)) return;
+  if (to === "Quoted") await applyJobEvent(c, jobId, { type: "quoteSent" });
+  else if (to === "Approved") await applyJobEvent(c, jobId, { type: "partsApproved" });
+  else if (to === "Ordered") await applyJobEvent(c, jobId, { type: "partsOrdered" });
+  else if (to === "Arrived") await applyJobEvent(c, jobId, { type: "partsArrived" });
 }
 
-/** Routes under /jobs/:jobId/parts-orders. */
+const findPart = (db: BusinessDb, id: string) =>
+  db.prepare(`SELECT ${COLUMNS}, j.status AS job_status FROM part p JOIN job j ON j.id = p.job_id WHERE p.id = ? AND p.business_id = :business`).bind(id).first<PartRow & { job_status: string }>();
+const jobStatus = async (db: BusinessDb, jobId: string) => (await db.prepare("SELECT status FROM job WHERE id = ? AND business_id = :business").bind(jobId).first<{ status: string }>())?.status ?? null;
+const inText = (p: PartRow) => partText({ quantity: p.quantity, partNumber: p.part_number, description: p.description });
+const refused = (err: Error, c: { json: (body: { error: string }, status: 400) => Response }) => (err instanceof Invalid || err instanceof InvalidPart ? c.json({ error: err.message }, 400) : Promise.reject(err));
+
+/** Routes under /jobs/:jobId/parts. */
 export function jobPartRoutes() {
   const r = new Hono<AppContext>();
-  r.use(requireRole("office"));
-  r.onError((err, c) => (err instanceof Invalid || err instanceof InvalidPart ? c.json({ error: err.message }, 400) : Promise.reject(err)));
+  r.use("/:jobId/parts", requireRole("office"));
+  r.use("/:jobId/parts/*", requireRole("office"));
+  r.onError(refused);
 
-  r.get("/:jobId/parts-orders", async (c) => {
+  const partsOf = async (c: Ctx, jobId: string) => {
+    const { results } = await c.var.db.prepare(`SELECT ${COLUMNS} FROM part p WHERE p.job_id = ? AND p.business_id = :business ORDER BY p.rowid`).bind(jobId).all<PartRow>();
+    const today = capeTownDate(c.var.deps.clock.now());
+    return results.map((p) => toPart(p, today));
+  };
+
+  r.get("/:jobId/parts", async (c) => {
     const jobId = c.req.param("jobId");
-    const exists = await c.var.db.prepare("SELECT 1 FROM job WHERE id = ? AND business_id = :business").bind(jobId).first();
-    if (!exists) return c.json({ error: "not_found" }, 404);
-    const orders = await ordersFor(c.var.db, jobId);
-    return c.json({ orders, needed: await neededParts(c.var.db, jobId), partsIn: allIn(orders) });
+    if ((await jobStatus(c.var.db, jobId)) === null) return c.json({ error: "not_found" }, 404);
+    return c.json(await partsOf(c, jobId));
   });
 
-  r.post("/:jobId/parts-orders", async (c) => {
+  /** A part that the Office lists itself, such as one that the client asked for on the phone. */
+  r.post("/:jobId/parts", async (c) => {
     const db = c.var.db;
     const jobId = c.req.param("jobId");
-    const job = await db.prepare("SELECT status FROM job WHERE id = ? AND business_id = :business").bind(jobId).first<{ status: string }>();
-    if (!job) return c.json({ error: "not_found" }, 404);
-    if (!isOpen(job.status)) return c.json({ error: "job_not_open" }, 400);
-
-    const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
-    const supplier = text(b.supplier, 100) ?? (() => { throw new Invalid("supplier_required"); })();
-    const today = capeTownDate(c.var.deps.clock.now());
-    const orderDate = b.orderDate === undefined || b.orderDate === null ? today : validDate(b.orderDate);
-    const expectedDate = b.expectedDate === undefined || b.expectedDate === null ? null : validDate(b.expectedDate);
-    if (expectedDate !== null && expectedDate < orderDate) throw new Invalid("invalid_expected_date");
-    const rawParts = Array.isArray(b.parts) ? b.parts : [];
-    if (rawParts.length === 0) throw new Invalid("invalid_part");
-    const parts = rawParts.map((p: Record<string, unknown>) => ({ ...parseParts([p])[0]!, visitPartId: typeof p.visitPartId === "string" ? p.visitPartId : null }));
-
-    const open = new Set((await neededParts(db, jobId)).map((n) => n.id));
-    for (const p of parts) if (p.visitPartId !== null && !open.has(p.visitPartId)) throw new Invalid("unknown_needed_part");
-
-    const supplierRef = text(b.supplierRef, 60);
-    const now = c.var.deps.clock.now();
-    const ids = parts.map(() => crypto.randomUUID());
+    const status = await jobStatus(db, jobId);
+    if (status === null) return c.json({ error: "not_found" }, 404);
+    if (!isOpen(status)) return c.json({ error: "job_not_open" }, 400);
+    const part = parseParts([(await c.req.json().catch(() => null)) ?? {}])[0]!;
+    const id = crypto.randomUUID();
     await db.batch([
-      ...parts.map((p, i) =>
-        db
-          .prepare(
-            `INSERT INTO part_order (id, business_id, job_id, supplier, supplier_ref, part_number, description, quantity, order_date, expected_date, created_at, created_by)
-             VALUES (?, :business, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(ids[i], jobId, supplier, supplierRef, p.partNumber, p.description, p.quantity, orderDate, expectedDate, now, c.var.user.id),
-      ),
-      // On a Job from Bigin, the real order takes the place of the one "Parts from Bigin".
-      db.prepare("UPDATE job_bigin SET part_status = NULL WHERE job_id = ? AND business_id = :business").bind(jobId),
-      ...parts.flatMap((p, i) => (p.visitPartId ? [db.prepare("UPDATE visit_part SET part_order_id = ? WHERE id = ? AND business_id = :business").bind(ids[i], p.visitPartId)] : [])),
+      db
+        .prepare("INSERT INTO part (id, business_id, job_id, status, part_number, description, quantity) VALUES (?, :business, ?, 'Needed', ?, ?, ?)")
+        .bind(id, jobId, part.partNumber, part.description, part.quantity),
+      db.prepare("INSERT INTO part_event (id, business_id, part_id, at, by_user, status) VALUES (?, :business, ?, ?, ?, 'Needed')").bind(crypto.randomUUID(), id, c.var.deps.clock.now(), c.var.user.id),
+      jobNote(c, jobId, "parts", `Part needed: ${partText(part)}`),
     ]);
+    return c.json(await partsOf(c, jobId), 201);
+  });
 
-    const when = expectedDate ? `expected ${describeDay(expectedDate)}` : "no arrival date yet";
-    await recordJobNote(c, jobId, "parts", `Parts ordered from ${supplier}: ${parts.map(partText).join("; ")} (${when})`);
-    await applyJobEvent(c, jobId, { type: "partsOrdered" });
+  /**
+   * Moves parts that stand in the same place: the ones in `parts`, or all of the Job without that. The Job follows its last part.
+   * With `to` Ordered, it can say who from, under which number and for when.
+   */
+  r.post("/:jobId/parts/move", async (c) => {
+    const db = c.var.db;
+    const jobId = c.req.param("jobId");
+    const status = await jobStatus(db, jobId);
+    if (status === null) return c.json({ error: "not_found" }, 404);
+    if (!isOpen(status)) return c.json({ error: "job_not_open" }, 400);
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const { from, to } = b;
+    if (!isPartStatus(from) || !isPartStatus(to) || !mayMove(from, to)) return c.json({ error: "move_not_allowed" }, 400);
+    const ids = b.parts === undefined ? null : Array.isArray(b.parts) ? b.parts.filter((id) => typeof id === "string") : [];
+    const order = to === "Ordered" && from !== "Arrived" ? { supplier: short(b.supplier, 100), number: short(b.orderNumber, 60), expected: date(b.expectedDate) } : null;
 
-    const [orders] = await selectByIds<[OrderRow[]]>(db, ids, `SELECT ${ORDER_COLUMNS} FROM part_order WHERE id IN (:ids) AND business_id = :business ORDER BY rowid`);
-    return c.json({ orders: orders.map(toOrder) }, 201);
+    const which = "part.status = ? AND (? IS NULL OR part.id IN (SELECT value FROM json_each(?)))";
+    const values = [from, ids && 1, JSON.stringify(ids ?? [])];
+    const { results: moving } = await db.prepare(`SELECT ${COLUMNS} FROM part p WHERE p.job_id = ? AND ${which.replaceAll("part.", "p.")} AND p.business_id = :business ORDER BY p.rowid`).bind(jobId, ...values).all<PartRow>();
+    // Somebody else moved it meanwhile, so what this person saw isn't so any more.
+    if (moving.length === 0 || (ids && moving.length < new Set(ids).size)) return c.json({ error: "part_moved" }, 409);
+
+    const names = moving.map(inText).join("; ");
+    const details = order && [order.supplier && `from ${order.supplier}`, order.number && `order ${order.number}`, order.expected ? `expected ${describeDay(order.expected)}` : "no arrival date yet"].filter(Boolean).join(", ");
+    const back = !allAt([to], from);
+    await db.batch([
+      ...(order ? [db.prepare(`UPDATE part SET supplier = ?, order_number = ?, expected_date = ? WHERE job_id = ? AND ${which} AND business_id = :business`).bind(order.supplier, order.number, order.expected, jobId, ...values)] : []),
+      ...movedTo(c, jobId, to, which, values),
+      jobNote(c, jobId, "parts", back ? `Parts back to ${to.toLowerCase()}: ${names}` : `Parts ${to.toLowerCase()}: ${names}${details ? ` (${details})` : ""}`),
+    ]);
+    if (back) await applyJobEvent(c, jobId, from === "Arrived" ? { type: "partsMissing" } : { type: "partsBack", to });
+    else await jobFollows(c, jobId, to);
+    return c.json({ parts: await partsOf(c, jobId), jobStatus: await jobStatus(db, jobId) });
   });
 
   return r;
 }
 
-/** Routes for single order lines and the list of Jobs waiting for parts. */
+const PAGE = 50;
+
+/** Routes for one part, and the list of all that aren't fitted yet. */
 export function partRoutes() {
   const r = new Hono<AppContext>();
-  r.use(requireRole("office"));
-  r.onError((err, c) => (err instanceof Invalid ? c.json({ error: err.message }, 400) : Promise.reject(err)));
+  r.use("/parts", requireRole("office"));
+  r.use("/parts/*", requireRole("office"));
+  r.onError(refused);
 
-  r.patch("/parts-orders/:id", async (c) => {
+  /** Every open part of every open Job: late ones first, then by where they stand. */
+  r.get("/parts", async (c) => {
     const db = c.var.db;
-    const row = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM part_order WHERE id = ? AND business_id = :business`).bind(c.req.param("id")).first<OrderRow>();
-    if (!row) return c.json({ error: "not_found" }, 404);
-    const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, any>;
-
-    let expected = row.expected_date;
-    if (b.expectedDate !== undefined) {
-      expected = b.expectedDate === null ? null : validDate(b.expectedDate, "invalid_expected_date");
-      if (expected !== null && expected < row.order_date) throw new Invalid("invalid_expected_date");
-    }
-    const supplierRef = b.supplierRef !== undefined ? text(b.supplierRef, 60) : row.supplier_ref;
-    const now = c.var.deps.clock.now();
-    let arrivedAt = row.arrived_at;
-    if (b.arrived === true && arrivedAt === null) arrivedAt = now;
-    if (b.arrived === false) arrivedAt = null;
-
-    await db.prepare("UPDATE part_order SET expected_date = ?, supplier_ref = ?, arrived_at = ? WHERE id = ? AND business_id = :business").bind(expected, supplierRef, arrivedAt, row.id).run();
-
-    const orders = await ordersFor(db, row.job_id);
-    const line = toOrder({ ...row, expected_date: expected, supplier_ref: supplierRef, arrived_at: arrivedAt });
-    const partsIn = allIn(orders);
-    if (row.arrived_at === null && arrivedAt !== null) {
-      await recordJobNote(c, row.job_id, "parts", `Parts arrived: ${partText(line)}.`);
-      await moveWhenPartsAreIn(c, row.job_id);
-    } else if (row.arrived_at !== null && arrivedAt === null) {
-      await recordJobNote(c, row.job_id, "parts", `Parts arrival taken back: ${partText(line)}.`);
-      await applyJobEvent(c, row.job_id, { type: "partsMissing" });
-    }
-    if (expected !== row.expected_date) {
-      await recordJobNote(c, row.job_id, "parts", `Expected arrival changed: ${partText(line)} from ${row.expected_date ? describeDay(row.expected_date) : "no date"} to ${expected ? describeDay(expected) : "no date"}`);
-    }
-    return c.json({ order: line, partsIn });
-  });
-
-  r.delete("/parts-orders/:id", async (c) => {
-    const db = c.var.db;
-    const row = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM part_order WHERE id = ? AND business_id = :business`).bind(c.req.param("id")).first<OrderRow>();
-    if (!row) return c.json({ error: "not_found" }, 404);
-    await db.batch([
-      db.prepare("UPDATE visit_part SET part_order_id = NULL WHERE part_order_id = ? AND business_id = :business").bind(row.id),
-      db.prepare("UPDATE visit_part SET wrong_order_id = NULL WHERE wrong_order_id = ? AND business_id = :business").bind(row.id),
-      db.prepare("DELETE FROM part_order WHERE id = ? AND business_id = :business").bind(row.id),
-    ]);
-    await recordJobNote(c, row.job_id, "parts", `Parts order line removed: ${partText(toOrder(row))} from ${row.supplier}`);
-    await moveWhenPartsAreIn(c, row.job_id);
-    return c.json({ ok: true });
-  });
-
-  r.get("/parts/awaiting", async (c) => {
-    const db = c.var.db;
+    const only = c.req.query("status") ?? null;
+    if (only !== null && !(OPEN_STATUSES as string[]).includes(only)) return c.json({ error: "unknown_status" }, 400);
+    const page = Math.max(1, Math.floor(Number(c.req.query("page") ?? 1)) || 1);
     const today = capeTownDate(c.var.deps.clock.now());
-    const { results: jobs } = await db
-      .prepare(
-        `SELECT j.id, j.number, j.service_suburb, j.appliance_type, cu.name AS customer_name, bi.part_status
-         FROM job j JOIN contact cu ON cu.id = j.customer_id LEFT JOIN job_bigin bi ON bi.job_id = j.id WHERE j.status = 'Waiting for parts' AND j.business_id = :business ORDER BY j.number`,
-      )
-      .all<{ id: string; number: number; service_suburb: string; appliance_type: string; customer_name: string; part_status: string | null }>();
+    const OPEN = "p.status != 'Fitted' AND p.business_id = :business AND j.status != 'Closed'";
+    const [counts, rows] = await db.batch<any>([
+      db.prepare(`SELECT p.status, COUNT(*) AS n FROM part p JOIN job j ON j.id = p.job_id WHERE ${OPEN} GROUP BY p.status`),
+      db
+        .prepare(
+          `SELECT ${COLUMNS}, j.number, cu.name AS customer_name, (SELECT COUNT(*) FROM part s WHERE s.job_id = p.job_id AND s.status = p.status) AS together,
+             EXISTS (SELECT 1 FROM job_bigin WHERE job_id = j.id AND here_at IS NULL) AS from_bigin
+           FROM part p JOIN job j ON j.id = p.job_id JOIN contact cu ON cu.id = j.customer_id
+           WHERE ${OPEN} AND (?1 IS NULL OR p.status = ?1)
+           ORDER BY iif(p.status = 'Ordered' AND p.expected_date < ?2, p.expected_date, '9999'), ${PLACE}, iif(p.status = 'Ordered', COALESCE(p.expected_date, '9999'), ''), j.number, p.rowid LIMIT ${PAGE + 1} OFFSET ?3`,
+        )
+        .bind(only, today, (page - 1) * PAGE),
+    ]);
+    const list = rows!.results as (PartRow & { number: number; customer_name: string; together: number; from_bigin: number })[];
+    return c.json({
+      counts: Object.fromEntries(OPEN_STATUSES.map((s) => [s, (counts!.results as { status: string; n: number }[]).find((x) => x.status === s)?.n ?? 0])),
+      parts: list.slice(0, PAGE).map((p) => ({ ...toPart(p, today), jobId: p.job_id, jobNumber: p.number, customerName: p.customer_name, together: p.together, fromBigin: p.from_bigin === 1 })),
+      page,
+      more: list.length > PAGE,
+    });
+  });
 
-    const parts = await partsForJobs(db, jobs.map((j) => j.id));
-    const rows = [];
-    for (const j of jobs) {
-      const { orders: all, needed } = parts.get(j.id)!;
-      const orders = all.filter((o) => !o.wrong);
-      const outstanding = orders
-        .filter((o) => o.arrivedAt === null)
-        .map((o) => ({
-          id: o.id, supplier: o.supplier, partNumber: o.partNumber, description: o.description, quantity: o.quantity,
-          expectedDate: o.expectedDate, overdue: o.expectedDate !== null && o.expectedDate < today,
-        }));
-      const dates = outstanding.map((o) => o.expectedDate).filter((d): d is string => d !== null).sort();
-      rows.push({
-        jobId: j.id,
-        jobNumber: j.number,
-        customerName: j.customer_name,
-        suburb: j.service_suburb,
-        applianceType: j.appliance_type,
-        ordered: orders.length > 0 || j.part_status === "Ordered",
-        /** Bigin says only that there are parts, not which. */
-        fromBigin: j.part_status !== null,
-        partsIn: allIn(orders),
-        arrivedCount: orders.length - outstanding.length,
-        earliestExpected: dates[0] ?? null,
-        overdue: outstanding.some((o) => o.overdue),
-        outstanding,
-        needed,
-      });
+  /** The details of a part, which don't move it. */
+  r.patch("/parts/:id", async (c) => {
+    const db = c.var.db;
+    const now = await findPart(db, c.req.param("id"));
+    if (!now) return c.json({ error: "not_found" }, 404);
+    if (!isOpen(now.job_status)) return c.json({ error: "job_not_open" }, 400);
+    const b = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const part = parseParts([{ partNumber: now.part_number, description: now.description, quantity: now.quantity, ...b }])[0]!;
+    const supplier = "supplier" in b ? short(b.supplier, 100) : now.supplier;
+    const orderNumber = "orderNumber" in b ? short(b.orderNumber, 60) : now.order_number;
+    const expected = "expectedDate" in b ? date(b.expectedDate) : now.expected_date;
+    const wrongNote = "wrongNote" in b && now.wrong > 0 ? short(b.wrongNote, 500) : now.wrong_note;
+
+    const lines: string[] = [];
+    const changed = (word: string, was: string | null, is: string | null) => was !== is && lines.push(`${word}: ${was || "not set"} → ${is || "not set"}`);
+    changed("Part", inText(now), partText(part));
+    changed("Supplier", now.supplier, supplier);
+    changed("Order number", now.order_number, orderNumber);
+    changed("Expected", now.expected_date && describeDay(now.expected_date), expected && describeDay(expected));
+    changed("What was wrong", now.wrong_note, wrongNote);
+    if (lines.length > 0) {
+      await db.batch([
+        db
+          .prepare("UPDATE part SET part_number = ?, description = ?, quantity = ?, supplier = ?, order_number = ?, expected_date = ? WHERE id = ? AND business_id = :business")
+          .bind(part.partNumber, part.description, part.quantity, supplier, orderNumber, expected, now.id),
+        db.prepare("UPDATE part_event SET note = ? WHERE id = (SELECT id FROM part_event WHERE part_id = ? AND wrong = 1 AND business_id = :business ORDER BY rowid DESC LIMIT 1) AND business_id = :business").bind(wrongNote, now.id),
+        jobNote(c, now.job_id, "parts", [`Part changed: ${inText(now)}`, ...lines].join("\n")),
+      ]);
     }
-    rows.sort(
-      (a, b) =>
-        Number(b.overdue) - Number(a.overdue) ||
-        (a.earliestExpected ?? "9999").localeCompare(b.earliestExpected ?? "9999") ||
-        a.jobNumber - b.jobNumber,
-    );
-    return c.json(rows);
+    return c.json(toPart((await findPart(db, now.id))!, capeTownDate(c.var.deps.clock.now())));
+  });
+
+  /** The one that arrived is the wrong part: it is needed again. */
+  r.post("/parts/:id/wrong", async (c) => {
+    const db = c.var.db;
+    const now = await findPart(db, c.req.param("id"));
+    if (!now) return c.json({ error: "not_found" }, 404);
+    if (!isOpen(now.job_status)) return c.json({ error: "job_not_open" }, 400);
+    const note = short((((await c.req.json().catch(() => null)) ?? {}) as { note?: unknown }).note, 500);
+    if (now.status !== "Arrived") return c.json({ error: "part_moved" }, 409);
+    const event = crypto.randomUUID();
+    await db.batch([
+      db
+        .prepare("INSERT INTO part_event (id, business_id, part_id, at, by_user, status, wrong, note) SELECT ?, :business, id, ?, ?, 'Needed', 1, ? FROM part WHERE id = ? AND status = 'Arrived' AND business_id = :business")
+        .bind(event, c.var.deps.clock.now(), c.var.user.id, note, now.id),
+      db.prepare("UPDATE part SET status = 'Needed' WHERE id = ? AND EXISTS (SELECT 1 FROM part_event WHERE id = ?) AND business_id = :business").bind(now.id, event),
+      jobNote(c, now.job_id, "parts", [`Wrong part: ${inText(now)}`, note].filter(Boolean).join(". "), "changes() > 0"),
+    ]);
+    await applyJobEvent(c, now.job_id, { type: "partsMissing" });
+    return c.json({ part: toPart((await findPart(db, now.id))!, capeTownDate(c.var.deps.clock.now())), jobStatus: await jobStatus(db, now.job_id) });
+  });
+
+  /** For a part that was listed by mistake. One in a report goes by correcting that report. */
+  r.delete("/parts/:id", async (c) => {
+    const db = c.var.db;
+    const now = await findPart(db, c.req.param("id"));
+    if (!now) return c.json({ error: "not_found" }, 404);
+    if (!isOpen(now.job_status)) return c.json({ error: "job_not_open" }, 400);
+    const [gone] = await db.batch([
+      db.prepare("DELETE FROM part WHERE id = ? AND NOT EXISTS (SELECT 1 FROM part_event WHERE part_id = part.id AND visit_id IS NOT NULL) AND business_id = :business").bind(now.id),
+      jobNote(c, now.job_id, "parts", `Part removed: ${inText(now)}`, "changes() > 0"),
+    ]);
+    if ((gone?.meta.changes ?? 0) === 0) return c.json({ error: "part_in_report" }, 409);
+    await jobFollows(c, now.job_id);
+    return c.json({ ok: true });
   });
 
   return r;

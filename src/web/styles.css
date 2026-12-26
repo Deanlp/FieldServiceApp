@@ -222,13 +222,6 @@ label:has(> input[type="file"]:focus-visible) { outline: 3px solid var(--brand);
 .picture img { display: block; width: 100%; max-height: 72dvh; object-fit: contain; }
 .picture.large button { width: max-content; cursor: zoom-out; }
 .picture.large img { width: auto; max-width: none; max-height: none; }
-.part-row { display: grid; grid-template-columns: 1fr 1.6fr 76px 44px; gap: 8px; align-items: center; }
-.part-row button { padding: 0; }
-@media (max-width: 520px) {
-  .part-row { grid-template-columns: 1fr 76px 44px; }
-  .part-row input[aria-label="Description"] { grid-column: 1 / -1; order: 5; margin-bottom: 8px; }
-}
-
 .toast { position: fixed; left: 16px; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom, 0px)); z-index: 9; max-width: 460px; margin: auto; padding: 12px 16px; border-radius: 12px; background: var(--fg); color: var(--bg); font-weight: 500; opacity: 0; transform: translateY(12px); pointer-events: none; transition: 0.2s; }
 .toast.on { opacity: 1; transform: none; }
 @media (min-width: 900px) { .toast { bottom: 28px; } }

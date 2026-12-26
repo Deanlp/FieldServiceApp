@@ -92,12 +92,12 @@ describe("while they are off", () => {
 
     await call("PATCH", `/api/jobs/${job.id}`, { serviceAddress: { line: "15 Kettle Lane", suburb: "Milkwood" } });
     const parts = [{ itemId: "i1", partNumber: "000111", description: "Seal", quantity: 1 }];
-    const done = await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Finished", workNotes: "Fitted a seal", partsUsed: parts, roundTripKm: 12 }, techCookie);
+    const done = await call("POST", `/api/my/visits/${visit.id}/close-out`, { result: "Parts needed", workNotes: "Needs a seal", partsNeeded: parts, roundTripKm: 12 }, techCookie);
 
     expect(done.status).toBe(200);
     const [saved] = (await call("GET", `/api/jobs/${job.id}/visits`)).body;
     expect(saved.travel).toMatchObject({ roundTripKm: null, source: null, pending: false });
-    expect(saved.closeOut.partsUsed).toEqual([{ partNumber: "000111", description: "Seal", quantity: 1 }]);
+    expect(saved.closeOut.partsNeeded).toEqual([{ partNumber: "000111", description: "Seal", quantity: 1 }]);
     expect(outsideCalls()).toEqual(NONE);
   });
 

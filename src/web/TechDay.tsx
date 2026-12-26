@@ -46,7 +46,7 @@ interface JobHistory {
   appliance: { type: string; brand: string | null; model: string | null; serialNumber: string | null; purchaseDate: string | null };
   reportedFault: string;
   faultCategory: string | null;
-  parts: (Part & { state: "To order" | "Ordered" | "Here" | "Fitted" | "Wrong part"; expectedDate: string | null })[];
+  parts: (Part & { state: "To order" | "Ordered" | "Here" | "Fitted"; expectedDate: string | null })[];
   visits: { id: string; date: string; status: "Planned" | "Done"; technicianName: string; mine: boolean; result: VisitResult | null; workNotes: string | null; partsUsed: Part[]; partsNeeded: Part[] }[];
   photos: Photo[];
   showsReleaseForm: boolean;
@@ -180,7 +180,7 @@ export function MyJobs() {
   );
 }
 
-const PART_TONE = { "To order": "warn", Ordered: "warn", Here: "good", Fitted: undefined, "Wrong part": "bad" } as const;
+const PART_TONE = { "To order": "warn", Ordered: "warn", Here: "good", Fitted: undefined } as const;
 
 /** A job that the technician may open, with everything that happened on it, at /jobs/AR9010. */
 export function TechJob({ job, me }: { job: string; me: string }) {

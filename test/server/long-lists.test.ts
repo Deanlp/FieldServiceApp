@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { businessDb, FIRST_BUSINESS } from "../../src/worker/business";
 import { selectByIds } from "../../src/worker/by-ids";
 import { loadContacts } from "../../src/worker/contacts";
-import { itemsById } from "../../src/worker/ledger";
+import { onItemList } from "../../src/worker/ledger";
 import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
@@ -29,11 +29,11 @@ async function setup(features: Partial<Features> = {}) {
     env.DB.prepare(
       "INSERT INTO visit (id, business_id, job_id, technician_id, date, start_time, duration_minutes, status, work_notes, created_at, created_by) VALUES (?, 'happy-appliances', ?, 't1', '2026-11-02', ?, 60, 'Done', ?, 0, ?)",
     ).bind(`v${nr(i)}`, jobId, `${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`, `Note ${nr(i)}`, owner);
-  const order = (i: number, jobId: string) =>
+  const part = (i: number, jobId: string) =>
     env.DB.prepare(
-      "INSERT INTO part_order (id, business_id, job_id, supplier, part_number, description, quantity, order_date, created_at, created_by) VALUES (?, 'happy-appliances', ?, 'Supplier', ?, 'Part', 1, '2026-11-01', ?, ?)",
-    ).bind(`p${nr(i)}`, jobId, `P-${nr(i)}`, i, owner);
-  return { get, job, visit, order };
+      "INSERT INTO part (id, business_id, job_id, status, part_number, description, quantity) VALUES (?, 'happy-appliances', ?, 'Needed', ?, 'Part', 1)",
+    ).bind(`p${nr(i)}`, jobId, `P-${nr(i)}`);
+  return { h, cookie, get, job, visit, part };
 }
 
 describe(`lists of ${N}`, () => {
@@ -52,16 +52,15 @@ describe(`lists of ${N}`, () => {
     expect(res.body.map((v: any) => [v.id, v.closeOut.workNotes])).toEqual(Array.from({ length: N }, (_, i) => [`v${nr(i)}`, `Note ${nr(i)}`]));
   });
 
-  it("parts on one job, and jobs that wait for parts", async () => {
-    const { get, job, order } = await setup();
-    await each((i) => job(i));
-    await each((i) => order(i, "j000"));
-    const one = await get("/api/jobs/j000/parts-orders");
-    expect(one.body.orders.map((o: any) => o.partNumber)).toEqual(Array.from({ length: N }, (_, i) => `P-${nr(i)}`));
-    const waiting = await get("/api/parts/awaiting");
-    expect(waiting.status).toBe(200);
-    expect(waiting.body).toHaveLength(N);
-    expect(waiting.body.filter((r: any) => r.ordered).map((r: any) => [r.jobId, r.outstanding.length])).toEqual([["j000", N]]);
+  it("parts on one job, and moving them all together", async () => {
+    const { h, cookie, get, job, part } = await setup();
+    await job(0).run();
+    await each((i) => part(i, "j000"));
+    const one = await get("/api/jobs/j000/parts");
+    expect(one.body.map((p: any) => p.partNumber)).toEqual(Array.from({ length: N }, (_, i) => `P-${nr(i)}`));
+    const moved = await h.call("POST", "/api/jobs/j000/parts/move", { from: "Needed", to: "Ordered", parts: one.body.map((p: any) => p.id) }, cookie);
+    expect(moved.body.parts.filter((p: any) => p.status === "Ordered")).toHaveLength(N);
+    expect((await get("/api/parts")).body.counts.Ordered).toBe(N);
   });
 
   it("warranty jobs, each with its own visit", async () => {
@@ -74,11 +73,10 @@ describe(`lists of ${N}`, () => {
     expect(res.body.checkBeforeAdding.every((s: any) => s.interventionDate === "2026-11-02")).toBe(true);
   });
 
-  it("item prices", async () => {
+  it("items on the list", async () => {
     await each((i) => env.DB.prepare("INSERT INTO ledger_item (business_id, item_id, name, rate, synced_at) VALUES ('happy-appliances', ?, ?, ?, 0)").bind(`i${nr(i)}`, `Item ${nr(i)}`, i));
-    const prices = await itemsById(db, Array.from({ length: N }, (_, i) => `i${nr(i)}`));
-    expect(prices.size).toBe(N);
-    expect(prices.get("i249")).toEqual({ rate: 249 });
+    const known = await onItemList(db, ["gone", ...Array.from({ length: N }, (_, i) => `i${nr(i)}`)]);
+    expect(known.size).toBe(N);
   });
 });
 

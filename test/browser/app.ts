@@ -29,8 +29,9 @@ const FROM_BIGIN = `
     SELECT id, 'happy-appliances', number, 'Waiting for parts', 'copied', 'copied', (SELECT id FROM partner WHERE name = 'SMEG'), '31 Protea Close', 'Fynbos Park', '000111', 1, 'Electric oven / hob', 'Other', 'OV-DEMO75', 'The oven trips the power.', 0, 'copy'
     FROM (SELECT 'bigin1' AS id, 501 AS number UNION ALL SELECT 'bigin2', 502);
   INSERT INTO job_event (id, job_id, at, by_user, to_status, note) SELECT id, id, 0, 'copy', 'Waiting for parts', 'Copied from Bigin' FROM job;
-  INSERT INTO job_bigin (job_id, business_id, bigin_id, stage, part_status, service_report, note, hash, copied_at)
-    SELECT id, 'happy-appliances', id, 'Parts Ordered', 'Ordered', 'The element is burnt through. Ordered a new one.', 'Make in Bigin: Demotech', '', 0 FROM job;
+  INSERT INTO job_bigin (job_id, business_id, bigin_id, stage, service_report, note, hash, copied_at)
+    SELECT id, 'happy-appliances', id, 'Parts Ordered', 'The element is burnt through. Ordered a new one.', 'Make in Bigin: Demotech', '', 0 FROM job;
+  INSERT INTO part (id, business_id, job_id, status, part_number, description, quantity) SELECT 'bigin-' || job_id, business_id, job_id, 'Ordered', '', 'Parts from Bigin', 1 FROM job_bigin;
   INSERT INTO visit (id, business_id, job_id, technician_id, date, start_time, duration_minutes, status, work_notes, created_at, created_by)
     SELECT job.id || value, 'happy-appliances', job.id, 'copy', date('now', '+2 hours', value), '', 0, iif(value = '+0 days', 'Planned', 'Done'), iif(value = '+0 days', NULL, 'Tested the element.' || char(10) || 'Result in Bigin: Assessed - Parts needed'), 0, 'copy' FROM job, json_each('["-6 days", "+0 days"]');
   INSERT INTO visit_bigin (visit_id, business_id, bigin_id, technician_name, hash, copied_at) SELECT id, 'happy-appliances', id, 'Old Hand', '', 0 FROM visit;`;

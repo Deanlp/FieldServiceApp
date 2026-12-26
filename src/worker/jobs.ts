@@ -1,14 +1,15 @@
 import { Hono } from "hono";
-import type { PartStatus } from "../domain/bigin-job";
 import { applyEvent, isOpen, JOB_STATUSES, jobLabels, waitsForFee, type ClosingReason, type JobEvent, type JobState, type JobStatus } from "../domain/job-lifecycle";
 import { FIRST_OWN_NUMBER, parseJobRef } from "../domain/job-number";
 import { nextLine } from "../domain/next-line";
 import { searchDigits } from "../domain/phone";
+import { allHere } from "../domain/part-status";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import type { BusinessDb } from "./business";
 import { capeTownDate } from "./my";
 import { canonicalPicklistValue } from "./picklists";
+import { movedTo, PART_COUNTS, readCounts } from "./part-moves";
 import { TECHNICIAN_NAME } from "./sql";
 import { takeOffLaterDays } from "./visits";
 import { calculateAfterResponse, joinAddress, queueJobLookups } from "./travel";
@@ -67,7 +68,7 @@ export interface Job {
   /** Copied from Bigin and still changed there, so it is read-only here (ADR 0016). */
   fromBigin: boolean;
   /** What Bigin says about a copied Job, also after it is worked on here. */
-  bigin: { stage: string; serviceReport: string | null; note: string | null; parts: PartStatus | null } | null;
+  bigin: { stage: string; serviceReport: string | null; note: string | null } | null;
 }
 
 /** Sent to listeners after every status change. */
@@ -97,12 +98,6 @@ export function isoDate(v: unknown): string | null {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s ? s : fail("invalid_purchase_date");
 }
 
-/** The Technician still needs a part, or Bigin says so of a copied Job. Needs `job_bigin bi` in the query. */
-export const PARTS_NEEDED = `(EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = j.id AND vp.kind = 'needed' AND vp.part_order_id IS NULL) OR bi.part_status IS 'Needed')`;
-
-/** The part that arrived wasn't the wrong one. For a query on `part_order`. */
-export const NOT_WRONG = "NOT EXISTS (SELECT 1 FROM visit_part w WHERE w.wrong_order_id = part_order.id)";
-
 const PHONE_OF = (contact: string) => `(SELECT COALESCE(e164, as_typed) FROM contact_phone WHERE contact_id = ${contact} ORDER BY position LIMIT 1)`;
 const COMPANY_OF = (contact: string) => `(SELECT o.name FROM contact_company l JOIN contact o ON o.id = l.company_id WHERE l.contact_id = ${contact})`;
 
@@ -112,11 +107,8 @@ const JOB_SELECT = `
   SELECT j.*, cu.name AS customer_name, pa.name AS payer_name, pt.name AS partner_name, pt.shows_release_form, pt.joins_smeg_claim,
     ja.user_id AS assigned_id, au.name AS assigned_name,
     ${PHONE_OF("j.customer_id")} AS customer_phone, ${COMPANY_OF("j.customer_id")} AS customer_company, ${PHONE_OF("j.payer_id")} AS payer_phone, ${COMPANY_OF("j.payer_id")} AS payer_company,
-    bi.stage AS bigin_stage, bi.service_report, bi.note AS bigin_note, bi.part_status, (bi.job_id IS NOT NULL AND bi.here_at IS NULL) AS from_bigin,
-    ${PARTS_NEEDED} AS parts_needed,
-    (SELECT COUNT(*) FROM part_order WHERE job_id = j.id AND ${NOT_WRONG}) AS parts_ordered,
-    (SELECT COUNT(arrived_at) FROM part_order WHERE job_id = j.id AND ${NOT_WRONG}) AS parts_arrived,
-    (SELECT MIN(expected_date) FROM part_order WHERE job_id = j.id AND arrived_at IS NULL) AS parts_expected,
+    bi.stage AS bigin_stage, bi.service_report, bi.note AS bigin_note, (bi.job_id IS NOT NULL AND bi.here_at IS NULL) AS from_bigin,
+    ${PART_COUNTS("j.id")} AS parts,
     (SELECT json_object('date', v.date, 'technician', ${TECHNICIAN_NAME}) FROM visit v JOIN app_user u ON u.id = v.technician_id
       WHERE v.job_id = j.id AND v.status != 'Done' ORDER BY v.date, v.position LIMIT 1) AS next_visit,
     ${VISIT_PLANNED},
@@ -144,8 +136,8 @@ type JobRow = Record<string, unknown> & StateRow & {
   partner_reference: string | null; payer_reference: string | null; appliance_type: string; brand: string | null;
   model: string | null; serial_number: string | null; purchase_date: string | null; reported_fault: string; fault_category: string | null;
   customer_phone: string | null; customer_company: string | null; payer_phone: string | null; payer_company: string | null; gate_code: string | null; look_at: string | null;
-  closed_on: string | null; parts_needed: number; parts_ordered: number; parts_arrived: number; parts_expected: string | null; next_visit: string | null; visited: number; travel_km: number; visits_missing_km: number; created_at: number;
-  from_bigin: number; bigin_stage: string | null; service_report: string | null; bigin_note: string | null; part_status: PartStatus | null;
+  closed_on: string | null; parts: string; next_visit: string | null; visited: number; travel_km: number; visits_missing_km: number; created_at: number;
+  from_bigin: number; bigin_stage: string | null; service_report: string | null; bigin_note: string | null;
 };
 
 const toJob = (r: JobRow, today: string): Job => ({
@@ -170,7 +162,7 @@ const toJob = (r: JobRow, today: string): Job => ({
   next: nextLine(
     {
       status: r.status, waitsForFee: waitsForFee(toState(r)), inWorkshop: r.in_workshop === 1, visit: r.next_visit ? JSON.parse(r.next_visit) : null, visited: r.visited === 1,
-      partsNeeded: r.parts_needed === 1, partsQuoted: r.part_status === "Quoted", ordered: r.parts_ordered, arrived: r.parts_arrived, expected: r.parts_expected,
+      parts: readCounts(r.parts),
       partner: r.fee_before_visit === 1 ? null : r.partner_name, reason: r.outcome, closedOn: r.closed_on,
     },
     today,
@@ -179,12 +171,12 @@ const toJob = (r: JobRow, today: string): Job => ({
   feePaidAt: r.fee_paid_at,
   closingReason: r.outcome,
   closedOn: r.closed_on,
-  partsNeeded: r.parts_needed === 1,
-  partsIn: r.parts_ordered > 0 && r.parts_arrived === r.parts_ordered,
+  partsNeeded: readCounts(r.parts).needed > 0,
+  partsIn: allHere(readCounts(r.parts)),
   travel: { totalKm: Math.round(r.travel_km * 10) / 10, visitsMissingKm: r.visits_missing_km },
   createdAt: r.created_at,
   fromBigin: r.from_bigin === 1,
-  bigin: r.bigin_stage === null ? null : { stage: r.bigin_stage, serviceReport: r.service_report, note: r.bigin_note, parts: r.part_status },
+  bigin: r.bigin_stage === null ? null : { stage: r.bigin_stage, serviceReport: r.service_report, note: r.bigin_note },
 });
 
 export async function loadJob(c: Ctx, id: string): Promise<Job | null> {
@@ -492,7 +484,11 @@ export function jobRoutes() {
     const id = c.req.param("id");
     const event = await officeStep(c.var.db, id, b.step, b.reason);
     if (!event) return c.json({ error: "unknown_step" }, 400);
-    return saved(c, id, await applyJobEvent(c, id, event, text(b.note)));
+    const done = await applyJobEvent(c, id, event, text(b.note));
+    // A quote covers the parts that were still needed, and a yes to it covers them too.
+    if (done.ok && event.type === "quoteSent") await c.var.db.batch(movedTo(c, id, "Quoted", "part.status = 'Needed'", []));
+    if (done.ok && event.type === "approved") await c.var.db.batch(movedTo(c, id, "Approved", "part.status IN ('Needed', 'Quoted')", []));
+    return saved(c, id, done);
   });
 
   r.get("/:id/timeline", async (c) => {
@@ -515,8 +511,8 @@ export function jobRoutes() {
   return r;
 }
 
-/** What a Job or Visit is asked through: `job` by the Job's own id, `visit` and `part_order` by one of theirs. */
-type Through = "job" | "visit" | "part_order";
+/** What a Job or Visit is asked through: `job` by the Job's own id, `visit` and `part` by one of theirs. */
+type Through = "job" | "visit" | "part";
 /**
  * Refuses any change to a Job that is still copied from Bigin, whichever route asks for it (ADR 0016).
  * It goes before the routes, so that a new one is covered without anybody thinking of it.
@@ -577,9 +573,7 @@ async function officeStep(db: BusinessDb, jobId: string, step: unknown, reason: 
     case "approved": {
       const waiting = await db
         .prepare(
-          `SELECT EXISTS (SELECT 1 FROM visit_part vp JOIN visit v ON v.id = vp.visit_id WHERE v.job_id = ?1 AND v.business_id = :business AND vp.kind = 'needed' AND vp.part_order_id IS NULL)
-             OR EXISTS (SELECT 1 FROM part_order WHERE job_id = ?1 AND business_id = :business AND arrived_at IS NULL)
-             OR EXISTS (SELECT 1 FROM job_bigin WHERE job_id = ?1 AND business_id = :business AND part_status IS NOT NULL) AS parts`,
+          "SELECT EXISTS (SELECT 1 FROM part WHERE job_id = ? AND status NOT IN ('Arrived', 'Fitted') AND business_id = :business) AS parts",
         )
         .bind(jobId)
         .first<{ parts: number }>();
@@ -603,9 +597,11 @@ function describeEvent(event: JobEvent): string | null {
     case "workshopDone": return "Workshop repair done";
     case "quoteSent": return "Quote sent";
     case "approved": return "Quote approved";
+    case "partsApproved": return "Parts approved";
     case "partsOrdered": return "Parts ordered";
     case "partsArrived": return "All parts are in";
     case "partsMissing": return "A part is outstanding again";
+    case "partsBack": return `Parts back to ${event.to.toLowerCase()}`;
     case "checked": return "Report checked";
     case "claimed": return "In the monthly claim";
     case "movedByHand": return "Moved by hand";
