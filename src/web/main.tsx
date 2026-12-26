@@ -5,7 +5,8 @@ import { FEATURES } from "../domain/features";
 import { api, ApiError, roleName, SESSION_ENDED, type User } from "./api";
 import { BiginCopy } from "./BiginCopy";
 import { ContactForm, ContactSearch, ContactView } from "./Contacts";
-import { JobList, JobView, NewJob } from "./Jobs";
+import { JobList, JobView } from "./Jobs";
+import { NewJob, NewJobFor } from "./NewJob";
 import { MessageView } from "./Message";
 import { WaitingForParts } from "./Parts";
 import { UnsentPhotos } from "./Photos";
@@ -32,7 +33,7 @@ type Screens = Record<string, (part: Record<string, string>, user: User) => Reac
 
 const OFFICE: Screens = {
   "/jobs": () => <JobList />,
-  "/jobs/new": () => <ContactSearch forJob />,
+  "/jobs/new": () => <NewJob />,
   "/jobs/:job": ({ job }, user) => <JobView key={job} job={job!} me={user.id} />,
   "/jobs/:job/message": ({ job }) => <MessageView key={job} from={`/jobs/${job}`} />,
   "/jobs/:job/visits/:visit/report": ({ job, visit }) => <OfficeReport key={visit} job={job!} visit={visit!} />,
@@ -42,7 +43,7 @@ const OFFICE: Screens = {
   "/people": () => <ContactSearch />,
   "/people/new": () => <ContactForm />,
   "/people/:contact": ({ contact }) => <ContactView key={contact} id={contact!} />,
-  "/people/:contact/new-job": ({ contact }) => <NewJob key={contact} contactId={contact!} />,
+  "/people/:contact/new-job": ({ contact }) => <NewJobFor key={contact} contactId={contact!} />,
   ...(FEATURES.warranty && { "/warranty": () => <Page title="SMEG warranty"><WarrantyOverview onOpenJob={openJob} /></Page> }),
   ...(FEATURES.stats && { "/stats": () => <Page title="Stats"><StatsView /></Page> }),
 };

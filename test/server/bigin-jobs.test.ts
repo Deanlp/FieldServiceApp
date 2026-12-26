@@ -228,7 +228,7 @@ describe("a job that is left out", () => {
     t.bigin.pageSize = 1; // so that the two are on different pages
     const expected = {
       noJobNumber: { total: 1, rows: [{ name: "No number", company: false, detail: "" }] },
-      numberTwice: { total: 2, rows: [{ name: "Taken here", company: false, detail: "AR1001" }, { name: "Twice B", company: false, detail: "AR42" }] },
+      numberTwice: { total: 2, rows: [{ name: "Taken here", company: false, detail: "AR90001" }, { name: "Twice B", company: false, detail: "AR42" }] },
     };
     const check = await t.check();
     expect(check.report).toMatchObject({ ...expected, numberTwice: { total: 2 } });

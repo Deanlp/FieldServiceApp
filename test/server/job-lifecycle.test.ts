@@ -216,8 +216,8 @@ describe("the Job list", () => {
     const open = await call("GET", "/api/jobs?open=true");
     const two = await call("GET", "/api/jobs?status=To%20book&status=In%20progress");
 
-    expect(all.body.jobs.map((j: { number: number }) => j.number)).toEqual([1003, 1002, 1001]);
-    expect(all.body.jobs[0]).toMatchObject({ id: c.id, number: 1003, status: "Closed", labels: [], customerName: "Nandi Example", appliance: { type: "Oven" }, place: "Milkwood", next: expect.stringMatching(/^Cancelled, closed \w+day /) });
+    expect(all.body.jobs.map((j: { number: number }) => j.number)).toEqual([90003, 90002, 90001]);
+    expect(all.body.jobs[0]).toMatchObject({ id: c.id, number: 90003, status: "Closed", labels: [], customerName: "Nandi Example", appliance: { type: "Oven" }, place: "Milkwood", next: expect.stringMatching(/^Cancelled, closed \w+day /) });
     expect(all.body.jobs[2]).toMatchObject({ status: "To book", labels: ["Waiting for fee"] });
     expect(inProgress.body.jobs.map((j: { id: string }) => j.id)).toEqual([b.id]);
     expect(open.body.jobs.map((j: { id: string }) => j.id)).toEqual([b.id, a.id]);

@@ -24,7 +24,7 @@ async function setup(features: Partial<Features> = {}) {
         partnerId: "azoza",
         partnerReference: "SMEG-000052",
         payerReference: "WO-88-SECRET",
-        warranty: true,
+        feeBeforeVisit: false,
         serviceAddress: { line: "14 Kettle Lane", suburb: "Milkwood" },
         appliance: { type: "Oven", brand: "SMEG", model: "sf6341gvx", serialNumber: "abc123", purchaseDate: "2025-03-01" },
         reportedFault: "Lower oven burner cutting out",

@@ -99,14 +99,16 @@ describe("partners", () => {
     const { call, newJob, addPartner, finish } = await setup();
     const joins = await addPartner("Joins", { joinsSmegClaim: true });
     const doesNot = await addPartner("Doesn't");
-    const warranty = async (partnerId: string) => finish((await newJob({ partnerId, warranty: true })).body);
+    const warranty = async (partnerId: string) => (await newJob({ partnerId, warranty: true })).body;
 
-    expect(await warranty(joins.id)).toBe("To submit to SMEG");
-    expect(await warranty(doesNot.id)).toBe("Closed");
+    expect(await finish(await warranty(joins.id))).toBe("To submit to SMEG");
+    expect(await warranty(doesNot.id)).toEqual({ error: "warranty_partner_required" });
     expect(await finish((await newJob({ partnerId: joins.id, feeBeforeVisit: false })).body)).toBe("Closed"); // out of warranty
 
+    const before = await warranty("smeg");
     await call("PATCH", "/settings/partners/smeg", { joinsSmegClaim: false });
-    expect(await warranty("smeg")).toBe("Closed");
+    expect((await call("PATCH", `/jobs/${before.id}`, { reportedFault: "Still cold" })).status).toBe(200); // it stays as it is
+    expect(await finish(before)).toBe("Closed");
   });
 });
 
@@ -166,13 +168,13 @@ describe("the wording of the messages", () => {
     const { call } = await setup();
     const nandi = { id: "n", name: "Nandi Example", isCompany: false };
     const job: MessageJob = {
-      number: 1001, status: "To book", applianceType: "Oven", partner: null, clientPays: true, atAddress: nandi, billing: nandi,
+      number: 90001, status: "To book", applianceType: "Oven", partner: null, clientPays: true, atAddress: nandi, billing: nandi,
       planned: [], visited: false, report: null, partsNeeded: false, parts: [], reason: null,
     };
     const next = async () => clientMessage("received-client", job, await loadSettings(db), DAY);
     expect(await next()).toContain("The assessment fee is [fee].");
     await call("PATCH", "/settings", { fee: "123", messageName: "Another Name" });
     await call("PUT", "/settings/messages/received-client", { text: "Hi [name], [AR number] costs [fee]." });
-    expect(await next()).toBe("Hi Nandi, AR1001 costs R123.\n\nAnother Name");
+    expect(await next()).toBe("Hi Nandi, AR90001 costs R123.\n\nAnother Name");
   });
 });

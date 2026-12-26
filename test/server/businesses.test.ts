@@ -167,7 +167,7 @@ const LISTS: Record<string, [who: Who, path: string][]> = {
 /** Checked in a test of their own below, or with nothing of a business in them. */
 const OTHERWISE = [
   "GET /health", "GET /me", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
-  "POST /contacts", "POST /jobs", "POST /todos", "POST /my/todos", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
+  "POST /contacts", "POST /jobs", "POST /jobs/alike", "POST /todos", "POST /my/todos", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
   "GET /jobs/counts", "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
 ];
 
@@ -229,6 +229,12 @@ describe("two businesses in one app", () => {
 
   it("give each other no warnings about the same phone number or email", async () => {
     const { h, first, second } = await setup();
+    for (const [me, them] of [[first, second], [second, first]] as const) {
+      const same = async (contact?: string) => (await h.call("POST", "/api/jobs/alike", { customerId: contact, appliance: { type: "Oven" } }, me.owner)).body as { customerName: string }[];
+      expect((await same(me.ids.contact)).map((j) => j.customerName).filter((name) => !name.startsWith(me.word))).toEqual([]);
+      expect(await same(me.ids.contact)).not.toEqual([]);
+      expect(JSON.stringify(await same(them.ids.contact))).not.toContain(them.word);
+    }
     const save = async (cookie: string) => (await h.call("POST", "/api/contacts", { kind: "person", name: "New", phones: ["082 123 4567"], email: "same@home.example" }, cookie)).body.warnings;
     expect((await save(first.owner)).map((w: any) => w.contactName)).toEqual(["First Person", "First Person"]);
     expect((await save(second.owner)).map((w: any) => w.contactName)).toEqual(["Second Person", "Second Person"]);
@@ -236,8 +242,8 @@ describe("two businesses in one app", () => {
 
   it("each count their own job numbers, and open their own job by its number", async () => {
     const { h, first, second } = await setup();
-    expect([first.jobNumber, second.jobNumber]).toEqual([1001, 1001]);
-    for (const me of [first, second]) expect((await h.call("GET", "/api/jobs/AR1001", undefined, me.owner)).body.id).toBe(me.ids.job);
+    expect([first.jobNumber, second.jobNumber]).toEqual([90001, 90001]);
+    for (const me of [first, second]) expect((await h.call("GET", "/api/jobs/AR90001", undefined, me.owner)).body.id).toBe(me.ids.job);
   });
 
   it("can't link a new record to one of the other's", async () => {

@@ -98,7 +98,7 @@ The **Contact** who gets the quote and the invoice. On screen: "Billing contact"
 _Avoid_: Bill-to, account holder, debtor
 
 **Partner**:
-An organisation that sends us work (e.g. SMEG, Hirschs, Azoza). The owner keeps the list in the settings (ADR 0012). A **Job** has at most one **Partner**, and a **Warranty Job** always has one. On screen, a **Job** without one says "None, came direct".
+An organisation that sends us work (e.g. SMEG, Hirschs, Azoza). The owner keeps the list in the settings (ADR 0012). A **Job** has at most one **Partner**, and a **Warranty Job** always has one that joins the monthly claim. On screen, a **Job** without one says "None, came direct".
 _Avoid_: Referrer, dealer
 
 **Owner**:

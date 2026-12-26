@@ -4,8 +4,7 @@ import { CLOSING_REASONS, isOpen, JOB_STATUSES, type JobStatus } from "../domain
 import { displayPhone, isPhone } from "../domain/phone";
 import { jobRef } from "../domain/job-number";
 import { api } from "./api";
-import { type Contact } from "./Contacts";
-import { ApplianceForm, ERRORS, PeopleForm, PicklistSelect, ContactPicker, ProblemForm, useLists } from "./JobEdit";
+import { ApplianceForm, ERRORS, PeopleForm, ProblemForm } from "./JobEdit";
 import { SuggestedMessage, type JobMessages } from "./Message";
 import { JobPartsSection } from "./Parts";
 import { OtherPhotos, PhotoSlots, type Album, type Photo } from "./Photos";
@@ -112,149 +111,6 @@ export interface ContactJob {
 
 /** Its finished repair waits for the monthly SMEG claim. */
 const joinsClaim = (job: Job) => job.warranty && job.partner?.joinsSmegClaim === true;
-
-/** A new job for one contact, at /people/:id/new-job. */
-export function NewJob({ contactId }: { contactId: string }) {
-  const { data, waiting } = useLoad<Contact>(`/contacts/${contactId}`, "Couldn't load the contact.");
-  return (
-    <Page title="New job" sub={data ? `For ${data.name}` : ""} back={{ to: `/people/${contactId}`, label: data?.name ?? "Contact" }}>
-      {data ? <NewJobForm customer={data} /> : waiting}
-    </Page>
-  );
-}
-
-function NewJobForm({ customer }: { customer: Contact }) {
-  const { lists, partners, reload: loadLists, problem } = useLists();
-  const [line, setLine] = useState(customer.addresses[0]?.line ?? "");
-  const [suburb, setSuburb] = useState(customer.addresses[0]?.suburb ?? "");
-  const [type, setType] = useState("");
-  const [fault, setFault] = useState("");
-  const [partnerId, setPartnerId] = useState("");
-  const [partnerReference, setPartnerReference] = useState("");
-  const [warranty, setWarranty] = useState(false);
-  const [feeFirst, setFeeFirst] = useState<boolean | null>(null); // null: nobody has chosen, so follow who pays
-  const [more, setMore] = useState(false);
-  const [brand, setBrand] = useState("");
-  const [model, setModel] = useState("");
-  const [serial, setSerial] = useState("");
-  const [purchaseDate, setPurchaseDate] = useState("");
-  const [faultCategory, setFaultCategory] = useState("");
-  const [payer, setPayer] = useState<Contact>(customer);
-  const [payerReference, setPayerReference] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const clientPaysFirst = feeFirst ?? (!warranty && !partnerId);
-
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const job = await api<Job>("POST", "/jobs", {
-        customerId: customer.id,
-        payerId: payer.id,
-        serviceAddress: { line, suburb },
-        partnerId: partnerId || undefined,
-        partnerReference: partnerId ? partnerReference : undefined,
-        payerReference,
-        warranty,
-        feeBeforeVisit: clientPaysFirst,
-        appliance: { type, brand, model, serialNumber: serial, purchaseDate },
-        reportedFault: fault,
-        faultCategory,
-      });
-      say(`${jobRef(job.number)} is saved`);
-      navigate(`/jobs/${jobRef(job.number)}`, { replace: true });
-    } catch (err) {
-      setError(explain(err, "Couldn't create the job.", ERRORS));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={save} className="stack form">
-      <div className="row">
-        <label>
-          Street address
-          <input value={line} onChange={(e) => setLine(e.target.value)} />
-        </label>
-        <label>
-          Suburb
-          <input value={suburb} onChange={(e) => setSuburb(e.target.value)} />
-        </label>
-      </div>
-      <PicklistSelect label="Appliance" list="applianceType" value={type} onChange={setType} lists={lists} onListsChange={loadLists} required />
-      <label>
-        Problem
-        <textarea required rows={2} value={fault} onChange={(e) => setFault(e.target.value)} />
-      </label>
-      <PrivateNumberNote text={fault} />
-      <div className="row">
-        <label>
-          Partner
-          <select required={warranty} value={partnerId} onChange={(e) => setPartnerId(e.target.value)}>
-            <option value="">None, came direct</option>
-            {partners.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-        </label>
-        {partnerId && (
-          <label>
-            Partner number
-            <input value={partnerReference} onChange={(e) => setPartnerReference(e.target.value)} placeholder="Such as the SMEG ticket" />
-          </label>
-        )}
-      </div>
-      <div className="chips" role="group" aria-label="Who pays for the repair">
-        <button type="button" aria-pressed={!warranty} onClick={() => setWarranty(false)}>Private job</button>
-        <button type="button" aria-pressed={warranty} onClick={() => setWarranty(true)}>Warranty job</button>
-      </div>
-      <label className="checkbox">
-        <input type="checkbox" checked={clientPaysFirst} onChange={(e) => setFeeFirst(e.target.checked)} />
-        The client pays the assessment fee before the visit
-      </label>
-
-      <button type="button" className="link" onClick={() => setMore(!more)}>
-        {more ? "− Fewer details" : "+ Make, model, serial number, billing contact"}
-      </button>
-      {more && (
-        <div className="stack card">
-          <div className="row">
-            <PicklistSelect label="Make" list="brand" value={brand} onChange={setBrand} lists={lists} onListsChange={loadLists} />
-            <PicklistSelect label="Fault category" list="faultCategory" value={faultCategory} onChange={setFaultCategory} lists={lists} onListsChange={loadLists} />
-          </div>
-          <div className="row">
-            <label>
-              Model
-              <input value={model} onChange={(e) => setModel(e.target.value.toUpperCase())} />
-            </label>
-            <label>
-              Serial number
-              <input value={serial} onChange={(e) => setSerial(e.target.value.toUpperCase())} />
-            </label>
-          </div>
-          <label>
-            Purchase date
-            <input type="date" value={purchaseDate} onChange={(e) => setPurchaseDate(e.target.value)} />
-          </label>
-          <ContactPicker label="Billing contact" find="Someone else pays? Find the owner or managing agent" chosen={payer} other={customer} onChange={setPayer} />
-          <label>
-            Billing contact's own number, such as a work order
-            <input value={payerReference} onChange={(e) => setPayerReference(e.target.value)} />
-          </label>
-        </div>
-      )}
-      <ErrorText>{error ?? problem}</ErrorText>
-      <div className="row">
-        <button type="button" className="secondary" onClick={() => navigate(`/people/${customer.id}`, { replace: true })}>Cancel</button>
-        <button disabled={busy}>{busy ? "Saving…" : "Save the job"}</button>
-      </div>
-    </form>
-  );
-}
 
 /** One job, at /jobs/AR9010. `job` is that number, or the job's id. */
 export function JobView({ job: address, me }: { job: string; me: string }) {
@@ -408,6 +264,7 @@ function JobPage({ me, job, setJob, reload }: { me: string; job: Job; setJob: (j
               </dl>
             )}
             {job.bigin?.note && <p className="notes muted small">{job.bigin.note}</p>}
+            {editing !== "appliance" && <p><Link className="big-link" to={`/jobs/new?like=${jobRef(job.number)}`}>Same address, another appliance</Link></p>}
           </section>
           {/* It fills up with #54. */}
           <section>
@@ -491,7 +348,7 @@ function People({ job, onSave }: { job: Job; onSave: Save }) {
       <dd>{job.partner?.name ?? "None, came direct"}{job.partnerReference && <><br />{job.partnerReference}</>}</dd>
       <dt>Assessment fee</dt>
       <dd>
-        {!job.feeBeforeVisit ? (job.warranty ? "None, warranty job" : job.partner ? "None, partner job" : "None before the visit") : job.feePaidAt ? "Paid" : "Client pays before the visit, not paid yet"}
+        {!job.feeBeforeVisit ? (job.warranty ? "None, SMEG warranty" : job.partner ? "None, partner job" : "None before the visit") : job.feePaidAt ? "Paid" : "Client pays before the visit, not paid yet"}
         {job.feeBeforeVisit && job.feePaidAt && isOpen(job.status) && !job.fromBigin && <> <button className="link inline small" onClick={() => onSave("step", { step: "feeNotPaid" })}>Not paid after all</button></>}
       </dd>
     </dl>

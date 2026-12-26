@@ -165,7 +165,10 @@ export function contactRoutes() {
           .bind(`%${searchDigits(q)}%`)
           .all<{ id: string }>()
       : await db
-          .prepare("SELECT id FROM contact WHERE (name LIKE ?1 OR email LIKE ?1) AND business_id = :business ORDER BY name LIMIT 20")
+          .prepare(
+            `SELECT c.id FROM contact c LEFT JOIN contact_company l ON l.contact_id = c.id LEFT JOIN contact o ON o.id = l.company_id
+             WHERE (c.name LIKE ?1 OR c.email LIKE ?1 OR o.name LIKE ?1) AND c.business_id = :business ORDER BY NOT (c.name LIKE ?1 OR COALESCE(c.email, '') LIKE ?1), c.name LIMIT 20`,
+          )
           .bind(`%${q.replace(/[%_]/g, "")}%`)
           .all<{ id: string }>();
     return c.json(await loadContacts(db, results.map((x) => x.id)));
