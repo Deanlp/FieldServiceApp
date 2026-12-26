@@ -1,4 +1,4 @@
-import { CrmError, DistanceError, LedgerError, ReaderError, type Adapters, type Crm, type Ledger } from "./index";
+import { CrmError, DistanceError, LedgerError, ReaderError, type Adapters, type BiginArchive, type Crm, type Ledger } from "./index";
 
 const notConfigured = (name: string) => () => {
   throw new Error(`${name} adapter is not configured yet`);
@@ -17,6 +17,7 @@ const unconnectedLedger: Ledger = {
 const crmNotConnected = async () => {
   throw new CrmError("Bigin is not connected yet. See the README section on connecting Bigin.", false);
 };
+const unconnectedArchive: BiginArchive = { ready: false, count: crmNotConnected, startExport: crmNotConnected, exported: crmNotConnected, exportFile: crmNotConnected, notes: crmNotConnected, files: crmNotConnected, file: crmNotConnected };
 const unconnectedCrm: Crm = { ready: false, page: crmNotConnected, deleted: crmNotConnected };
 
 /** Production adapters until each real integration ticket lands. */
@@ -26,6 +27,7 @@ export function unconfiguredAdapters(): Adapters {
     ledger: unconnectedLedger,
     booksReader: { ready: false, page: async () => ledgerNotConnected() },
     crm: unconnectedCrm,
+    biginArchive: unconnectedArchive,
     jobReader: {
       ready: false,
       read: async () => {

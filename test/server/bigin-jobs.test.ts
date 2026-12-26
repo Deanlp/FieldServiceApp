@@ -479,7 +479,7 @@ describe("within Cloudflare's limits", () => {
     expect(await t.open(5200)).toMatchObject({ reportedFault: "x".repeat(9000) });
   });
 
-  it("takes no more than 50 queries in a scheduled run, and a usual pass takes two", async () => {
+  it("takes no more than 50 queries in a scheduled run, and a pass takes three", async () => {
     const t = await setup();
     const jobs = Array.from({ length: 30 }, () => t.job({ Stage: "Today" }));
     for (const job of jobs) t.visit(job);
@@ -528,7 +528,7 @@ describe("within Cloudflare's limits", () => {
       took.push(queries);
       if ((await t.get("/bigin-copy")).running === null) break;
     }
-    expect(took).toHaveLength(2);
+    expect(took).toHaveLength(3);
     // Asking Bigin takes up to three more for its access token.
     expect(Math.max(...took)).toBeLessThanOrEqual(45);
     expect((await t.get("/bigin-copy")).last).toMatchObject({ check: false, everything: false, lastError: null });

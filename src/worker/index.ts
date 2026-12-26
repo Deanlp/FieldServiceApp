@@ -1,6 +1,7 @@
 import { FEATURES } from "../domain/features";
-import type { BooksReader, Crm, Ledger } from "./adapters";
+import type { BiginArchive, BooksReader, Crm, Ledger } from "./adapters";
 import { biginCrm } from "./adapters/bigin";
+import { biginArchive } from "./adapters/bigin-archive";
 import { geoapifyDistance } from "./adapters/geoapify";
 import { consoleMailer, resendMailer } from "./adapters/mailer";
 import { unconfiguredAdapters } from "./adapters/unconfigured";
@@ -26,11 +27,13 @@ function zohoBooksFor(env: Env, fallback: { ledger: Ledger; booksReader: BooksRe
 }
 
 /** Bigin, once its refresh token is set: it is only read. It can share the Zoho Books Self Client (see README, "Connect Bigin"). */
-function crmFor(env: Env, fallback: Crm): Crm {
+function biginFor(env: Env, fallback: { crm: Crm; biginArchive: BiginArchive }): { crm: Crm; biginArchive: BiginArchive } {
   const clientId = env.BIGIN_CLIENT_ID || env.ZOHO_CLIENT_ID;
   const clientSecret = env.BIGIN_CLIENT_SECRET || env.ZOHO_CLIENT_SECRET;
-  if (!clientId || !clientSecret || !env.BIGIN_REFRESH_TOKEN) return fallback;
-  return biginCrm({ clientId, clientSecret, refreshToken: env.BIGIN_REFRESH_TOKEN, accountsUrl: accountsUrl(env) }, d1TokenStore(env.DB, "bigin"));
+  if (!clientId || !clientSecret || !env.BIGIN_REFRESH_TOKEN) return { crm: fallback.crm, biginArchive: fallback.biginArchive };
+  const config = { clientId, clientSecret, refreshToken: env.BIGIN_REFRESH_TOKEN, accountsUrl: accountsUrl(env) };
+  const store = d1TokenStore(env.DB, "bigin");
+  return { crm: biginCrm(config, store), biginArchive: biginArchive(config, store) };
 }
 
 const accountsUrl = (env: Env) => (env.ZOHO_ACCOUNTS_URL || "https://accounts.zoho.com").replace(/\/+$/, "");
@@ -44,7 +47,7 @@ function depsFor(env: Env): Deps {
       : env.DEV_MAIL_TO_CONSOLE === "true"
         ? consoleMailer()
         : base.mailer;
-  return { ...base, mailer, ...zohoBooksFor(env, base), crm: crmFor(env, base.crm),
+  return { ...base, mailer, ...zohoBooksFor(env, base), ...biginFor(env, base),
     distance: env.GEOAPIFY_API_KEY ? geoapifyDistance({ apiKey: env.GEOAPIFY_API_KEY }) : base.distance,
     jobReader: ai && model ? workersAiReader(ai, model) : base.jobReader,
     readerTrial: ai && model ? { models: [model], ask: (m, question) => askWorkersAi(ai, m, question) } : undefined,

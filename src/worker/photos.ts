@@ -66,7 +66,7 @@ async function addPhoto(c: Ctx, jobId: string, visitId: string | null) {
   /** It is here already, from a try whose answer got lost. */
   const isHere = () => db.prepare("SELECT 1 FROM photo WHERE id = ? AND job_id = ? AND added_by = ? AND business_id = :business").bind(id, jobId, me).first();
   if (await isHere()) return c.json({ id });
-  const { n } = (await db.prepare("SELECT COUNT(*) AS n FROM photo WHERE job_id = ? AND business_id = :business").bind(jobId).first<{ n: number }>())!;
+  const { n } = (await db.prepare("SELECT COUNT(*) AS n FROM photo WHERE job_id = ? AND id NOT LIKE 'bigin-%' AND business_id = :business").bind(jobId).first<{ n: number }>())!;
   if (n >= MAX_PHOTOS_PER_JOB) return c.json({ error: "too_many_photos" }, 400);
 
   const key = `jobs/${jobId}/${me}/${id}`;

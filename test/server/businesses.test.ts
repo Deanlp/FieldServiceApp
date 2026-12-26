@@ -7,7 +7,7 @@ import { harness } from "../support/auth";
 
 /** Two businesses in one database: neither may ever see or change anything of the other (#33, ADR 0010). */
 
-const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, booksLinks: true, jobReader: true };
+const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, biginBackup: true, booksLinks: true, jobReader: true };
 const OTHER = "other-business";
 const here = { lat: -34.5, lng: 18.5, accuracyMeters: 12 };
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
@@ -60,9 +60,17 @@ async function fill(h: Harness, owner: string, word: string) {
   await call("POST", `/jobs/${job.id}/parts/move`, { from: "Needed", to: "Ordered", parts: [part!.id], supplier: `${word} Supplier` });
   await call("POST", `/jobs/${job.id}/parts/move`, { from: "Ordered", to: "Arrived" });
   const [invoice] = await call("POST", `/jobs/${job.id}/books`, { kind: "Invoice", number: `INV-${word}` });
+  // A file that came from Bigin with the visit.
+  const file = `file-of-${low}`;
+  const { business_id } = (await env.DB.prepare("SELECT business_id FROM job WHERE id = ?").bind(job.id).first<{ business_id: string }>())!;
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO visit_bigin (business_id, visit_id, bigin_id, hash, copied_at) VALUES (?, ?, 'b9', 'x', 0)").bind(business_id, done.id),
+    env.DB.prepare("INSERT INTO bigin_file (business_id, bigin_id, module, record_id, belongs_to, name, size_bytes, made_at, state, content_type) VALUES (?, ?, 'Events', 'b9', 'b9', ?, 3, 0, 'saved', 'application/pdf')").bind(business_id, file, `${word}.pdf`),
+  ]);
+  await env.PHOTOS.put(`bigin/${business_id}/files/${file}`, "pdf");
   return {
     word, owner, techCookie, jobNumber: job.number as number,
-    ids: { contact: contact.id, partner: partner.id, tech: tech.id, job: job.id, done: done.id, started: started.id, planned: planned.id, photo, openPhoto, todo, part: part!.id, book: invoice.id } as Record<string, string>,
+    ids: { contact: contact.id, partner: partner.id, tech: tech.id, job: job.id, done: done.id, started: started.id, planned: planned.id, photo, openPhoto, todo, part: part!.id, book: invoice.id, file } as Record<string, string>,
   };
 }
 
@@ -86,7 +94,7 @@ async function setup(features: Partial<Features> = ON) {
 async function everything() {
   const { results } = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").all<{ name: string }>();
   const out: Record<string, unknown[]> = {};
-  for (const { name } of results) out[name] = (await env.DB.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all()).results;
+  for (const { name } of results) out[name] = (await env.DB.prepare(`SELECT * FROM "${name}"`).all()).results;
   return out;
 }
 
@@ -144,6 +152,8 @@ const BY_ID: Record<string, (id: Record<string, string>) => [who: Who, path: str
   "GET /my/visits/:id/messages/new": (id) => ["technician", `/my/visits/${id.planned}/messages/new`],
   "POST /my/visits/:id/messages": (id) => ["technician", `/my/visits/${id.planned}/messages`, { kind: "on-the-way", to: "atAddress", text: "Hi" }],
   "POST /my/visits/:id/close-out": (id) => ["technician", `/my/visits/${id.started}/close-out`, { result: "Finished", workNotes: "Changed" }],
+  "GET /jobs/:id/files": (id) => ["office", `/jobs/${id.job}/files`],
+  "GET /jobs/:id/files/:file": (id) => ["office", `/jobs/${id.job}/files/${id.file}`],
   "GET /jobs/:id/photos": (id) => ["office", `/jobs/${id.job}/photos`],
   "PUT /jobs/:id/photos/:photo": (id) => ["office", `/jobs/${id.job}/photos/${NEW_PHOTO}?kind=plate`],
   "PATCH /jobs/:id/photos/:photo": (id) => ["office", `/jobs/${id.job}/photos/${id.photo}`, { kind: "fault" }],
@@ -180,6 +190,7 @@ const OTHERWISE = [
   "GET /health", "GET /me", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out",
   "POST /contacts", "POST /jobs", "POST /jobs/alike", "POST /jobs/seen-before", "POST /todos", "POST /my/todos", "POST /users", "POST /picklists/:list", "PUT /settings/base-address", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "GET /items", "GET /items/status", "POST /items/refresh",
   "GET /jobs/counts", "GET /jobs/claim.xlsx", "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}", "GET /job-reader", "POST /job-reader/read",
+  "GET /bigin-backup", "POST /bigin-backup/:action{count|step|start|stop|retry}", "GET /bigin-backup/lists/:name",
   "GET /books-links", "POST /books-links/page", "PUT /books-links/list.xlsx", "GET /books-links/list.xlsx",
 ];
 
@@ -317,11 +328,11 @@ describe("two businesses in one app", () => {
 
   it("only the first uses the Zoho Books and Bigin accounts", async () => {
     const { h, first, second } = await setup();
-    const sent = () => JSON.stringify([h.deps.calls.crm, h.deps.calls.ledger, h.deps.calls.books]);
+    const sent = () => JSON.stringify([h.deps.calls.crm, h.deps.calls.ledger, h.deps.calls.books, h.deps.calls.archive]);
     await h.call("POST", `/api/contacts/${first.ids.contact}/sync/zoho-books`, undefined, first.owner);
     expect(sent()).toContain("First Person");
     expect((await h.call("POST", `/api/contacts/${second.ids.contact}/sync/bigin`, undefined, second.owner)).status).toBe(404);
-    for (const [method, path] of [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"], ["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/start"], ["GET", "/books-links"], ["POST", "/books-links/page"], ["GET", "/books-links/list.xlsx"]] as const) {
+    for (const [method, path] of [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"], ["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/start"], ["GET", "/bigin-backup"], ["POST", "/bigin-backup/count"], ["GET", "/books-links"], ["POST", "/books-links/page"], ["GET", "/books-links/list.xlsx"]] as const) {
       expect((await h.call(method, `/api${path}`, undefined, second.owner)).status).toBe(404);
     }
     await env.DB.prepare("INSERT INTO contact_sync (contact_id, system, status, next_attempt_at) VALUES (?, 'zoho_books', 'pending', 0)").bind(second.ids.contact).run();
@@ -349,7 +360,7 @@ describe("the database itself", () => {
     const { results } = await env.DB.prepare(
       "SELECT m.name AS name, c.\"notnull\" AS required FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND c.name = 'business_id' ORDER BY m.name",
     ).all<{ name: string; required: number }>();
-    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_note", "bigin_run", "bigin_seen", "book_number", "client_message", "contact", "contact_bigin", "contact_company", "contact_event", "job", "job_assigned", "job_bigin", "job_reader_use", "ledger_item", "part", "part_event", "partner", "photo", "picklist_item", "todo", "visit", "visit_before", "visit_bigin"]);
+    expect(results.map((r) => r.name)).toEqual(["app_setting", "app_user", "bigin_backup", "bigin_backup_list", "bigin_file", "bigin_note", "bigin_run", "bigin_seen", "book_number", "client_message", "contact", "contact_bigin", "contact_company", "contact_event", "job", "job_assigned", "job_bigin", "job_reader_use", "ledger_item", "part", "part_event", "partner", "photo", "picklist_item", "todo", "visit", "visit_before", "visit_bigin"]);
     expect(results.every((r) => r.required === 1)).toBe(true);
     await expect(env.DB.prepare("INSERT INTO contact (id, kind, name, created_at, updated_at) VALUES ('x', 'person', 'X', 0, 0)").run()).rejects.toThrow(/NOT NULL/);
     await expect(env.DB.prepare("INSERT INTO contact (id, business_id, kind, name, created_at, updated_at) VALUES ('x', 'nobody', 'person', 'X', 0, 0)").run()).rejects.toThrow(/FOREIGN KEY/);
