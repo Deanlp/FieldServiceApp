@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { FEATURES } from "../domain/features";
 import { MAX_WORDING } from "../domain/message-wording";
 import { api } from "./api";
+import { Link } from "./router";
 import { BaseAddress } from "./Travel";
 import { ErrorText, explain, Page, Pill, say, useLoad } from "./ui";
 
@@ -81,6 +82,8 @@ export function Settings() {
         <Wording key={`${m.key}|${m.text}`} message={m} onSave={save} />
       ))}
       {FEATURES.travelKm && <BaseAddress />}
+      <h2>Before you start for real</h2>
+      <p><Link to="/test-records">Clear the test records</Link>, once you have finished trying the app out.</p>
       </div>
     </Page>
   );

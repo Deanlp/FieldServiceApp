@@ -19,7 +19,7 @@ const SIGNED_IN = [
 
 const OWNER = [
   "POST /contacts/:id/merge", "GET /users", "POST /users", "PATCH /users/:id", "POST /users/:id/sign-out",
-  "GET /settings", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "PATCH /settings/partners/:id",
+  "GET /settings", "GET /test-records", "POST /test-records/clear", "PATCH /settings", "PUT /settings/messages/:key", "POST /settings/partners", "PATCH /settings/partners/:id",
   "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
   "GET /bigin-backup", "POST /bigin-backup/:action{count|step|start|stop|retry}", "GET /bigin-backup/lists/:name", "GET /switch", "POST /switch/:action{leave-out|go|back|in-bigin}",
   "GET /books-links", "POST /books-links/page", "PUT /books-links/list.xlsx", "GET /books-links/list.xlsx",

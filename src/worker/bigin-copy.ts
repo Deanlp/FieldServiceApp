@@ -9,6 +9,7 @@ import type { BusinessDb } from "./business";
 import { phoneRow } from "./contacts";
 import { SWITCHED } from "./job-numbers";
 import { sha256Hex } from "./crypto";
+import { testRecordsLeft } from "./test-records";
 import { logProblem } from "./log";
 
 /**
@@ -480,6 +481,8 @@ export function biginCopyRoutes() {
       running: open && shownRun(open),
       last: last && shownRun(last),
       report: last ? await report(db, !on) : null,
+      /** They can't be cleared any more once the copy has started (ADR 0032). */
+      testRecords: !on && (await testRecordsLeft(db)),
     };
   };
 

@@ -164,8 +164,9 @@ For `biginCopy`, which copies contacts, companies, jobs and visits from Bigin un
    Copy `refresh_token` from the reply. It doesn't expire, so treat it like a password.
 4. **Add the Worker secrets** `BIGIN_CLIENT_ID`, `BIGIN_CLIENT_SECRET` and `BIGIN_REFRESH_TOKEN`. If your accounts server isn't `https://accounts.zoho.com`, also add `ZOHO_ACCOUNTS_URL`.
 5. **Switch `biginCopy` on** in `src/domain/features.ts`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy.
-6. **Check first.** As the owner, open **Menu → Copy from Bigin → Check first**. It adds nothing. Compare the counts with Bigin's, and look through the lists: jobs without a number, stages and partners that the app doesn't know, and technicians without a login. Add the partners and the logins first, then check again.
-7. **Start the copy** once the check looks right. Compare a few contacts and jobs with Bigin, change one in Bigin, and see it change here within 30 minutes.
+6. **Clear the test records** that were made while trying the app out: **Settings → Clear the test records**. It works once, and not any more once the copy has started (ADR 0032).
+7. **Check first.** As the owner, open **Menu → Copy from Bigin → Check first**. It adds nothing. Compare the counts with Bigin's, and look through the lists: jobs without a number, stages and partners that the app doesn't know, and technicians without a login. Add the partners and the logins first, then check again.
+8. **Start the copy** once the check looks right. Compare a few contacts and jobs with Bigin, change one in Bigin, and see it change here within 30 minutes.
 
 **How it behaves.** An error shows on that screen and the copy tries again at the next quarter of an hour, from the same page. **Read everything again** also picks up records that were left out and have been cleared up since. **Stop the copy** keeps what is here. **Work on this job here**, on a job, ends the copy for that one job.
 

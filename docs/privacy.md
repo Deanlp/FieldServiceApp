@@ -63,6 +63,7 @@ Technicians' locations are not asked for or stored.
 | Contacts | Go once no job and no message needs them, and nobody changed them for as long as jobs are kept |
 | The full backup of Bigin | The same way, as a whole. 1 year after it was saved is the suggestion. A photo on a job is in the backup only once, so it leaves the backup when it is deleted from the job |
 | What is deleted | Gone from the app and the photo storage at once. Cloudflare can still put the database back to a point before it, for 30 days on the Workers Paid plan and 7 days on the free one. After that it is gone there too |
+| Test records | Until the owner clears them, once, before real records come in (**Settings → Clear the test records**, ADR 0032). Everything goes together, also the photos |
 | A copy that somebody downloaded or exported | Until that person deletes it. The app doesn't know of it |
 
 Until that part is on, a contact without jobs or messages can be deleted, and a photo can only be taken away by who added it, until the report of the visit is in or the job is closed.

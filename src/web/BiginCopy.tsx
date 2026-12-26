@@ -43,6 +43,8 @@ interface View {
     noJobNumber: Rows<Line>; numberTwice: Rows<Line>; noContact: Rows<Line>; unknownStage: Rows<Word>; unknownPartner: Rows<Word>;
     jobDeleted: Rows<Line>; noJob: Rows<Line>; unknownTechnician: Rows<Word>;
   } | null;
+  /** There are jobs or contacts that were made here, and could still be cleared. */
+  testRecords: boolean;
 }
 
 const ERRORS: Record<string, string> = {
@@ -101,6 +103,7 @@ export function BiginCopy() {
       {!view.connected && <p className="note">The app isn't connected to Bigin yet.</p>}
       {view.switched && <p className="note good">{ERRORS.already_switched}</p>}
       <ErrorText>{error}</ErrorText>
+      {view.testRecords && <p className="note">There are jobs or contacts here that were made in the app. If they are test records, <Link to="/test-records">clear them</Link> before you start the copy. After that it can't be done any more.</p>}
 
       {running ? (
         <div className="card stack" role="status">

@@ -122,6 +122,7 @@ describe("every screen has its own address, and the agreed look", { timeout: 60_
     ["a new job for a contact", () => `/people/${contact.id}/new-job`, () => "New job", "Nandi Example"],
     ["a new job for another appliance", () => `/jobs/new?like=AR${paid.number}`, () => "New job", "Marguerite van der Voorbeeld-Placeholder"],
     ["Settings", () => "/settings", () => "Settings", "Partners"],
+    ["clearing the test records, once something came from Bigin", () => "/test-records", () => "Clear the test records", "Records from Bigin are here"],
     ["Users", () => "/users", () => "Users", "Themba Technician"],
   ])("the owner's: %s", (_, address, title, ready) => check(office, address(), title(), ready));
 
