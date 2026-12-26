@@ -3,6 +3,9 @@ declare namespace Cloudflare {
     DB: D1Database;
     PHOTOS: R2Bucket;
     ASSETS: Fetcher;
+    /** Cloudflare Workers AI, which reads a pasted message for a new Job (ADR 0023), and the model that does it. */
+    AI?: Ai;
+    JOB_READER_MODEL?: string;
     /** Secret used once to create the owner account (POST /api/setup). */
     SETUP_TOKEN?: string;
     /** Resend API key (secret) and the From address, e.g. "Happy Appliances <noreply@send.example.co.za>". */

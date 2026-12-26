@@ -47,7 +47,7 @@ export async function startApp(): Promise<App> {
   let log = "";
   const server: ChildProcess = spawn(
     "node_modules/.bin/wrangler",
-    ["dev", "--port", String(PORT), "--persist-to", state, "--var", `SETUP_TOKEN:${SETUP_KEY}`, "--var", "DEV_MAIL_TO_CONSOLE:true"],
+    ["dev", "--local", "--port", String(PORT), "--persist-to", state, "--var", `SETUP_TOKEN:${SETUP_KEY}`, "--var", "DEV_MAIL_TO_CONSOLE:true"],
     { env, detached: true },
   );
   server.stdout!.on("data", (d) => (log += d));

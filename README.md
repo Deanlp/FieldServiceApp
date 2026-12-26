@@ -147,11 +147,19 @@ For `biginCopy`, which copies contacts, companies, jobs and visits from Bigin un
 
 **How it behaves.** An error shows on that screen and the copy tries again at the next quarter of an hour, from the same page. **Read everything again** also picks up records that were left out and have been cleared up since. **Stop the copy** keeps what is here. **Work on this job here**, on a job, ends the copy for that one job.
 
-### Connect the AI service that reads messages (not yet)
+### The AI service that reads messages (switched off)
 
-For `jobReader`, which fills in a new job from a pasted email, WhatsApp or phone note (ADR 0023). No service is chosen yet, so there is no adapter for one: the tests use a fake. #81 connects it, after the owner has chosen the service and agreed to its terms, because from then on client details go there. Until then the box doesn't show, and the empty form works as it does now.
+For `jobReader`, which fills in a new job from a pasted email, WhatsApp or phone note (ADR 0023). It uses Cloudflare Workers AI, in the same Cloudflare account as the app, so there is no key to set. **Switch it on only after the owner has seen how well it reads and has said yes**, because from then on client details go there.
 
-`test/support/messages.ts` holds made-up messages with the right answers. Run them against the real service before it is switched on, and again whenever the service or its model changes.
+- **The model** is `JOB_READER_MODEL` in `wrangler.jsonc`: one of the models in `src/worker/adapters/workers-ai.ts`.
+- **What it costs.** Cloudflare gives 10 000 neurons a day for free. On the free Workers plan it stops there, and on the paid plan each 1 000 more cost $0.011 ([prices](https://developers.cloudflare.com/workers-ai/platform/pricing/), read on 26 December 2026). The app reads at most 60 messages a day.
+- **How well it reads.** It only exists at Cloudflare, so no test can use it. Within 15 minutes after a deploy, the live app asks each model for each made-up message in `src/domain/sample-messages.ts` once, and keeps the answers in the table `reader_trial`. After a change to the question, a message or a model, make `TRIAL` in `src/worker/reader-trial.ts` one higher to ask everything again. This works while the part is off, and uses nothing of the business.
+
+To see the answers:
+
+```bash
+npx wrangler d1 execute DB --remote --command "SELECT model, message, answer, problem, tokens_in, tokens_out, took_ms FROM reader_trial ORDER BY model, message"
+```
 
 ### Connect Geoapify (not needed now)
 

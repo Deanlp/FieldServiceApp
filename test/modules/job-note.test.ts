@@ -1,15 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { askAbout, checkAnswer, type NoteLists } from "../../src/domain/job-note";
-import { MESSAGES } from "../support/messages";
+import { askAbout, checkAnswer } from "../../src/domain/job-note";
+import { MESSAGES, SAMPLE_LISTS } from "../../src/domain/sample-messages";
 
-const LISTS: NoteLists = {
-  partners: [
-    { id: "smeg", name: "SMEG", joinsSmegClaim: true },
-    { id: "azoza", name: "Azoza", joinsSmegClaim: false },
-  ],
-  applianceTypes: ["Oven", "Hob", "Fridge / freezer", "Dishwasher", "Washing machine"],
-  brands: ["SMEG", "Defy", "LG"],
-};
+const LISTS = SAMPLE_LISTS;
 const NOTHING = {
   name: null, phone: null, street: null, suburb: null, gateCode: null, billingName: null, billingPhone: null, partnerReference: null,
   model: null, serialNumber: null, problem: null, partnerId: null, applianceType: null, brand: null, fee: null,
@@ -19,7 +12,7 @@ const check = (answer: unknown, text: string) => checkAnswer(answer, text, LISTS
 describe("what of an answer counts", () => {
   it.each(MESSAGES)("fills in $name, and leaves the rest empty", ({ text, answer }) => {
     const { partner, ...rest } = answer;
-    expect(check(answer, text)).toEqual({ ...NOTHING, ...rest, partnerId: partner ? "smeg" : null });
+    expect(check(answer, text)).toEqual({ ...NOTHING, ...rest, partnerId: partner?.toLowerCase() ?? null });
   });
 
   it("leaves out names, numbers and addresses that aren't in the message", () => {

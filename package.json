@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite build && wrangler d1 migrations apply DB --local && wrangler dev",
+    "dev": "vite build && wrangler d1 migrations apply DB --local && wrangler dev --local",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

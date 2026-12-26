@@ -6,6 +6,7 @@ import { biginCopyRoutes } from "./bigin-copy";
 import { hasOutsideAccounts, type BusinessDb } from "./business";
 import type { Env } from "./env";
 import { contactRoutes } from "./contacts";
+import type { ReaderTrial } from "./reader-trial";
 import { jobReaderRoutes } from "./job-reader";
 import { jobRoutes, unlessFromBigin, type JobTransitionListener } from "./jobs";
 import { itemRoutes } from "./ledger";
@@ -29,7 +30,7 @@ export interface Clock {
 }
 
 /** Everything the API depends on from outside: adapters for other systems, the clock, and which parts are switched on. */
-export type Deps = Adapters & { clock: Clock; features: Features };
+export type Deps = Adapters & { clock: Clock; features: Features; readerTrial?: ReaderTrial };
 
 export type AppContext = { Bindings: Env; Variables: { deps: Deps; user: User; db: BusinessDb; jobListeners: JobTransitionListener[] } };
 

@@ -4,6 +4,7 @@ import { allBusinesses, hasOutsideAccounts } from "./business";
 import type { Env } from "./env";
 import { retryDuePushes } from "./contact-sync";
 import { refreshItemList } from "./ledger";
+import { runReaderTrial } from "./reader-trial";
 import { deleteOldSignIns } from "./sign-in-limit";
 import { retryDueKm } from "./travel";
 
@@ -12,13 +13,15 @@ export const EVERY_15_MINUTES = "*/15 * * * *";
 export const NIGHTLY = "0 1 * * *"; // 03:00 in Cape Town
 
 /**
- * Background work run on a schedule. Nightly: delete old sign-ins. While their parts are switched on:
+ * Background work run on a schedule. Nightly: delete old sign-ins. After a new
+ * trial or model: try the AI service on the made-up messages. While their parts are switched on:
  * copy from Bigin, retry failed Contact pushes and travel km lookups, and refresh the item list nightly.
  */
 export async function runScheduled(cron: string, env: Env, deps: Deps) {
   const { features, clock } = deps;
   const now = clock.now();
   if (cron === NIGHTLY) await deleteOldSignIns(env.DB, now);
+  if (cron === EVERY_15_MINUTES && deps.readerTrial) await runReaderTrial(env.DB, deps.readerTrial, () => clock.now());
   for (const db of await allBusinesses(env.DB)) {
     if (features.contactPush && hasOutsideAccounts(db)) await retryDuePushes(db, deps, now);
     if (features.biginCopy && hasOutsideAccounts(db)) {
