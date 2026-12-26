@@ -129,6 +129,22 @@ describe("deleting", () => {
     }
   });
 
+  it("is refused for somebody who was sent a message, also once they are off the job", async () => {
+    const { call, add, agent, newJob, get } = await setup();
+    const tenant = await add({ name: "Zanele Pretend", phones: ["071 555 0123"] });
+    const job = await newJob(tenant.id, agent.id);
+    const tech = (await call("POST", "/users", { name: "TechOne", email: "techone@example.co.za", role: "technician" })).body;
+    await call("POST", `/jobs/${job.id}/visits`, { technicianId: tech.id, date: "2026-11-03" });
+    expect((await call("POST", `/jobs/${job.id}/messages`, { kind: "booked", to: "atAddress", text: "Hi" })).status).toBeLessThan(300);
+    expect((await call("PATCH", `/jobs/${job.id}`, { customerId: agent.id })).status).toBe(200);
+    expect(await get(`/contacts/${tenant.id}/jobs`)).toEqual([]);
+
+    const res = await call("DELETE", `/contacts/${tenant.id}`);
+    expect([res.status, res.body]).toEqual([409, { error: "contact_has_messages" }]);
+    expect((await get(`/contacts/${tenant.id}`)).id).toBe(tenant.id);
+    expect((await get(`/jobs/${job.id}/messages`)).opened).toEqual([expect.objectContaining({ to: "Zanele Pretend", text: "Hi" })]);
+  });
+
   it("takes the contact and its details, and leaves the people of a company", async () => {
     const { call, company, agent, get } = await setup();
     expect((await call("DELETE", `/contacts/${company.id}`)).status).toBe(200);

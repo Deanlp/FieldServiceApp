@@ -293,8 +293,11 @@ export function contactRoutes() {
     const [now] = await loadContacts(c.var.db, [id]);
     if (!now) return c.json({ error: "not_found" }, 404);
     if (now.fromBigin) return c.json({ error: "change_in_bigin" }, 409);
-    const gone = await c.var.db.prepare("DELETE FROM contact WHERE id = ?1 AND business_id = :business AND NOT EXISTS (SELECT 1 FROM job WHERE business_id = :business AND (customer_id = ?1 OR payer_id = ?1))").bind(id).run();
-    return gone.meta.changes > 0 ? c.json({ ok: true }) : c.json({ error: "contact_has_jobs" }, 409);
+    const gone = await c.var.db.prepare("DELETE FROM contact WHERE id = ?1 AND business_id = :business AND NOT EXISTS (SELECT 1 FROM job WHERE business_id = :business AND (customer_id = ?1 OR payer_id = ?1)) AND NOT EXISTS (SELECT 1 FROM client_message WHERE business_id = :business AND contact_id = ?1)").bind(id).run();
+    if (gone.meta.changes > 0) return c.json({ ok: true });
+    // A message stays in the history of its Job, also when the Contact is no longer on it (#87).
+    const onJob = await c.var.db.prepare("SELECT 1 FROM job WHERE business_id = :business AND (customer_id = ?1 OR payer_id = ?1) LIMIT 1").bind(id).first();
+    return c.json({ error: onJob ? "contact_has_jobs" : "contact_has_messages" }, 409);
   });
 
   /**

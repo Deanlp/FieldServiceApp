@@ -54,7 +54,7 @@ Technicians' locations are not asked for or stored.
 | A pasted message for a new job | Not kept by the app. It is gone when somebody leaves the form or saves the job |
 | An unsent report on a phone | Until it is saved, thrown away or signed out |
 | An unsent photo | Until it is sent, or the app is closed |
-| Everything else | Until the owner decides on a period. A contact without jobs can be deleted. The app has no button yet to delete a job, or a contact that is on one. A photo can only be taken away by who added it, until the report of the visit is in or the job is closed |
+| Everything else | Until the owner decides on a period. A contact without jobs or messages can be deleted. The app has no button yet to delete a job, or a contact that is on one or was sent a message about one. A photo can only be taken away by who added it, until the report of the visit is in or the job is closed |
 
 ## Putting the database back to an earlier point
 
@@ -83,7 +83,7 @@ Under the Protection of Personal Information Act (POPIA):
 2. **Telling clients.** Where clients can read what is kept about them, why, and who gets it, such as partners and suppliers.
 3. **Outside South Africa.** The data is kept in Western Europe. Confirm that the terms with Cloudflare and Resend cover this, and keep a copy of their data processing agreements.
 4. **How long.** How long to keep jobs, contacts, messages and photos. The app then needs a way to remove them after that.
-5. **A client who asks.** Who answers when a client wants to see, correct or remove their details. The history of a job, and of a contact, also holds what a field was before a change. A contact without jobs can be deleted, with its history.
+5. **A client who asks.** Who answers when a client wants to see, correct or remove their details. The history of a job, and of a contact, also holds what a field was before a change. A contact without jobs or messages can be deleted, with its history.
 6. **Staff phones.** Staff use their own phones and their own WhatsApp, so chats with clients stay there. Agree on a screen lock, telling the owner at once about a lost phone, and what happens to those chats when somebody leaves.
 7. **When something goes wrong.** Who decides, and who tells the Information Regulator and the clients.
 8. **Access to Cloudflare, GitHub, Resend and the mailbox.** Whoever can open these can reach the data, or the sign-in codes. Confirm who has access, and that two-step sign-in is on.
