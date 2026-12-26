@@ -25,6 +25,12 @@
   "r2_buckets": [
     { "binding": "PHOTOS", "bucket_name": "happyhome-field-photos" }
   ],
+  // Reads a pasted message for a new job, once `jobReader` is switched on (ADR 0023). It has no local version: tests use a fake.
+  "ai": { "binding": "AI", "remote": true },
+  "vars": {
+    // One of the models in src/worker/adapters/workers-ai.ts
+    "JOB_READER_MODEL": "@cf/google/gemma-4-26b-a4b-it"
+  },
   // Nightly: delete old sign-ins. The 15-minute run only has work while a part that needs it is switched on (src/worker/scheduled.ts).
   "triggers": {
     "crons": ["*/15 * * * *", "0 1 * * *"]

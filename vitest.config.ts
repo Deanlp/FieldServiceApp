@@ -10,6 +10,7 @@ export default defineConfig(async () => {
           // Seam 1: the server interface, run inside the Workers runtime against a real local D1.
           plugins: [
             cloudflareTest({
+              remoteBindings: false, // the AI service only exists at Cloudflare, so tests use a fake
               wrangler: { configPath: "./wrangler.jsonc" },
               // OLD_DB starts empty, for tests of a migration itself.
               miniflare: { bindings: { TEST_MIGRATIONS: migrations }, d1Databases: { OLD_DB: "old" } },

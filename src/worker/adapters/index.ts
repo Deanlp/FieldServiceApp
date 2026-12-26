@@ -109,6 +109,13 @@ export interface Distance {
 /** The AI service couldn't read a message. Its message never holds any of the text. */
 export class ReaderError extends OutsideSystemError {}
 
+/** One answer of an AI service, with what it took. */
+export interface ReaderAnswer {
+  answer: unknown;
+  /** What the service counts, and charges for above its free amount. */
+  tokens: { in: number; out: number };
+}
+
 /** The AI service that reads a pasted message for a new Job (ADR 0023). */
 export interface JobReader {
   /** Whether the app is connected to one. */

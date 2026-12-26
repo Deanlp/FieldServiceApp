@@ -5,7 +5,7 @@ import { ReaderError } from "../../src/worker/adapters";
 import { unconfiguredAdapters } from "../../src/worker/adapters/unconfigured";
 import { MAX_READS_A_DAY } from "../../src/worker/job-reader";
 import { harness } from "../support/auth";
-import { MESSAGES } from "../support/messages";
+import { MESSAGES } from "../../src/domain/sample-messages";
 
 const [PARTNER, AGENT] = MESSAGES;
 
