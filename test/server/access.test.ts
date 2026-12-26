@@ -4,7 +4,7 @@ import type { Features } from "../../src/domain/features";
 import { harness } from "../support/auth";
 
 /** Who may use which route (the table in #36, checked for every route in #44). */
-const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, biginBackup: true, biginSwitch: true, booksLinks: true, jobReader: true };
+const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: true, contactPush: true, biginCopy: true, biginBackup: true, biginSwitch: true, booksLinks: true, jobReader: true, oldRecords: true };
 
 /** Without signing in. Nothing here says anything about a client. */
 const OPEN = ["GET /health", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out"];
@@ -23,6 +23,7 @@ const OWNER = [
   "GET /bigin-copy", "POST /bigin-copy/:action{check|step|start|stop}",
   "GET /bigin-backup", "POST /bigin-backup/:action{count|step|start|stop|retry}", "GET /bigin-backup/lists/:name", "GET /switch", "POST /switch/:action{leave-out|go|back|in-bigin}",
   "GET /books-links", "POST /books-links/page", "PUT /books-links/list.xlsx", "GET /books-links/list.xlsx",
+  "GET /old-records", "GET /old-records/list", "PUT /old-records/years", "POST /old-records/:action{list|leave-out|approve|step}", "GET /contacts/:id/everything", "DELETE /contacts/:id/everything",
 ];
 
 const routesOf = (h: ReturnType<typeof harness>) =>

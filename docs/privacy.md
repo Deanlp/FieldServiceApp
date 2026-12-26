@@ -15,6 +15,7 @@ Written for the privacy check (#44) on 25 December 2026. Change it when a table,
 | Messages that were read for a new job | Only how many on the last day, so that it can't run up a bill. Never the text | Nobody, on any screen |
 | The list of what was read from Zoho Books | One file with, for each quote, invoice and purchase order, its number, date, status, what somebody typed as its reference, and its job. No amounts and no names, except a name that somebody typed in the reference. Switched off until the owner says so (ADR 0028) | Owner |
 | Files and a full backup of Bigin | Every photo and file on a record in Bigin, and a list of everything in it: contacts, companies, jobs, visits, tasks, calls, products and notes. It holds what anybody ever typed there. Switched off until the owner says so (ADR 0029) | Owner, for the lists. Photos on a job: the same people as the job. Other files on a job: office and owner |
+| What was deleted because it was old | How many jobs, photos and contacts, when, and which owner approved it. For each month how many of its jobs are deleted. No names (ADR 0031) | Owner |
 | Users | Name, email, phone, role and last sign-in | Owner. The office sees the technicians' names in the planner |
 | Sign-ins | A fingerprint of each session and each code, never the code or session itself, and the number of tries per network address in the current hour | Nobody, on any screen |
 
@@ -57,7 +58,14 @@ Technicians' locations are not asked for or stored.
 | A pasted message for a new job | Not kept by the app. It is gone when somebody leaves the form or saves the job |
 | An unsent report on a phone | Until it is saved, thrown away or signed out |
 | An unsent photo | Until it is sent, or the app is closed |
-| Everything else | Until the owner decides on a period. A contact without jobs or messages can be deleted. The app has no button yet to delete a job, or a contact that is on one or was sent a message about one. A photo can only be taken away by who added it, until the report of the visit is in or the job is closed |
+| Jobs, with everything on them | Until the owner decides. 5 years after closing is the suggestion. The part of the app that does it is built and switched off (ADR 0031). Once it is on, the owner approves a list every month, and nothing goes without that |
+| Photos | The same way. 2 years after the job is closed is the suggestion |
+| Contacts | Go once no job and no message needs them, and nobody changed them for as long as jobs are kept |
+| The full backup of Bigin | The same way, as a whole. 1 year after it was saved is the suggestion. A photo on a job is in the backup only once, so it leaves the backup when it is deleted from the job |
+| What is deleted | Gone from the app and the photo storage at once. Cloudflare can still put the database back to a point before it, for 30 days on the Workers Paid plan and 7 days on the free one. After that it is gone there too |
+| A copy that somebody downloaded or exported | Until that person deletes it. The app doesn't know of it |
+
+Until that part is on, a contact without jobs or messages can be deleted, and a photo can only be taken away by who added it, until the report of the visit is in or the job is closed.
 
 ## Putting the database back to an earlier point
 
@@ -85,8 +93,8 @@ Under the Protection of Personal Information Act (POPIA):
 1. **Information officer.** Who it is, and that they are registered with the Information Regulator.
 2. **Telling clients.** Where clients can read what is kept about them, why, and who gets it, such as partners and suppliers.
 3. **Outside South Africa.** The data is kept in Western Europe. Confirm that the terms with Cloudflare and Resend cover this, and keep a copy of their data processing agreements.
-4. **How long.** How long to keep jobs, contacts, messages and photos. The app then needs a way to remove them after that.
-5. **A client who asks.** Who answers when a client wants to see, correct or remove their details. The history of a job, and of a contact, also holds what a field was before a change. A contact without jobs or messages can be deleted, with its history.
+4. **How long.** How long to keep jobs with their messages, photos, and the full backup of Bigin. The suggestions are 5, 2 and 1 years. Ask the accountant whether the law wants some of it longer. The part that deletes them can then be switched on (`oldRecords`).
+5. **A client who asks.** Who answers when a client wants to see, correct or remove their details. The history of a job, and of a contact, also holds what a field was before a change. Once `oldRecords` is on, the owner can save everything about one person as a zip, or delete it with all of their jobs. The lists in the backup of Bigin, Zoho Books, and chats on the phones of staff have to be looked at by hand.
 6. **Staff phones.** Staff use their own phones and their own WhatsApp, so chats with clients stay there. Agree on a screen lock, telling the owner at once about a lost phone, and what happens to those chats when somebody leaves.
 7. **When something goes wrong.** Who decides, and who tells the Information Regulator and the clients.
 8. **Access to Cloudflare, GitHub, Resend and the mailbox.** Whoever can open these can reach the data, or the sign-in codes. Confirm who has access, and that two-step sign-in is on.

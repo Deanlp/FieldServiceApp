@@ -60,7 +60,12 @@ interface FileRow {
 }
 
 const folder = (db: BusinessDb) => `bigin/${db.businessId}`;
-const fileKey = (db: BusinessDb, id: string) => `${folder(db)}/files/${id}`;
+export const fileKey = (db: BusinessDb, id: string) => `${folder(db)}/files/${id}`;
+/** Where the lists are, and the pages of one that isn't finished. */
+export const backupLists = (db: BusinessDb) => [`${folder(db)}/lists/`, `${folder(db)}/pages/`];
+/** Notes that files are deleted from the storage. Only the id stays, so that they are never copied or hung on a job again. */
+export const filesAreGone = (db: BusinessDb, ids: string[]) =>
+  db.prepare("UPDATE bigin_file SET state = 'deleted', name = '', problem = NULL, content_type = NULL, size_bytes = 0 WHERE business_id = :business AND bigin_id IN (SELECT value FROM json_each(?))").bind(json(ids));
 const listName = (module: (typeof ARCHIVE_MODULES)[number]) => `${module}.zip`;
 /** Everything that the owner can download from the screen. */
 const LISTS = [...ARCHIVE_MODULES.map(listName), "Notes.csv", "Files.csv"];
@@ -136,10 +141,10 @@ const hangOnJobs = (db: BusinessDb, now: number, ids?: string[]) => [
 ];
 
 /** Counts everything again. It reads every file, so it is only done when a step ends. */
-const countAll = (db: BusinessDb) =>
+export const countAll = (db: BusinessDb) =>
   db.prepare(
     `UPDATE bigin_backup SET
-       (files, bytes, saved, failed) = (SELECT COUNT(*), COALESCE(SUM(size_bytes), 0), COUNT(*) FILTER (WHERE state = 'saved'), COUNT(*) FILTER (WHERE state = 'failed') FROM bigin_file WHERE business_id = :business),
+       (files, bytes, saved, failed) = (SELECT COUNT(*), COALESCE(SUM(size_bytes), 0), COUNT(*) FILTER (WHERE state = 'saved'), COUNT(*) FILTER (WHERE state = 'failed') FROM bigin_file WHERE business_id = :business AND state != 'deleted'),
        (photos, other_bytes) = (SELECT COUNT(*) FILTER (WHERE id LIKE 'bigin-%'), COALESCE(SUM(size_bytes) FILTER (WHERE id NOT LIKE 'bigin-%'), 0) FROM photo WHERE business_id = :business)
      WHERE business_id = :business`,
   );
@@ -241,7 +246,7 @@ export async function backupStep(db: BusinessDb, archive: BiginArchive, bucket: 
               `INSERT INTO bigin_file (business_id, bigin_id, module, record_id, belongs_to, name, size_bytes, made_at)
                SELECT :business, value->>'id', value->>'module', value->>'recordId', value->>'recordId', value->>'name', value->>'size', value->>'madeAt' FROM json_each(?) WHERE true
                ON CONFLICT (business_id, bigin_id) DO UPDATE SET module = excluded.module, record_id = excluded.record_id, belongs_to = excluded.belongs_to, size_bytes = CASE state WHEN 'saved' THEN size_bytes ELSE excluded.size_bytes END
-                 WHERE module IS NOT excluded.module OR record_id != excluded.record_id OR (state != 'saved' AND size_bytes != excluded.size_bytes)`,
+                 WHERE state != 'deleted' AND (module IS NOT excluded.module OR record_id != excluded.record_id OR (state != 'saved' AND size_bytes != excluded.size_bytes))`,
             )
             .bind(group),
         ),
@@ -271,7 +276,7 @@ export async function backupStep(db: BusinessDb, archive: BiginArchive, bucket: 
     }
     if (b.step === "List") {
       const { results } = await db
-        .prepare("SELECT bigin_id, name, module, record_id, made_at, size_bytes, state, problem, content_type FROM bigin_file WHERE business_id = :business AND bigin_id > ? ORDER BY bigin_id LIMIT ?")
+        .prepare("SELECT bigin_id, name, module, record_id, made_at, size_bytes, state, problem, content_type FROM bigin_file WHERE business_id = :business AND state != 'deleted' AND bigin_id > ? ORDER BY bigin_id LIMIT ?")
         .bind(b.place ?? "", LIST_PAGE)
         .all<{ bigin_id: string; name: string; module: string | null; record_id: string; made_at: number; size_bytes: number; state: string; problem: string | null; content_type: string | null }>();
       await savePage(
@@ -280,7 +285,7 @@ export async function backupStep(db: BusinessDb, archive: BiginArchive, bucket: 
       );
       if (results.length === LIST_PAGE) return await goOn([], { place: results.at(-1)!.bigin_id, part: b.part + 1 });
       const size = await joinPages(db, bucket, "Files.csv");
-      const n = (await db.prepare("SELECT COUNT(*) AS listed, COUNT(*) FILTER (WHERE state = 'saved') AS saved FROM bigin_file WHERE business_id = :business").first<{ listed: number; saved: number }>())!;
+      const n = (await db.prepare("SELECT COUNT(*) AS listed, COUNT(*) FILTER (WHERE state = 'saved') AS saved FROM bigin_file WHERE business_id = :business AND state != 'deleted'").first<{ listed: number; saved: number }>())!;
       await db.batch([
         ...hangOnJobs(db, now),
         countAll(db),

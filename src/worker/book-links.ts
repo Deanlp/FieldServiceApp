@@ -21,7 +21,7 @@ import { capeTownDate } from "./my";
 const isUnsure = (d: BookDocument) => d.kind !== "Purchase order" && d.biginJobId === undefined;
 
 /** In the private storage where the photos are. The browser makes the file, so it is only ever handed back as a download. */
-const listKey = (db: BusinessDb) => `zoho-books/${db.businessId}/list.xlsx`;
+export const listKey = (db: BusinessDb) => `zoho-books/${db.businessId}/list.xlsx`;
 const EXCEL = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const MAX_LIST_BYTES = 25 * 1024 * 1024;
 
