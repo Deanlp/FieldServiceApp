@@ -8,4 +8,4 @@ Closing a job never waits for payment.
 
 ## Consequences
 
-Searching the Zoho Books item list for parts is switched off (`itemSearch` in `src/domain/features.ts`), so parts are typed in. The app does not connect to Zoho Books until #56, and then only to read.
+Searching the Zoho Books item list for parts is switched off (`itemSearch` in `src/domain/features.ts`), so parts are typed in. The app reads the numbers of quotes, invoices and purchase orders from Zoho Books, and nothing else (ADR 0028).

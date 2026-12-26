@@ -1,29 +1,28 @@
 import { FEATURES } from "../domain/features";
-import type { Crm, Ledger } from "./adapters";
+import type { BooksReader, Crm, Ledger } from "./adapters";
 import { biginCrm } from "./adapters/bigin";
 import { geoapifyDistance } from "./adapters/geoapify";
 import { consoleMailer, resendMailer } from "./adapters/mailer";
 import { unconfiguredAdapters } from "./adapters/unconfigured";
-import { zohoBooksLedger } from "./adapters/zoho-books";
+import { zohoBooksLedger, zohoBooksReader, type ZohoBooksConfig } from "./adapters/zoho-books";
 import { askWorkersAi, workersAiReader } from "./adapters/workers-ai";
 import { d1TokenStore } from "./adapters/zoho-oauth";
 import { createApp, type Deps } from "./app";
 import type { Env } from "./env";
 import { runScheduled } from "./scheduled";
 
-/** Zoho Books, once its secrets are set on the Worker (see README, "Connect Zoho Books"). */
-function ledgerFor(env: Env, fallback: Ledger): Ledger {
-  if (!env.ZOHO_CLIENT_ID || !env.ZOHO_CLIENT_SECRET || !env.ZOHO_REFRESH_TOKEN || !env.ZOHO_ORGANIZATION_ID) return fallback;
-  return zohoBooksLedger(
-    {
-      clientId: env.ZOHO_CLIENT_ID,
-      clientSecret: env.ZOHO_CLIENT_SECRET,
-      refreshToken: env.ZOHO_REFRESH_TOKEN,
-      organizationId: env.ZOHO_ORGANIZATION_ID,
-      accountsUrl: accountsUrl(env),
-    },
-    d1TokenStore(env.DB, "zoho_books"),
-  );
+/** Zoho Books, once its secrets are set on the Worker (see README, "Connect Zoho Books to read it"). */
+function zohoBooksFor(env: Env, fallback: { ledger: Ledger; booksReader: BooksReader }): { ledger: Ledger; booksReader: BooksReader } {
+  if (!env.ZOHO_CLIENT_ID || !env.ZOHO_CLIENT_SECRET || !env.ZOHO_REFRESH_TOKEN || !env.ZOHO_ORGANIZATION_ID) return { ledger: fallback.ledger, booksReader: fallback.booksReader };
+  const config: ZohoBooksConfig = {
+    clientId: env.ZOHO_CLIENT_ID,
+    clientSecret: env.ZOHO_CLIENT_SECRET,
+    refreshToken: env.ZOHO_REFRESH_TOKEN,
+    organizationId: env.ZOHO_ORGANIZATION_ID,
+    accountsUrl: accountsUrl(env),
+  };
+  const store = d1TokenStore(env.DB, "zoho_books");
+  return { ledger: zohoBooksLedger(config, store), booksReader: zohoBooksReader(config, store) };
 }
 
 /** Bigin, once its refresh token is set: it is only read. It can share the Zoho Books Self Client (see README, "Connect Bigin"). */
@@ -45,7 +44,7 @@ function depsFor(env: Env): Deps {
       : env.DEV_MAIL_TO_CONSOLE === "true"
         ? consoleMailer()
         : base.mailer;
-  return { ...base, mailer, ledger: ledgerFor(env, base.ledger), crm: crmFor(env, base.crm),
+  return { ...base, mailer, ...zohoBooksFor(env, base), crm: crmFor(env, base.crm),
     distance: env.GEOAPIFY_API_KEY ? geoapifyDistance({ apiKey: env.GEOAPIFY_API_KEY }) : base.distance,
     jobReader: ai && model ? workersAiReader(ai, model) : base.jobReader,
     readerTrial: ai && model ? { models: [model], ask: (m, question) => askWorkersAi(ai, m, question) } : undefined,

@@ -4,7 +4,7 @@ import { jobRef } from "../domain/job-number";
 import type { AppContext } from "./app";
 import { requireRole } from "./auth";
 import { capeTownDate } from "./my";
-import { excelFile, type Column } from "./xlsx";
+import { excelFile, type Column } from "../domain/xlsx";
 
 const COLUMNS: Column[] = [
   { title: "Ticket number", width: 18 },

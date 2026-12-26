@@ -24,6 +24,7 @@ export function unconfiguredAdapters(): Adapters {
   return {
     mailer: { ready: false, send: notConfigured("Mailer") },
     ledger: unconnectedLedger,
+    booksReader: { ready: false, page: async () => ledgerNotConnected() },
     crm: unconnectedCrm,
     jobReader: {
       ready: false,

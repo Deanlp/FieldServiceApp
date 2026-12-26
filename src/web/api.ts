@@ -44,5 +44,5 @@ export const api = <T>(method: string, path: string, body?: unknown, extraHeader
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
-/** A connection that hangs counts as none after two minutes, so that the photo can be sent again. */
-export const putPhoto = (path: string, photo: Blob) => ask(path, { method: "PUT", headers: { "content-type": photo.type }, body: photo, signal: AbortSignal.timeout(120_000) });
+/** A connection that hangs counts as none after two minutes, so that the photo or file can be sent again. */
+export const putFile = (path: string, file: Blob) => ask(path, { method: "PUT", headers: { "content-type": file.type }, body: file, signal: AbortSignal.timeout(120_000) });

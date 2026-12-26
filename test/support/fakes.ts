@@ -1,3 +1,5 @@
+import type { BookDocument } from "../../src/domain/book-link";
+import type { BookKind } from "../../src/domain/book-number";
 import { CrmError, DistanceError, LedgerError, type Adapters, type LedgerContact, type LedgerItem, type OutgoingEmail } from "../../src/worker/adapters";
 import type { BiginModule, BiginRecord } from "../../src/domain/bigin-record";
 import type { NoteQuestion } from "../../src/domain/job-note";
@@ -78,6 +80,21 @@ export function fakeAdapters(features: Partial<Features> = {}) {
     const f = crmFailures.shift();
     if (f) throw f;
   };
+  // The documents in Zoho Books, oldest page first. `booksCalls` records every page asked for.
+  const booksCalls: { kind: BookKind; page: number }[] = [];
+  const books = {
+    ready: true,
+    pageSize: 200,
+    documents: [] as BookDocument[],
+    failures: [] as LedgerError[],
+    /** Somebody makes a document in Zoho Books. */
+    add(kind: BookKind, number: string, more: Partial<BookDocument> = {}) {
+      const doc: BookDocument = { id: `z${this.documents.length + 1}`, kind, number, date: "2026-10-20", status: "sent", reference: "", extra: [], biginJobId: kind === "Purchase order" ? undefined : null, ...more };
+      this.documents.push(doc);
+      return doc;
+    },
+  };
+
   // The AI service that reads messages: it gives the answers a test sets, in order, and records what it was asked.
   const questions: NoteQuestion[] = [];
   const reader = { answers: [] as unknown[] };
@@ -131,6 +148,18 @@ export function fakeAdapters(features: Partial<Features> = {}) {
         return ledger.items.map((i) => ({ ...i }));
       },
     },
+    booksReader: {
+      get ready() {
+        return books.ready;
+      },
+      async page(kind, page) {
+        booksCalls.push({ kind, page });
+        const failure = books.failures.shift();
+        if (failure) throw failure;
+        const all = books.documents.filter((d) => d.kind === kind);
+        return { documents: structuredClone(all.slice((page - 1) * books.pageSize, page * books.pageSize)), more: page * books.pageSize < all.length };
+      },
+    },
     crm: {
       ready: true,
       async deleted(module, page) {
@@ -172,5 +201,5 @@ export function fakeAdapters(features: Partial<Features> = {}) {
   };
 
   const deps: Deps = { ...adapters, clock, features: { ...FEATURES, ...features } };
-  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls, questions }, reader, zoho: ledger, bigin, maps });
+  return Object.assign(deps, { clock, calls: { sentEmails, distanceLookups, ledger: ledgerCalls, crm: crmCalls, questions, books: booksCalls }, reader, books, zoho: ledger, bigin, maps });
 }

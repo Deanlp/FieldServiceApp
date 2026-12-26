@@ -4,7 +4,7 @@ import { FEATURES, type Features } from "../../src/domain/features";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false, jobReader: false };
+const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false, booksLinks: false, jobReader: false };
 
 async function setup(features: Partial<Features> = {}) {
   const h = harness({ ...OFF, ...features });
@@ -24,7 +24,7 @@ async function setup(features: Partial<Features> = {}) {
     })
   ).body;
   const visit = (await call("POST", `/api/jobs/${job.id}/visits`, { technicianId: tech.id, date: "2026-11-02" })).body;
-  const outsideCalls = () => ({ bigin: h.deps.calls.crm, zohoBooks: h.deps.calls.ledger, maps: h.deps.calls.distanceLookups });
+  const outsideCalls = () => ({ bigin: h.deps.calls.crm, zohoBooks: [...h.deps.calls.ledger, ...h.deps.calls.books], maps: h.deps.calls.distanceLookups });
   return { h, owner, call, techCookie, contact, job, visit, outsideCalls };
 }
 const NONE = { bigin: [], zohoBooks: [], maps: [] };
@@ -37,6 +37,7 @@ const ROUTES: Record<keyof Features, (ids: Ids) => [method: string, path: string
   itemSearch: () => [["GET", "/items?q=seal"], ["GET", "/items/status"], ["POST", "/items/refresh"]],
   contactPush: ({ contact }) => [["POST", `/contacts/${contact}/sync/zoho-books`]],
   biginCopy: () => [["GET", "/bigin-copy"], ["POST", "/bigin-copy/check"], ["POST", "/bigin-copy/step"], ["POST", "/bigin-copy/start"], ["POST", "/bigin-copy/stop"]],
+  booksLinks: () => [["GET", "/books-links"], ["POST", "/books-links/page", { kind: "Quote", page: 1 }], ["PUT", "/books-links/list.xlsx"]],
   jobReader: () => [["POST", "/job-reader/read", { text: "The oven is cold" }]],
 };
 const parts = Object.keys(ROUTES) as (keyof Features)[];

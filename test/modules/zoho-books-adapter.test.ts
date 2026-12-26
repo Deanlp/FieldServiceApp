@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LedgerError, type LedgerContact } from "../../src/worker/adapters";
-import { zohoBooksLedger, type AccessToken, type TokenStore } from "../../src/worker/adapters/zoho-books";
+import { zohoBooksLedger, zohoBooksReader, type AccessToken, type TokenStore } from "../../src/worker/adapters/zoho-books";
 
 /**
  * The real Zoho Books adapter against a scripted `fetch`: checks the requests it
@@ -32,13 +32,11 @@ function setup(replies: ((req: Seen) => Reply | undefined)[] = []) {
     }
     return Response.json({ code: 0, message: "success" });
   }) as typeof globalThis.fetch;
-  const ledger = zohoBooksLedger(
-    { clientId: "cid", clientSecret: "secret", refreshToken: "refresh", organizationId: "org1", accountsUrl: "https://accounts.zoho.com" },
-    store,
-    { fetch, now: () => now },
-  );
+  const config = { clientId: "cid", clientSecret: "secret", refreshToken: "refresh", organizationId: "org1", accountsUrl: "https://accounts.zoho.com" };
+  const ledger = zohoBooksLedger(config, store, { fetch, now: () => now });
+  const reader = zohoBooksReader(config, store, { fetch, now: () => now });
   const api = () => seen.filter((s) => s.url.pathname.startsWith("/books/v3"));
-  return { ledger, seen, api, advance: (ms: number) => void (now += ms) };
+  return { ledger, reader, seen, api, advance: (ms: number) => void (now += ms) };
 }
 
 const nandi: LedgerContact = {
@@ -162,5 +160,48 @@ describe("errors", () => {
     const { ledger } = setup([() => ({ status: 400, body: { code: 3062, message: "The contact name already exists." } })]);
     const e = await ledger.createContact(nandi).catch((x) => x);
     expect(e).toMatchObject({ retryable: false, message: "Zoho Books: The contact name already exists. (code 3062)" });
+  });
+});
+
+describe("reading quotes, invoices and purchase orders", () => {
+  /** What Zoho sends along that the app has no business with. */
+  const more = { customer_name: "Nandi van der Demo", vendor_name: "Demo Parts", total: 1234.5, balance: 1234.5, currency_code: "ZAR" };
+
+  it("keeps the numbers and what points to a job, and nothing about money or people", async () => {
+    const { reader, api } = setup([
+      ({ url }) =>
+        url.pathname === "/books/v3/estimates"
+          ? { body: { code: 0, estimates: [{ estimate_id: "71", estimate_number: "EST-000001", date: "2026-10-20", status: "accepted", reference_number: " AR501 ", zcrm_potential_id: "b1", custom_fields: [{ label: "Note", value: "AR777" }], ...more }], page_context: { page: 2, has_more_page: true } } }
+          : undefined,
+    ]);
+    expect(await reader.page("Quote", 2)).toEqual({
+      documents: [{ id: "71", kind: "Quote", number: "EST-000001", date: "2026-10-20", status: "accepted", reference: "AR501", extra: [], biginJobId: "b1" }],
+      more: true,
+    });
+    expect(api()).toHaveLength(1);
+    expect(api()[0]).toMatchObject({ method: "GET", body: undefined });
+    expect(Object.fromEntries(api()[0]!.url.searchParams)).toEqual({ organization_id: "org1", page: "2", per_page: "200", sort_column: "created_time", filter_by: "Status.All" });
+  });
+
+  it("tells a document without a link to Bigin from a list that doesn't say", async () => {
+    const { reader } = setup([({ url }) => (url.pathname === "/books/v3/invoices" ? { body: { code: 0, invoices: [{ invoice_id: "1", invoice_number: "INV-1", zcrm_potential_id: "" }, { invoice_id: "2", invoice_number: "INV-2", date: "" }] } } : undefined)]);
+    const { documents, more } = await reader.page("Invoice", 1);
+    expect(documents.map((d) => [d.number, d.date, d.biginJobId])).toEqual([["INV-1", null, null], ["INV-2", null, undefined]]);
+    expect(more).toBe(false);
+  });
+
+  it("reads the extra fields of a purchase order, however Zoho sends them", async () => {
+    const { reader } = setup([
+      ({ url }) =>
+        url.pathname === "/books/v3/purchaseorders"
+          ? { body: { code: 0, purchaseorders: [{ purchaseorder_id: "9", purchaseorder_number: "PO-1", reference_number: "Q-1", cf_job: "AR501", cf_job_unformatted: "AR501", custom_fields: [{ value: "AR502" }, { value: null }], ...more }] } }
+          : undefined,
+    ]);
+    expect((await reader.page("Purchase order", 1)).documents).toMatchObject([{ reference: "Q-1", extra: ["AR502", "AR501"], biginJobId: undefined }]);
+  });
+
+  it("says what Zoho says when it refuses", async () => {
+    const { reader } = setup([({ url }) => (url.pathname.startsWith("/books/v3") ? { status: 401, body: { code: 57, message: "You are not authorized to perform this operation" } } : undefined)]);
+    await expect(reader.page("Quote", 1)).rejects.toThrow("You are not authorized to perform this operation");
   });
 });

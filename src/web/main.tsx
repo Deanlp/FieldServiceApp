@@ -4,6 +4,7 @@ import { APP_NAME } from "../domain/app-name";
 import { FEATURES } from "../domain/features";
 import { api, ApiError, roleName, SESSION_ENDED, type User } from "./api";
 import { BiginCopy } from "./BiginCopy";
+import { BookLinks } from "./BookLinks";
 import { ContactForm, ContactView, MergeContact, People } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
 import { NewJob, NewJobFor } from "./NewJob";
@@ -52,6 +53,7 @@ const OWNER: Screens = {
   "/settings": () => <Settings />,
   "/people/:contact/merge": ({ contact }) => <MergeContact key={contact} id={contact!} />,
   ...(FEATURES.biginCopy && { "/bigin-copy": () => <BiginCopy /> }),
+  ...(FEATURES.booksLinks && { "/zoho-books": () => <BookLinks /> }),
   "/users": (_, user) => <Users me={user} />,
 };
 const TECHNICIAN: Screens = {
@@ -141,6 +143,7 @@ function Menu({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           {user.role === "office" && EXTRAS.map((x) => <Link key={x.to} to={x.to} onClick={close}>{x.label}</Link>)}
           {user.isOwner && <Link to="/settings" onClick={close}>Settings</Link>}
           {user.isOwner && FEATURES.biginCopy && <Link to="/bigin-copy" onClick={close}>Copy from Bigin</Link>}
+          {user.isOwner && FEATURES.booksLinks && <Link to="/zoho-books" onClick={close}>Numbers from Zoho Books</Link>}
           {user.isOwner && <Link to="/users" onClick={close}>Users</Link>}
           <button className="link" onClick={onSignOut}>Sign out</button>
         </div>
