@@ -9,12 +9,12 @@ const ON: Features = { warranty: true, travelKm: true, stats: true, itemSearch: 
 /** Without signing in. Nothing here says anything about a client. */
 const OPEN = ["GET /health", "GET /setup", "POST /setup", "POST /auth/request-code", "POST /auth/verify", "POST /auth/sign-out"];
 
-/** For everybody who is signed in. Each only gives what is theirs: see technician-day, photos and messages.test.ts. */
+/** For everybody who is signed in. Each only gives what is theirs: see technician-day, photos, todos and messages.test.ts. */
 const SIGNED_IN = [
   "GET /me", "GET /items", "GET /photos/:id",
   "GET /my/visits", "GET /my/visits/:id", "GET /my/jobs", "GET /my/jobs/:id",
   "POST /my/visits/:id/close-out",
-  "PUT /my/jobs/:id/photos/:photo", "DELETE /my/jobs/:id/photos/:photo", "GET /my/visits/:id/messages/new", "POST /my/visits/:id/messages",
+  "PUT /my/jobs/:id/photos/:photo", "DELETE /my/jobs/:id/photos/:photo", "GET /my/todos", "POST /my/todos", "PATCH /my/todos/:id", "GET /my/visits/:id/messages/new", "POST /my/visits/:id/messages",
 ];
 
 const OWNER = [
@@ -51,7 +51,7 @@ describe("every route", () => {
     const office = routes.filter(isOfficeRoute);
     expect(office.length).toBeGreaterThan(30);
     // One example of each, so that a list that is wrong can't make the whole test empty.
-    for (const r of ["GET /jobs", "GET /contacts/:id", "GET /schedule", "PATCH /parts-orders/:id", "GET /jobs/:id/timeline"]) expect(office).toContain(r);
+    for (const r of ["GET /jobs", "GET /contacts/:id", "GET /schedule", "PATCH /parts-orders/:id", "GET /jobs/:id/timeline", "GET /todos", "GET /staff"]) expect(office).toContain(r);
 
     for (const route of routes.filter((r) => !OPEN.includes(r))) {
       const refused = async (who: string) => {

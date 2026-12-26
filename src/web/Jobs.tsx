@@ -13,6 +13,7 @@ import { Link, navigate, setQuery, useAddress } from "./router";
 import { JobVisits, type Visit } from "./Schedule";
 import { km } from "./Travel";
 import { applianceName, ErrorText, explain, Page, Pill, PrivateNumberNote, say, StatusPill, useLoad } from "./ui";
+import { AssignedTo, JobTodos } from "./Todos";
 import { WarrantySection } from "./Warranty";
 
 export interface Partner {
@@ -39,6 +40,8 @@ export interface Job {
   payer: JobContact;
   partner: Partner | null;
   serviceAddress: { line: string; suburb: string };
+  /** Who looks after it, also without a visit. */
+  assignedTo: { id: string; name: string } | null;
   gateCode: string | null;
   partnerReference: string | null;
   payerReference: string | null;
@@ -385,7 +388,12 @@ function JobPage({ me, job, setJob, reload }: { me: string; job: Job; setJob: (j
           <section>
             <div className="head"><h2>People</h2>{edit("people", "Edit the people")}</div>
             {editing === "people" ? <PeopleForm {...form} /> : <People job={job} onSave={save} />}
+            <dl>
+              <dt>Assigned to</dt>
+              <dd><AssignedTo job={job} canChange={open} onSaved={(j) => { setJob(j); void loadTimeline(); }} /></dd>
+            </dl>
           </section>
+          <JobTodos jobId={job.id} />
           <section>
             <div className="head"><h2>Appliance</h2>{edit("appliance", "Edit the appliance")}</div>
             {editing === "appliance" ? (

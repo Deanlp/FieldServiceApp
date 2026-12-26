@@ -127,6 +127,9 @@ legend { font-weight: 600; font-size: 15px; margin-bottom: 5px; padding: 0; }
 .item:hover strong { text-decoration: underline; }
 .item .pills { padding: 3px 0; }
 .item .line { display: block; }
+.todo-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-left: 34px; }
+.todo-facts:empty { display: none; }
+.list > li.done .notes { text-decoration: line-through; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (min-width: 900px) {
   .item { grid-template-columns: 1fr auto; align-items: center; }

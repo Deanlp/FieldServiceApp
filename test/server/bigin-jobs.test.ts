@@ -386,11 +386,14 @@ describe("a job from Bigin is read-only here", () => {
       ["DELETE", `/my/jobs/${job.id}/photos/x`, {}, tumi.cookie],
       ["PUT", `/my/jobs/${job.id}/photos/${crypto.randomUUID()}?kind=plate`, {}, tumi.cookie],
       ["PUT", `/jobs/${job.id}/photos/${crypto.randomUUID()}?kind=plate`, {}],
+      ["PUT", `/jobs/${job.id}/assigned`, { who: tumi.id }],
     ];
     for (const [method, path, body, cookie] of tries) {
       const res = await t.call(method, path, body, cookie);
       expect([path, res.status, res.body]).toEqual([path, 409, { error: "change_in_bigin" }]);
     }
+    // A to-do changes nothing about the job, so it may have one.
+    expect((await t.call("POST", "/todos", { what: "Phone about the keys", who: tumi.id, job: job.id })).status).toBe(201);
     expect(await work()).toEqual(before);
   });
 });

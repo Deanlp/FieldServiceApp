@@ -126,7 +126,7 @@ describe("a Technician's jobs", () => {
 
     expect(status).toBe(200);
     expect(body.map((j: { number: number; lastVisit: string }) => [j.number, j.lastVisit])).toEqual([[newer.number, "2026-12-04"], [older.number, "2026-12-03"]]);
-    expect(body[0]).toEqual({ number: newer.number, status: "In progress", appliance: { type: "Oven", brand: "SMEG" }, suburb: "Milkwood", customerName: "Nandi Example", partner: "Azoza", lastVisit: "2026-12-04" });
+    expect(body[0]).toEqual({ number: newer.number, status: "In progress", appliance: { type: "Oven", brand: "SMEG" }, suburb: "Milkwood", customerName: "Nandi Example", partner: "Azoza", assigned: false, hasTodo: false, lastVisit: "2026-12-04" });
   });
 
   it("opens one with everything that happened on it, by its number too", async () => {

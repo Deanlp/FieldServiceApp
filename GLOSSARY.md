@@ -56,8 +56,12 @@ The assessment fee that has to be paid before the first **Visit** is booked. Onl
 _Avoid_: Call-out fee, deposit
 
 **To-do**:
-Something one person has to do, with an optional date and an optional **Job**.
+Something one person has to do, with an optional date and an optional **Job**. A **Technician** can open that **Job** until it is ticked off.
 _Avoid_: Task, reminder
+
+**Assigned to**:
+The one person who looks after a **Job**. A **Technician** sees it while it is open, also without a **Visit**.
+_Avoid_: Job owner, responsible
 
 **Gate code**:
 What the **Technician** needs to get in at the address. Wiped when the **Job** closes, and never put in a **Client message**.

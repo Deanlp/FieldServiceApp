@@ -4,6 +4,7 @@ import { partText } from "../domain/part-text";
 import { PhoneLine } from "./Contacts";
 import { OtherPhotos, PhotoSlots, type Album, type Photo } from "./Photos";
 import { Link, setQuery, useAddress } from "./router";
+import { MyTodos } from "./Todos";
 import { dayLabel, neededText, ResultPill, todayInCapeTown } from "./Schedule";
 import { applianceName, Page, Pill, StatusPill, useLoad } from "./ui";
 import { useDrafts } from "./unsent";
@@ -134,6 +135,7 @@ export function MyDay({ me }: { me: string }) {
           </section>
         ))
       )}
+      {date === today && <MyTodos />}
     </Page>
   );
 }
@@ -145,14 +147,17 @@ interface MyJob {
   suburb: string;
   customerName: string;
   partner: string | null;
-  lastVisit: string;
+  assigned: boolean;
+  hasTodo: boolean;
+  /** Null when they have no visit on it. */
+  lastVisit: string | null;
 }
 
-/** The jobs a technician has a visit on, at /my-jobs. */
+/** The jobs a technician may open, at /my-jobs. */
 export function MyJobs() {
   const { data: jobs, waiting } = useLoad<MyJob[]>("/my/jobs", "Couldn't load your jobs.");
   return (
-    <Page title="My jobs" sub="The jobs you have a visit on">
+    <Page title="My jobs" sub="Your visits, and what is assigned to you">
       {!jobs ? (
         waiting
       ) : jobs.length === 0 ? (
@@ -163,9 +168,9 @@ export function MyJobs() {
             <li key={j.number}>
               <Link className="item" to={`/jobs/${jobRef(j.number)}`}>
                 <strong>{jobRef(j.number)} {j.customerName}</strong>
-                <span className="pills"><StatusPill status={j.status} /></span>
+                <span className="pills"><StatusPill status={j.status} />{j.assigned && <Pill tone="main">Assigned to you</Pill>}</span>
                 <span>{[applianceName(j.appliance), j.suburb].filter(Boolean).join(", ")}</span>
-                <span className="muted small">{j.partner && `${j.partner}. `}Your last visit: {dayLabel(j.lastVisit)}</span>
+                <span className="muted small">{[j.partner, j.lastVisit ? `Your last visit: ${dayLabel(j.lastVisit)}` : j.hasTodo && "You have a to-do on this job"].filter(Boolean).join(". ")}</span>
               </Link>
             </li>
           ))}
@@ -177,7 +182,7 @@ export function MyJobs() {
 
 const PART_TONE = { "To order": "warn", Ordered: "warn", Here: "good", Fitted: undefined, "Wrong part": "bad" } as const;
 
-/** A job that the technician has a visit on, with everything that happened on it, at /jobs/AR9010. */
+/** A job that the technician may open, with everything that happened on it, at /jobs/AR9010. */
 export function TechJob({ job, me }: { job: string; me: string }) {
   const { data: j, waiting, reload } = useLoad<JobHistory>(`/my/jobs/${job}`, "Couldn't open this job.");
   const drafts = useDrafts(me);
