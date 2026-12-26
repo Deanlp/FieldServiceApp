@@ -4,7 +4,7 @@ import { FEATURES, type Features } from "../../src/domain/features";
 import { EVERY_15_MINUTES, NIGHTLY } from "../../src/worker/scheduled";
 import { harness } from "../support/auth";
 
-const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false, biginBackup: false, biginSwitch: false, booksLinks: false, jobReader: false };
+const OFF: Features = { warranty: false, travelKm: false, stats: false, itemSearch: false, contactPush: false, biginCopy: false, biginBackup: false, biginSwitch: false, booksLinks: false, jobReader: false, oldRecords: false };
 
 async function setup(features: Partial<Features> = {}) {
   const h = harness({ ...OFF, ...features });
@@ -40,6 +40,7 @@ const ROUTES: Record<keyof Features, (ids: Ids) => [method: string, path: string
   biginBackup: () => [["GET", "/bigin-backup"], ["POST", "/bigin-backup/count"]],
   biginSwitch: ({ job }) => [["GET", "/switch"], ["GET", "/switch/jobs"], ["PUT", `/switch/jobs/${job}`, { checked: true }], ["POST", "/switch/go", { number: "AR1" }]],
   booksLinks: () => [["GET", "/books-links"], ["POST", "/books-links/page", { kind: "Quote", page: 1 }], ["PUT", "/books-links/list.xlsx"]],
+  oldRecords: ({ contact }) => [["GET", "/old-records"], ["GET", "/old-records/list?kind=job"], ["PUT", "/old-records/years", { jobs: 5, photos: 2, backup: 1 }], ["POST", "/old-records/list"], ["GET", `/contacts/${contact}/everything`], ["DELETE", `/contacts/${contact}/everything`, { jobs: 1 }]],
   jobReader: () => [["POST", "/job-reader/read", { text: "The oven is cold" }]],
 };
 const parts = Object.keys(ROUTES) as (keyof Features)[];

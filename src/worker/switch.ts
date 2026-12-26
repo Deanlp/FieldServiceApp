@@ -61,6 +61,12 @@ const countOpen = async (db: BusinessDb) =>
 
 const stateOf = (db: BusinessDb) => db.prepare("SELECT * FROM bigin_switch WHERE business_id = :business").first<State>();
 const isSwitched = (s: State | null) => s !== null && s.switched_at !== null && s.went_back_at === null;
+/** Whether the business works in the app, and whether it can still go back to Bigin. */
+export async function switchState(db: BusinessDb, now: number) {
+  const s = await stateOf(db);
+  const switched = isSwitched(s);
+  return { switched, canGoBack: switched && now <= s!.switched_at! + GO_BACK_MS };
+}
 
 /** After going back: what was done here in the meantime, and has to be typed into Bigin. */
 async function toPutBack(db: BusinessDb, s: State | null) {

@@ -28,6 +28,7 @@ These parts are built but left out of the agreed first version. They are switche
 | `biginCopy` | Copying contacts, companies, jobs and visits from Bigin, and the owner's screen for it |
 | `biginBackup` | Copying the photos and files in Bigin, a full backup of it, and the owner's screen for both |
 | `biginSwitch` | The screens for the day of the switch from Bigin: what still has to be ready, going through the open jobs, the switch itself, and the way back |
+| `oldRecords` | Deleting old photos, jobs and contacts, and everything about one person, with the owner's screens for both (ADR 0031) |
 | `jobReader` | The box on New job that fills in the form from a pasted message |
 
 While a part is off, its screens don't show, its API routes answer 404 and its background work doesn't run. Its tables and its tests stay. To bring one back, set its switch to `true`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy. A test of a part that is off switches it on for itself: `harness({ stats: true })`.
@@ -190,6 +191,15 @@ For `biginBackup` (ADR 0029). **Copying anything needs the owner's own yes, afte
 ### Switch from Bigin to the app (not yet)
 
 For `biginSwitch` (ADR 0030). **The owner picks the day and presses the button. Nobody else does, and no agent.** What has to be done before, on the day and after it is in [`docs/switch-day.md`](docs/switch-day.md). It needs `biginCopy` to be on. To see the screens, switch `biginSwitch` on in `src/domain/features.ts`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy.
+
+### Delete old records on time (not yet)
+
+For `oldRecords` (ADR 0031). **Only after the owner has said how long to keep jobs, photos and the backup of Bigin.** Deleting can't be undone.
+
+1. **Switch `oldRecords` on** in `src/domain/features.ts`, change the first test in `test/server/hidden-parts.test.ts` to match, and deploy. Nothing is deleted by that.
+2. **Set the periods.** As the owner, open **Menu → Old records**, fill in the years and save.
+3. **Look at the list** every month. The owner gets a to-do when there is something on it. Leave out what is still needed, and approve the rest. Before the first time, take a random ten from the list and check that they are as old as it says.
+4. **When somebody asks for their details**, or wants them deleted: **People → the person → Everything about this person**.
 
 ### The AI service that reads messages (switched off)
 

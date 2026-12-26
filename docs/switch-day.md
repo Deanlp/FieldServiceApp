@@ -68,4 +68,4 @@ If the app itself doesn't open any more, work in Bigin and go back in the app wh
 - [ ] The day after: save the last backup, now that nothing changes in Bigin any more. **Menu → Photos and backup of Bigin → Count again**, and then copy. Only new files are copied.
 - [ ] Compare the counts on that screen with Bigin, and 20 records at random. Download the backup and keep a copy away from Cloudflare.
 - [ ] After a month: turn off the link with Zoho Books, as above. Then the owner ends Bigin, and takes the app's key for it away in Zoho.
-- [ ] Switch `biginCopy`, `biginBackup` and `biginSwitch` off in `src/domain/features.ts`. The lists of the backup stay in the storage.
+- [ ] Switch `biginCopy`, `biginBackup` and `biginSwitch` off in `src/domain/features.ts`. The lists of the backup stay in the storage, until the owner deletes them as an old record (ADR 0031). A copy that somebody downloaded has to be deleted by hand at the same time.

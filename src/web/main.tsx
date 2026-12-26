@@ -10,6 +10,7 @@ import { ContactForm, ContactView, MergeContact, People } from "./Contacts";
 import { JobList, JobView } from "./Jobs";
 import { NewJob, NewJobFor } from "./NewJob";
 import { MessageView } from "./Message";
+import { Everything, OldRecords } from "./OldRecords";
 import { PartsList } from "./Parts";
 import { UnsentPhotos } from "./Photos";
 import { Link, navigate, useAddress } from "./router";
@@ -59,6 +60,7 @@ const OWNER: Screens = {
   ...(FEATURES.biginBackup && { "/bigin-backup": () => <BiginBackup /> }),
   ...(FEATURES.biginSwitch && { "/switch": () => <Switch /> }),
   ...(FEATURES.booksLinks && { "/zoho-books": () => <BookLinks /> }),
+  ...(FEATURES.oldRecords && { "/old-records": () => <OldRecords />, "/people/:contact/everything": ({ contact }) => <Everything key={contact} id={contact!} /> }),
   "/users": (_, user) => <Users me={user} />,
 };
 const TECHNICIAN: Screens = {
@@ -152,6 +154,7 @@ function Menu({ user, onSignOut }: { user: User; onSignOut: () => void }) {
           {user.isOwner && FEATURES.biginBackup && <Link to="/bigin-backup" onClick={close}>Photos and backup of Bigin</Link>}
           {user.isOwner && FEATURES.biginSwitch && <Link to="/switch" onClick={close}>Switch from Bigin</Link>}
           {user.isOwner && FEATURES.booksLinks && <Link to="/zoho-books" onClick={close}>Numbers from Zoho Books</Link>}
+          {user.isOwner && FEATURES.oldRecords && <Link to="/old-records" onClick={close}>Old records</Link>}
           {user.isOwner && <Link to="/users" onClick={close}>Users</Link>}
           <button className="link" onClick={onSignOut}>Sign out</button>
         </div>

@@ -217,6 +217,7 @@ export function ContactView({ id, owner }: { id: string; owner: boolean }) {
               <button className="link danger" onClick={remove}>Delete</button>
             </div>
           )}
+          {owner && !company && FEATURES.oldRecords && <p><Link className="big-link" to={`/people/${id}/everything`}>Everything about this person</Link></p>}
           <ErrorText>{problem}</ErrorText>
         </section>
         <div className="stack">
