@@ -341,6 +341,7 @@ const ERRORS: Record<string, string> = {
   company_not_found: "That company isn't there any more. Choose one again.",
   company_has_people: "This company still has contacts, so it can't become a person.",
   contact_has_jobs: "This one is on a job, so it can't be deleted.",
+  contact_has_messages: "A job's history has a message to this one, so it can't be deleted.",
   notes_too_long: "The notes are too long. Make them shorter.",
 };
 
